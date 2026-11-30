@@ -59,6 +59,16 @@ export interface Palette {
   bull: string;
   bear: string;
   warn: string;
+  domSurface: string;
+  domSpread: string;
+  bid: string;
+  bidFill: string;
+  bidCum: string;
+  bidTint: string;
+  ask: string;
+  askFill: string;
+  askCum: string;
+  askTint: string;
   font: string;
 }
 
@@ -67,15 +77,25 @@ export function palette(el: Element): Palette {
   const style = getComputedStyle(el);
   const v = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
   return {
-    bg: v('--bg', '#070907'),
-    surface: v('--surface', '#0d100e'),
-    border: v('--border', '#232823'),
-    text: v('--text', '#dfe6e0'),
-    primary: v('--primary', '#aafd35'),
-    bull: v('--bull', '#aafd35'),
-    bear: v('--bear', '#ff4d5f'),
-    warn: v('--warn', '#ffc247'),
-    font: v('--font', 'monospace'),
+    bg: v('--bg', '#0e0e10'),
+    surface: v('--surface', '#131316'),
+    border: v('--border', '#27272e'),
+    text: v('--text', '#ededf0'),
+    primary: v('--primary', '#6b9bff'),
+    bull: v('--bull', '#22b07d'),
+    bear: v('--bear', '#e5484d'),
+    warn: v('--warn', '#d9a33a'),
+    domSurface: v('--dom-surface', '#12151b'),
+    domSpread: v('--dom-spread', '#222833'),
+    bid: v('--dom-bid', '#00c805'),
+    bidFill: v('--dom-bid-fill', '#087d0e'),
+    bidCum: v('--dom-bid-cum', '#096c10'),
+    bidTint: v('--dom-bid-tint', '#112119'),
+    ask: v('--dom-ask', '#fa5000'),
+    askFill: v('--dom-ask-fill', '#9a380c'),
+    askCum: v('--dom-ask-cum', '#84320e'),
+    askTint: v('--dom-ask-tint', '#231919'),
+    font: v('--font', 'system-ui, sans-serif'),
   };
 }
 

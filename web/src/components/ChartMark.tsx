@@ -37,6 +37,8 @@ export function ChartMark(props: { x: number; y: number; paused: boolean }) {
   let owl: HTMLSpanElement | undefined;
   let perch: HTMLImageElement | undefined;
   const play = () => {
+    // MyTerminal's mark stays put: the owl's flight belonged to the old logo.
+    if (true as boolean) return;
     if (props.paused || document.hidden || still() || !fly || !owl || !perch) return;
     for (const el of [fly, owl, perch]) for (const a of el.getAnimations()) a.cancel();
     const flying = PLAY_MS * 0.8;
@@ -80,8 +82,8 @@ export function ChartMark(props: { x: number; y: number; paused: boolean }) {
     <button
       class="chart-mark"
       style={{ left: `${props.x}px`, top: `${props.y}px` }}
-      aria-label={tl('Support tradoor')}
-      data-tip="Support tradoor"
+      aria-label={tl('Support MyTerminal')}
+      data-tip="Support MyTerminal"
       onPointerDown={(e) => e.stopPropagation()}
       onClick={() => setOverlay({ kind: 'referrals' })}
     >

@@ -650,19 +650,171 @@ impl ChartEngine {
                 .collect::<Vec<_>>();
             i = end;
             if !levels.is_empty() {
-                bars.push(tradoor_render::footprint::Bar { time, levels, max_delta, min_delta });
+                bars.push(tradoor_render::footprint::Bar { time, levels, max_delta, min_delta, ..Default::default() });
             }
         }
         self.chart.set_footprint(bars, grid, fitted);
+    }
+
+    /// Extended history + live footprint packer: a bar as `[time, count, max_delta,
+    /// min_delta, row_height]` (row height 0 where unknown), then 7 numbers per
+    /// level `[price, buy, sell, buy_usd, sell_usd, buy_cnt, sell_cnt]`.
+    pub fn set_footprint_ext(&mut self, flat: &[f64], grid: f64, fitted: bool) {
+        let mut bars = Vec::new();
+        let mut i = 0usize;
+        while i + 4 < flat.len() {
+            let time = flat[i] as i64;
+            let count = flat[i + 1].max(0.0) as usize;
+            let (max_delta, min_delta) = (finite_or_zero(flat[i + 2]), finite_or_zero(flat[i + 3]));
+            let step = finite_or_zero(flat[i + 4]).max(0.0);
+            i += 5;
+            let end = (i + count * 7).min(flat.len());
+            let mut levels = Vec::with_capacity(count);
+            let mut level_extra = Vec::with_capacity(count);
+            for c in flat[i..end].chunks_exact(7) {
+                if c[0].is_finite() && c[0] > 0.0 && c[1].is_finite() && c[2].is_finite() {
+                    levels.push((c[0], c[1], c[2]));
+                    level_extra.push((finite_or_zero(c[3]), finite_or_zero(c[4]), finite_or_zero(c[5]), finite_or_zero(c[6])));
+                }
+            }
+            i = end;
+            if !levels.is_empty() {
+                bars.push(tradoor_render::footprint::Bar { time, levels, level_extra, max_delta, min_delta, step });
+            }
+        }
+        self.chart.set_footprint(bars, grid, fitted);
+    }
+
+    pub fn set_footprint_config(&mut self, raw: &str) {
+        self.chart.set_footprint_config(raw);
+    }
+
+    pub fn footprint_detail(&self, x: f32) -> String {
+        self.chart.footprint_detail(x)
     }
 
     pub fn set_footprint_shown(&mut self, shown: bool) {
         self.chart.set_footprint_shown(shown);
     }
 
-    /// `mode;valueArea;stats;profile;tableRow` — the mode by name, then 0 or 1, then a row's height.
+    /// `mode;valueArea;stats;profile;tableRow;signals;nakedPoc` — the mode by name, then 0 or 1, then a row's height, then CoinGlass signals & naked POC.
     pub fn set_footprint_options(&mut self, raw: &str) {
         self.chart.set_footprint_options(raw);
+    }
+
+    pub fn set_external_series(&mut self, kind: &str, time: &[f64], primary: &[f64], secondary: &[f64], fallback: &str) {
+        let n = time.len().min(primary.len());
+        let ts: Vec<i64> = time[..n].iter().map(|v| *v as i64).collect();
+        let p: Vec<f64> = primary[..n].iter().map(|v| finite_or_zero(*v)).collect();
+        let s: Vec<f64> = (0..n)
+            .map(|i| secondary.get(i).copied().map(finite_or_zero).unwrap_or(0.0))
+            .collect();
+        self.chart.set_external_series(kind, ts, p, s, fallback.to_string());
+    }
+
+    pub fn set_liq_heatmap(&mut self, times: &[f64], prices: &[f64], step: f64, cells_flat: &[f64]) {
+        let ts: Vec<i64> = times.iter().map(|t| *t as i64).collect();
+        let grid = tradoor_render::heatmap::Grid::from_cells(ts, prices.to_vec(), step, cells_flat);
+        self.chart.set_heatmap(0, grid);
+    }
+
+    /// Packed columns: `[time_ms, count, p0, usd0, p1, usd1, ...]` per column.
+    pub fn set_book_heatmap(&mut self, step: f64, cols_flat: &[f64], symbol: &str) {
+        self.chart.set_wall_symbol(symbol);
+        let mut cols: Vec<(i64, Vec<(f64, f64)>)> = Vec::new();
+        let mut i = 0usize;
+        while i + 1 < cols_flat.len() {
+            let t = cols_flat[i] as i64;
+            let count = cols_flat[i + 1].max(0.0) as usize;
+            i += 2;
+            let end = (i + count * 2).min(cols_flat.len());
+            let levels = cols_flat[i..end]
+                .chunks_exact(2)
+                .filter(|c| c[0].is_finite() && c[0] > 0.0 && c[1].is_finite() && c[1] > 0.0)
+                .map(|c| (c[0], c[1]))
+                .collect::<Vec<_>>();
+            i = end;
+            if t > 0 && !levels.is_empty() {
+                cols.push((t, levels));
+            }
+        }
+        let grid = tradoor_render::heatmap::Grid::from_columns(&cols, step);
+        self.chart.set_heatmap(1, grid);
+    }
+
+    pub fn set_gex(&mut self, raw: &str) {
+        self.chart.set_gex(raw);
+    }
+
+    pub fn heatmap_matrix(&self, x: f32, y: f32) -> String {
+        self.chart.heatmap_matrix(x, y)
+    }
+
+    pub fn heatmap_stats(&self, layer: usize, screen_only: bool) -> String {
+        self.chart.heatmap_stats(layer, screen_only)
+    }
+
+    pub fn book_walls(&self) -> String {
+        self.chart.book_walls()
+    }
+
+    pub fn select_wall(&mut self, price: f64, side: &str) {
+        self.chart.select_wall(price, side);
+    }
+
+    /// Pass 1m klines, 5m klines, and CoinGlass 5m order-flow buckets into the
+    /// Fixed Range Volume Profile engine (`vprofile`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_frvp_feed(
+        &mut self,
+        k1_time: &[f64],
+        k1_high: &[f64],
+        k1_low: &[f64],
+        k1_close: &[f64],
+        k1_vol: &[f64],
+        k1_buy: &[f64],
+        k5_time: &[f64],
+        k5_high: &[f64],
+        k5_low: &[f64],
+        k5_close: &[f64],
+        k5_vol: &[f64],
+        k5_buy: &[f64],
+        flow_flat: &[f64],
+    ) {
+        let pack = |t: &[f64], h: &[f64], l: &[f64], c: &[f64], v: &[f64], b: &[f64]| -> Vec<tradoor_core::Candle> {
+            let n = t.len().min(h.len()).min(l.len()).min(c.len()).min(v.len()).min(b.len());
+            (0..n)
+                .map(|i| tradoor_core::Candle {
+                    open_time: t[i] as i64,
+                    open: c[i],
+                    high: h[i],
+                    low: l[i],
+                    close: c[i],
+                    volume: v[i],
+                    quote_volume: None,
+                    taker_buy: Some(b[i]),
+                })
+                .collect()
+        };
+        let mut flow = Vec::new();
+        let mut i = 0usize;
+        while i + 2 < flow_flat.len() {
+            let time = flow_flat[i] as i64;
+            let dur_ms = (flow_flat[i + 1] as i64).max(300_000);
+            let count = flow_flat[i + 2].max(0.0) as usize;
+            i += 3;
+            let end = (i + count * 4).min(flow_flat.len());
+            let levels = flow_flat[i..end]
+                .chunks_exact(4)
+                .filter(|x| x[0].is_finite() && x[1].is_finite() && x[2].is_finite() && x[3].is_finite())
+                .map(|x| (x[0], x[1], x[2], x[3]))
+                .collect::<Vec<_>>();
+            i = end;
+            if !levels.is_empty() {
+                flow.push(tradoor_render::chart::FrvpFlowBar { time, dur_ms, levels });
+            }
+        }
+        self.chart.set_frvp_feed(pack(k1_time, k1_high, k1_low, k1_close, k1_vol, k1_buy), pack(k5_time, k5_high, k5_low, k5_close, k5_vol, k5_buy), flow);
     }
 
     pub fn studies(&self) -> Array {

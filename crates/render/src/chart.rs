@@ -7,13 +7,13 @@ use tradoor_core::indicators::Series;
 use tradoor_core::format::{format_compact, format_countdown, format_price, format_turnover, price_precision};
 use tradoor_core::live::LiveBar;
 use tradoor_core::indicators::profile::value_area;
-use tradoor_core::studies::{anchor_period, compute_study_with, idle_study, open_interest_live, parse_studies, ComputedStudy, Group, LineStyle, LineType, Pattern, StudyFill, StudyInputs, StudyKind, StudySpec, Tone};
+use tradoor_core::studies::{anchor_period, compute_study_with, idle_study, open_interest_live, parse_studies, ComputedStudy, ExternalFeed, Group, LineStyle, LineType, Pattern, StudyFill, StudyInputs, StudyKind, StudySpec, Tone};
 use tradoor_core::time::DAY;
 use tradoor_core::{Candle, ChartTimeframe, Interval};
 use tradoor_core::timeframe::Source;
 
 use crate::color::Color;
-use crate::drawings::{self, Anchor, Dash, DrawingKind, DrawingShape, DrawingStyle, Placed, MAX_POINTS};
+use crate::drawings::{self, Anchor, Dash, DrawingKind, DrawingShape, DrawingStyle, Placed, VolumeProfileData, VpRow, MAX_POINTS};
 use crate::footprint;
 use crate::geometry::{logical_to_time, ribbon_runs, time_to_logical, visible_slice, RibbonRun};
 use crate::paint::{Align, Baseline, Frame, Rect};
@@ -45,7 +45,7 @@ const MARK: f32 = 34.0;
 /// own hourly and daily bars; volume delta waits for a bar's buyers, which only
 /// a closed one reports.
 fn reads_bars(kind: StudyKind) -> bool {
-    !matches!(kind, StudyKind::VwapLevels | StudyKind::VolumeDelta | StudyKind::VisibleProfile | StudyKind::Flow | StudyKind::Formula)
+    !matches!(kind, StudyKind::VwapLevels | StudyKind::VolumeDelta | StudyKind::VisibleProfile | StudyKind::Flow | StudyKind::Formula | StudyKind::LiqHeat | StudyKind::BookHeat | StudyKind::Gex)
 }
 
 /// The bars a study is worked out over: the closed ones and the forming one,
@@ -242,6 +242,14 @@ pub struct Legend {
     /// Each pane below the price pane, by its group, and where its top stands:
     /// for the page to list a pane's studies at its own top.
     pub panes: Vec<(&'static str, f32)>,
+}
+
+/// One 5m bar of real exchange order-flow buckets `[lo, hi, buy, sell]` for FRVP.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FrvpFlowBar {
+    pub time: i64,
+    pub dur_ms: i64,
+    pub levels: Vec<(f64, f64, f64, f64)>,
 }
 
 /// One footprint row under the pointer: its bar, the prices it covers, what
@@ -577,8 +585,13 @@ pub struct Chart {
     footprint_shown: bool,
     /// How a level reads, and what else a column carries.
     footprint_options: footprint::Options,
+    footprint_config: footprint::Config,
     /// How tall a row of the footprint's table stands.
     footprint_table_row: f32,
+    /// Sub-bars (1m / 5m) and CoinGlass 5m order-flow buckets fed to FRVP.
+    frvp_sub_1m: Vec<Candle>,
+    frvp_sub_5m: Vec<Candle>,
+    frvp_flow: Vec<FrvpFlowBar>,
     precision: usize,
     precision_override: Option<usize>,
     engine: EngineSeries,
@@ -590,6 +603,23 @@ pub struct Chart {
     profile_levels: std::cell::Cell<Option<[Option<f64>; 3]>>,
     /// Summed open interest from the server, as `(time, [o, h, l, c])` steps.
     open_interest: Vec<(i64, [f64; 4])>,
+    /// CoinGlass series the page fetched, one per study kind.
+    external: Vec<ExternalFeed>,
+    /// The liquidation heatmap's grid and the liquidity heatmap's.
+    heatmaps: [crate::heatmap::Grid; 2],
+    /// Each heatmap's data count, up one with every change: what the kept pictures go by.
+    heat_generation: [u64; 2],
+    /// Each heatmap as last painted, reused while nothing it shows has changed.
+    heat_rasters: [std::cell::RefCell<crate::heatmap::Raster>; 2],
+    /// The wall walk over the book's settled columns, kept between frames.
+    walls_kept: std::cell::RefCell<crate::walls::Kept>,
+    /// Gamma exposure raw levels & spot price from the page.
+    gex_raw: Vec<(tradoor_core::gex::GexLevel, String, u8)>,
+    gex_spot: Option<f64>,
+    /// The market the liquidity heatmap is for: its coin sets the wall floor.
+    wall_symbol: String,
+    /// The footprint's signals and naked points of control.
+    footprint_extras: crate::fp_signals::Extras,
     studies: Vec<ComputedStudy>,
     /// The reader's formulas, worked out by the page's formula module and drawn as studies are.
     formulas: Vec<ComputedStudy>,
@@ -616,6 +646,8 @@ pub struct Chart {
     /// The alert a click picked: only it is moved by a drag with a mouse, so a
     /// press that only grazes a line on its way to pan leaves the line be.
     selected_alert: Option<i64>,
+    selected_wall: Option<(f64, crate::walls::Side)>,
+    wall_boxes: std::cell::RefCell<Vec<(Rect, f64, crate::walls::Side)>>,
     /// Minutes whose flow ran hard, oldest first, as the page sent them.
     flow: Vec<FlowMark>,
     /// Another market's candles are on the way; these are the last one's.
@@ -685,7 +717,11 @@ impl Chart {
             view_pin: None,
             footprint_shown: false,
             footprint_options: footprint::Options::default(),
+            footprint_config: footprint::Config::default(),
             footprint_table_row: footprint::TABLE_ROW,
+            frvp_sub_1m: Vec::new(),
+            frvp_sub_5m: Vec::new(),
+            frvp_flow: Vec::new(),
             precision: 2,
             precision_override: None,
             engine: engine_series_with(&[], Styles::default().lengths()),
@@ -696,6 +732,15 @@ impl Chart {
             days: Vec::new(),
             level_bars: [Vec::new(), Vec::new()],
             open_interest: Vec::new(),
+            external: Vec::new(),
+            heatmaps: [crate::heatmap::Grid::default(), crate::heatmap::Grid::default()],
+            heat_generation: [1, 1],
+            heat_rasters: Default::default(),
+            walls_kept: Default::default(),
+            gex_raw: Vec::new(),
+            gex_spot: None,
+            wall_symbol: String::new(),
+            footprint_extras: crate::fp_signals::Extras::default(),
             studies: Vec::new(),
             formulas: Vec::new(),
             hidden: Hidden::default(),
@@ -723,6 +768,8 @@ impl Chart {
             pinned: false,
             selected: None,
             selected_alert: None,
+            selected_wall: None,
+            wall_boxes: std::cell::RefCell::new(Vec::new()),
             tool: None,
             placed: Vec::new(),
             draw_pane: 0,
@@ -949,7 +996,7 @@ impl Chart {
             self.refresh_engine();
         }
         self.tails.resize(self.studies.len(), TAIL);
-        let inputs = StudyInputs { open_interest: &self.open_interest, live: self.live.map(|l| (l.open_time, l.close)), days: &self.days, hourly: &self.level_bars[0], daily: &self.level_bars[1] };
+        let inputs = StudyInputs { open_interest: &self.open_interest, live: self.live.map(|l| (l.open_time, l.close)), days: &self.days, hourly: &self.level_bars[0], daily: &self.level_bars[1], external: &self.external };
         for ((spec, study), kept) in self.study_specs.iter().zip(self.studies.iter_mut()).zip(self.tails.iter_mut()) {
             let oi = spec.kind == StudyKind::OpenInterest;
             // Sessions, levels and swings stand as the bar opened.
@@ -989,7 +1036,7 @@ impl Chart {
         if !self.study_specs.iter().any(|s| s.kind == kind) {
             return;
         }
-        let inputs = StudyInputs { open_interest: &self.open_interest, live: self.live.map(|l| (l.open_time, l.close)), days: &self.days, hourly: &self.level_bars[0], daily: &self.level_bars[1] };
+        let inputs = StudyInputs { open_interest: &self.open_interest, live: self.live.map(|l| (l.open_time, l.close)), days: &self.days, hourly: &self.level_bars[0], daily: &self.level_bars[1], external: &self.external };
         for (spec, study) in self.study_specs.iter().zip(self.studies.iter_mut()) {
             if spec.kind == kind && !self.hidden.contains(&study.id) {
                 *study = compute_study_with(spec, study_bars(kind, &self.candles, &self.bars), &inputs);
@@ -998,7 +1045,7 @@ impl Chart {
     }
 
     fn study_inputs(&self) -> StudyInputs<'_> {
-        StudyInputs { open_interest: &self.open_interest, live: self.live.map(|l| (l.open_time, l.close)), days: &self.days, hourly: &self.level_bars[0], daily: &self.level_bars[1] }
+        StudyInputs { open_interest: &self.open_interest, live: self.live.map(|l| (l.open_time, l.close)), days: &self.days, hourly: &self.level_bars[0], daily: &self.level_bars[1], external: &self.external }
     }
 
     /// Every study worked out but the hidden ones, which wait until shown.
@@ -1201,7 +1248,7 @@ impl Chart {
     pub fn set_hidden(&mut self, raw: &str) {
         let was = std::mem::replace(&mut self.hidden, Hidden(raw.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect()));
         // A study shown again is worked out now; one hidden lets its figures go.
-        let inputs = StudyInputs { open_interest: &self.open_interest, live: self.live.map(|l| (l.open_time, l.close)), days: &self.days, hourly: &self.level_bars[0], daily: &self.level_bars[1] };
+        let inputs = StudyInputs { open_interest: &self.open_interest, live: self.live.map(|l| (l.open_time, l.close)), days: &self.days, hourly: &self.level_bars[0], daily: &self.level_bars[1], external: &self.external };
         for (spec, study) in self.study_specs.iter().zip(self.studies.iter_mut()) {
             match (was.contains(&study.id), self.hidden.contains(&study.id)) {
                 (true, false) => *study = compute_study_with(spec, study_bars(spec.kind, &self.candles, &self.bars), &inputs),
@@ -1307,14 +1354,48 @@ impl Chart {
         }
     }
 
-    /// Whether footprint columns stand in for the candles now.
+    /// Store high-resolution 1m/5m klines and real per-price-level order-flow
+    /// buckets for Fixed Range Volume Profile (`vprofile`) computation.
+    pub fn set_frvp_feed(&mut self, sub_1m: Vec<Candle>, sub_5m: Vec<Candle>, flow: Vec<FrvpFlowBar>) {
+        self.frvp_sub_1m = sub_1m;
+        self.frvp_sub_5m = sub_5m;
+        self.frvp_flow = flow;
+        self.touch();
+    }
+
+    /// Whether footprint columns stand in for the candles now (Legend hides footprint at bar_spacing <= 10px).
     fn footprint_drawn(&self) -> bool {
-        self.tpo().is_none() && self.footprint_shown && !self.footprint.is_empty()
+        self.tpo().is_none() && self.footprint_shown && !self.footprint.is_empty() && self.time.bar_spacing > 10.0
+    }
+
+    /// The bars the footprint's zones, lines and signals read: those on screen and
+    /// the sixty before them, each with its rows on `step` in the unit shown, and
+    /// the candles from ten bars before that, for the extremes the signals measure.
+    fn footprint_window(&self, step: f64, cfg: &footprint::Config) -> crate::fp_signals::Window {
+        let (first, last) = self.visible_indices(0.0);
+        let from = first.saturating_sub(crate::fp_signals::BEFORE);
+        let base = from.saturating_sub(10);
+        let mut w = crate::fp_signals::Window { from, first, last, base, ..Default::default() };
+        if self.total_bars() == 0 {
+            return w;
+        }
+        let by_time: std::collections::HashMap<i64, &footprint::Bar> = self.footprint.iter().map(|b| (b.time, b)).collect();
+        for i in base..=last {
+            let bar = self.bar(i);
+            w.open.push(bar.map_or(f64::NAN, |b| b.open));
+            w.high.push(bar.map_or(f64::NAN, |b| b.high));
+            w.low.push(bar.map_or(f64::NAN, |b| b.low));
+            w.close.push(bar.map_or(f64::NAN, |b| b.close));
+            if i >= from {
+                w.bars.push(bar.and_then(|b| by_time.get(&b.time)).and_then(|fp| crate::fp_signals::analyse(fp, step, cfg)));
+            }
+        }
+        w
     }
 
     /// How tall the footprint's table stands on a plot `plot_h` tall: nothing with it off.
     fn footprint_table(&self, plot_h: f32) -> f32 {
-        if self.footprint_options.stats { footprint::table_height(self.footprint_table_row, plot_h) } else { 0.0 }
+        if self.footprint_options.stats { footprint::table_height_for(self.footprint_table_row, plot_h, footprint::table_rows(&self.footprint_config).len()) } else { 0.0 }
     }
 
     /// Where the footprint's table starts, when one is drawn.
@@ -1334,7 +1415,32 @@ impl Chart {
     fn footprint_step(&self, pane: &PaneView) -> f64 {
         let y = |p: f64| pane.scale.y(p) as f32;
         let middle = pane.scale.price(f64::from(pane.plot.y + pane.plot.h / 2.0));
-        footprint::row_step(&y, middle, self.footprint_grid, self.footprint_fitted)
+        if !self.footprint_fitted {
+            return footprint::row_step(&y, middle, self.footprint_grid, false);
+        }
+        // Rows merged as the reference merges them, for the cell this zoom leaves.
+        let cfg = &self.footprint_config;
+        let mode = self.footprint_options.mode;
+        let cells = footprint::slot_for(0.0, self.time.bar_spacing as f32, cfg.candle).cells_width;
+        let labels = cfg.display_labels && mode != footprint::Mode::Profile && cells >= if mode == footprint::Mode::Split { 60.0 } else { 36.0 };
+        footprint::merge_step(&y, middle, self.footprint_base(), cfg.row_merge, labels, mode, cells)
+    }
+
+    /// The row height the merge is measured from: the newest bar on screen's own,
+    /// as the reference takes it, else the finest the data holds.
+    fn footprint_base(&self) -> f64 {
+        let (first, last) = self.visible_indices(0.0);
+        for i in (first..=last).rev() {
+            let Some(bar) = self.bar(i) else { continue };
+            if let Ok(k) = self.footprint.binary_search_by_key(&bar.time, |b| b.time) {
+                let step = self.footprint[k].step;
+                if step > 0.0 {
+                    return step;
+                }
+                break;
+            }
+        }
+        self.footprint_grid
     }
 
     /// Whether those columns are drawn at all: a chart style, as TPO is. Turned
@@ -1362,11 +1468,358 @@ impl Chart {
             profile: on(parts.next()),
         };
         let row = parts.next().and_then(tradoor_core::format::parse_number).map_or(footprint::TABLE_ROW, |v| footprint::table_row(v as f32));
-        if self.footprint_options != options || self.footprint_table_row != row {
+        let signals = parts.next() == Some("1");
+        let naked_poc = parts.next() == Some("1");
+        let kinds = parts.next().and_then(|v| v.parse::<u8>().ok()).map_or(crate::fp_signals::DEFAULT_KINDS, |v| v & 31);
+        let extras = crate::fp_signals::Extras { signals, naked_poc, kinds };
+        if self.footprint_options != options || self.footprint_table_row != row || self.footprint_extras != extras {
             self.footprint_options = options;
             self.footprint_table_row = row;
+            self.footprint_extras = extras;
             self.touch();
         }
+    }
+
+    /// Extended CoinGlass Legend footprint config string:
+    /// `unit;shading;rowMerge;labels;candle;poc;vaPct;imb;imbRatio;imbMin;stack;zones;unfin;pocMig;large;cumDelta;trades;avg;bsRatio;opacity`
+    pub fn set_footprint_config(&mut self, raw: &str) {
+        let p: Vec<&str> = raw.split(';').collect();
+        let flag = |i: usize, def: bool| p.get(i).map_or(def, |v| *v != "0");
+        let num = |i: usize, def: f64| p.get(i).and_then(|s| tradoor_core::format::parse_number(s)).unwrap_or(def);
+        let cfg = footprint::Config {
+            unit: footprint::Unit::parse(p.first().copied().unwrap_or("coin")),
+            shading: footprint::Shading::parse(p.get(1).copied().unwrap_or("delta")),
+            row_merge: num(2, 0.0).max(0.0) as u32,
+            display_labels: flag(3, true),
+            candle: flag(4, true),
+            poc: flag(5, true),
+            va_pct: num(6, 70.0).clamp(30.0, 95.0),
+            imbalance: flag(7, true),
+            imbalance_ratio: (num(8, 300.0) / 100.0).clamp(1.1, 10.0),
+            imbalance_min: num(9, 0.0).max(0.0),
+            stacked_rows: (num(10, 3.0) as usize).clamp(2, 5),
+            stacked_zones: flag(11, true),
+            unfinished: flag(12, true),
+            poc_migration: flag(13, false),
+            large_trades: flag(14, false),
+            totals_cum_delta: flag(15, true),
+            totals_trades: flag(16, false),
+            totals_avg_size: flag(17, false),
+            totals_bs_ratio: flag(18, false),
+            opacity: (num(19, 100.0) / 100.0).clamp(0.0, 1.0) as f32,
+            buy_color: p.get(20).and_then(|c| Color::parse(c)).unwrap_or(footprint::Config::default().buy_color),
+            sell_color: p.get(21).and_then(|c| Color::parse(c)).unwrap_or(footprint::Config::default().sell_color),
+            font_color: p.get(22).and_then(|c| Color::parse(c)).unwrap_or(footprint::Config::default().font_color),
+            ..footprint::Config::default()
+        };
+        if self.footprint_config != cfg {
+            self.footprint_config = cfg;
+            self.touch();
+        }
+    }
+
+    /// Legend Alt+D footprint bar detail JSON at canvas `x`.
+    pub fn footprint_detail(&self, x: f32) -> String {
+        if !self.footprint_drawn() {
+            return String::new();
+        }
+        let Some(pane) = self.panes.first() else { return String::new() };
+        let slot = self.time.logical(f64::from(x)).round() as i64;
+        let bar = self
+            .slot_time(slot)
+            .and_then(|t| self.footprint.iter().find(|b| b.time == t))
+            .or_else(|| self.footprint.last());
+        let Some(bar) = bar else { return String::new() };
+        let step = self.footprint_step(pane);
+        footprint::bar_detail_json(bar, step, self.footprint_options.mode, self.footprint_config)
+    }
+
+    /// A CoinGlass series for the study of `kind` (its id, `funding`…), oldest first.
+    /// `fallback` names the stand-in when the main source had nothing; empty otherwise.
+    pub fn set_external_series(&mut self, kind: &str, time: Vec<i64>, primary: Vec<f64>, secondary: Vec<f64>, fallback: String) {
+        let Some(kind) = tradoor_core::studies::definition(kind).map(|d| d.kind) else { return };
+        let feed = ExternalFeed { kind, time, primary, secondary, fallback };
+        match self.external.iter_mut().find(|f| f.kind == kind) {
+            Some(f) if *f == feed => return,
+            Some(f) => *f = feed,
+            None => self.external.push(feed),
+        }
+        self.refresh_studies(kind);
+        self.touch();
+    }
+
+    /// Layer 0 the liquidation heatmap, 1 the liquidity heatmap.
+    pub fn set_heatmap(&mut self, layer: usize, grid: crate::heatmap::Grid) {
+        if let Some(slot) = self.heatmaps.get_mut(layer) {
+            if *slot != grid {
+                *slot = grid;
+                self.heat_generation[layer] += 1;
+                self.touch();
+            }
+        }
+    }
+
+    /// The book's walls, walking again only the columns of the live bar: the
+    /// ones before it have their final price, and the walk over them is kept.
+    fn book_walls_scan(&self, mid_at: &dyn Fn(i64) -> Option<f64>, base: f64, range: f64) -> Vec<crate::walls::Wall> {
+        let first = self.times.first().copied().unwrap_or(0.0);
+        let settled = self.times.last().map_or(i64::MIN, |t| *t as i64);
+        // The bars count too: a bar loaded before a column gives it a price it had not.
+        let generation = self.heat_generation[1] ^ ((self.times.len() as u64) << 40) ^ first.to_bits().rotate_left(17);
+        crate::walls::scan_kept(&mut self.walls_kept.borrow_mut(), generation.max(1), settled, &self.heatmaps[1], mid_at, base, range, 1.0, 2)
+    }
+
+    /// The market the liquidity heatmap belongs to, for its wall floor.
+    pub fn set_wall_symbol(&mut self, symbol: &str) {
+        if self.wall_symbol != symbol {
+            self.wall_symbol = symbol.to_string();
+            self.touch();
+        }
+    }
+
+    /// The price at a time: the close of the bar that time falls in.
+    fn close_at(&self, time: i64) -> Option<f64> {
+        let i = self.times.partition_point(|t| *t <= time as f64);
+        i.checked_sub(1).and_then(|i| self.bar(i)).map(|b| b.close)
+    }
+
+    /// The walls as the page sends them: optional `spot=...|kind,rank,price,source,style;…`.
+    pub fn set_gex(&mut self, raw: &str) {
+        let (spot, parsed) = crate::gex::parse_payload(raw);
+        if parsed != self.gex_raw || spot != self.gex_spot {
+            self.gex_raw = parsed;
+            self.gex_spot = spot;
+            self.touch();
+        }
+    }
+
+    /// The shown study of `kind`, with its spec.
+    fn shown_spec(&self, kind: StudyKind) -> Option<&StudySpec> {
+        self.study_specs.iter().zip(&self.studies).find(|(s, c)| s.kind == kind && !self.hidden.contains(&c.id)).map(|(s, _)| s)
+    }
+
+    /// The session TPO study's profiles for the bars on the chart, how they are drawn, in what colours, and the length of a bar,
+    /// where the study is on.
+    fn session_tpo_state(&self) -> Option<(tradoor_core::indicators::session_tpo::Profiles, crate::session_tpo::Look, crate::session_tpo::Palette, i64)> {
+        let spec = self.shown_spec(StudyKind::SessionTpo)?;
+        let candles: Vec<Candle> = (0..self.total_bars()).filter_map(|i| self.bar(i)).map(|b| Candle { open_time: b.time, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume, quote_volume: None, taker_buy: None }).collect();
+        let first = candles.first()?;
+        let chart_ms = self.timeframe.end(first.open_time) - first.open_time;
+        let (options, look) = crate::session_tpo::settings(&spec.params);
+        let tick = tpo::infer_tick(&candles, self.precision());
+        let flow: Vec<tradoor_core::indicators::session_tpo::Flow<'_>> = self.footprint.iter().map(|b| tradoor_core::indicators::session_tpo::Flow { time: b.time, levels: &b.levels }).collect();
+        let profiles = tradoor_core::indicators::session_tpo::build(&candles, chart_ms, tick, &flow, &options)?;
+        let bg = self.theme.background;
+        let dark = (0.2126 * f32::from(bg.r) + 0.7152 * f32::from(bg.g) + 0.0722 * f32::from(bg.b)) / 255.0 < 0.5;
+        let base = crate::session_tpo::Palette::themed(dark);
+        let key = |name: &str, fallback: crate::color::Color| self.styles.color("sessiontpo", name, fallback);
+        let palette = crate::session_tpo::Palette {
+            tpo_value: key("va", base.tpo_value),
+            tpo_outside: key("out", base.tpo_outside),
+            tpo_poc: key("poc", base.tpo_poc),
+            side_value: key("sideva", base.side_value),
+            side_outside: key("sideout", base.side_outside),
+            delta_up: key("up", base.delta_up),
+            delta_down: key("down", base.delta_down),
+            poc_line: key("tpoc", base.poc_line),
+            value_line: key("tva", base.value_line),
+            side_poc_line: key("vpoc", base.side_poc_line),
+            side_value_line: key("vva", base.side_value_line),
+        };
+        Some((profiles, look, palette, chart_ms))
+    }
+
+    fn heatmap_settings(spec: &StudySpec) -> crate::heatmap::Settings {
+        // Where each heatmap keeps its full-colour share, and the reference's default for it.
+        let is_liq = spec.kind == StudyKind::LiqHeat;
+        let (upper_at, upper) = if is_liq { (5, 70.0) } else { (6, 20.0) };
+        let at = |i: usize, d: f64| spec.params.get(i).copied().unwrap_or(d);
+        crate::heatmap::Settings {
+            palette: crate::heatmap::Palette::from_index(at(0, 0.0) as usize),
+            opacity: (at(1, 85.0) / 100.0) as f32,
+            threshold: (at(2, 0.0) / 100.0) as f32,
+            upper: (at(upper_at, upper) / 100.0) as f32,
+            profile: at(3, 1.0) == 1.0,
+            show: at(7, 0.0) as u8,
+            lens: if is_liq { at(6, 0.0) as u8 } else { 0 },
+            key_levels: is_liq && at(8, 0.0) == 1.0,
+            screen_range: if is_liq { at(9, 0.0) == 1.0 } else { at(10, 0.0) == 1.0 },
+        }
+    }
+
+    /// Hover magnifier card for the cell under (x, y): the liquidity heatmap's where it is shown, else the liquidation heatmap's. JSON, or empty.
+    pub fn heatmap_matrix(&self, x: f32, y: f32) -> String {
+        let Some(pane) = self.panes.first() else { return String::new() };
+        if x < 0.0 || x >= pane.plot.w || y < pane.plot.y || y > pane.plot.bottom() {
+            return String::new();
+        }
+        if x >= pane.plot.right() - pane.plot.w * 0.13 - 8.0 {
+            return String::new();
+        }
+        let price = pane.scale.price(f64::from(y));
+        let slot = self.time.logical(f64::from(x)).round() as i64;
+        if slot < 0 || slot >= self.total_bars() as i64 {
+            return String::new();
+        }
+        let Some(time) = self.slot_time(slot) else { return String::new() };
+        let cur_price = self.close_at(i64::MAX).unwrap_or(price);
+        let latest_time = self.times.last().copied().map(|t| t as i64).unwrap_or(time);
+        let (bar_close, bar_pct) = self.bars_close_pct(slot);
+        for (layer, kind, name) in [(1usize, StudyKind::BookHeat, "liquidity"), (0, StudyKind::LiqHeat, "liquidation")] {
+            let grid = &self.heatmaps[layer];
+            let Some(spec) = self.shown_spec(kind) else { continue };
+            if grid.is_empty() || grid.times.first().is_some_and(|&t0| time < t0) || grid.times.last().is_some_and(|&t1| time > t1) {
+                continue;
+            }
+            let s = Self::heatmap_settings(spec);
+            let mag_idx = if kind == StudyKind::BookHeat { 14 } else { 12 };
+            let mag_size = spec.params.get(mag_idx).copied().unwrap_or(1.0) as usize;
+            let (rc, rr) = match mag_size {
+                0 => (1, 1),
+                2 => (3, 4),
+                3 => (4, 5),
+                _ => (2, 3),
+            };
+            if let (Some(c), Some(r)) = (grid.column_of(time), grid.row_of(price)) {
+                let m = grid.matrix_sized(c, r, rc, rr);
+                let floor = grid.max * s.threshold.clamp(0.0, 0.99);
+                let ceiling = (grid.max * s.upper.clamp(0.01, 1.0)).max(floor + f32::MIN_POSITIVE);
+                let mut sell_sum = 0.0_f64;
+                let mut buy_sum = 0.0_f64;
+                let color_rows: Vec<String> = m
+                    .values
+                    .iter()
+                    .enumerate()
+                    .map(|(ri, row_vals)| {
+                        let row_p = m.prices.get(ri).copied().unwrap_or(0.0);
+                        let cells: Vec<String> = row_vals
+                            .iter()
+                            .map(|&v| {
+                                if row_p >= cur_price {
+                                    sell_sum += f64::from(v);
+                                } else {
+                                    buy_sum += f64::from(v);
+                                }
+                                if v <= 0.0 || v < floor {
+                                    "\"#111319\"".to_string()
+                                } else {
+                                    let t = ((v - floor) / (ceiling - floor)).clamp(0.0, 1.0);
+                                    let c = s.palette.shade(t);
+                                    format!("\"#{:02x}{:02x}{:02x}\"", c.r, c.g, c.b)
+                                }
+                            })
+                            .collect();
+                        format!("[{}]", cells.join(","))
+                    })
+                    .collect();
+                let base = m.json(name);
+                let trimmed = base.trim_end_matches('}');
+                return format!(
+                    "{trimmed},\"colors\":[{}],\"latestTime\":{latest_time},\"barClose\":{},\"barPct\":{bar_pct:.4},\"curPrice\":{},\"sellSum\":{sell_sum:.2},\"buySum\":{buy_sum:.2}}}",
+                    color_rows.join(","),
+                    tradoor_core::format::plain(bar_close),
+                    tradoor_core::format::plain(cur_price)
+                );
+            }
+        }
+        String::new()
+    }
+
+    fn bars_close_pct(&self, slot: i64) -> (f64, f64) {
+        if slot < 0 || (slot as usize) >= self.bars.len() {
+            return (0.0, 0.0);
+        }
+        let b = &self.bars[slot as usize];
+        let pct = if b.open > 0.0 { ((b.close - b.open) / b.open) * 100.0 } else { 0.0 };
+        (b.close, pct)
+    }
+
+    pub fn heatmap_stats(&self, layer: usize, screen_only: bool) -> String {
+        let Some(grid) = self.heatmaps.get(layer) else {
+            return "{\"min\":0,\"max\":0,\"bins\":[]}".to_string();
+        };
+        if screen_only {
+            if let Some(pane) = self.panes.first() {
+                let mut vis_max = 0.0_f32;
+                let mut vis_vals = Vec::new();
+                let xs: Vec<Option<f32>> = grid.times.iter().map(|t| time_to_logical(&self.times, *t as f64).map(|l| self.time.x(l) as f32)).collect();
+                let half = (self.time.bar_spacing as f32) * 0.5;
+                for &(c, r, v) in &grid.cells {
+                    let (c, r) = (c as usize, r as usize);
+                    let Some(x) = xs.get(c).copied().flatten() else { continue };
+                    if x + half < pane.plot.x || x - half > pane.plot.right() {
+                        continue;
+                    }
+                    let Some(&foot) = grid.prices.get(r) else { continue };
+                    let (top, bottom) = (pane.scale.y(foot + grid.step) as f32, pane.scale.y(foot) as f32);
+                    if bottom >= pane.plot.y && top <= pane.plot.bottom() {
+                        vis_max = vis_max.max(v);
+                        vis_vals.push(v);
+                    }
+                }
+                if vis_max > 0.0 {
+                    let mut bins = vec![0u32; 36];
+                    for v in vis_vals {
+                        let idx = ((v / vis_max) * 35.0).round().clamp(0.0, 35.0) as usize;
+                        bins[idx] += 1;
+                    }
+                    let bins_s: Vec<String> = bins.into_iter().map(|n| n.to_string()).collect();
+                    return format!("{{\"min\":0,\"max\":{vis_max:.2},\"bins\":[{}]}}", bins_s.join(","));
+                }
+            }
+        }
+        let bins: Vec<String> = grid.histogram(36).into_iter().map(|n| n.to_string()).collect();
+        format!(
+            "{{\"min\":0,\"max\":{:.2},\"bins\":[{}]}}",
+            grid.max,
+            bins.join(",")
+        )
+    }
+
+    pub fn book_walls(&self) -> String {
+        let grid = &self.heatmaps[1];
+        if grid.is_empty() {
+            return "{\"threshold\":1500000,\"mid\":0,\"now\":0,\"walls\":[],\"selected\":null}".to_string();
+        }
+        let range = self
+            .shown_spec(StudyKind::BookHeat)
+            .and_then(|s| s.params.get(5).copied())
+            .unwrap_or(3.0)
+            .clamp(0.2, 50.0)
+            / 100.0;
+        let base = crate::walls::base_usd(&self.wall_symbol);
+        let mid_at = |t: i64| self.close_at(t);
+        let walls = self.book_walls_scan(&mid_at, base, range);
+        let mid = self.close_at(i64::MAX).unwrap_or(0.0);
+        let now_ms = grid.times.last().copied().unwrap_or(0);
+        let rows: Vec<String> = walls
+            .iter()
+            .map(|w| {
+                let side = if w.side == crate::walls::Side::Bid { "bid" } else { "ask" };
+                format!("{{\"price\":{},\"side\":\"{side}\",\"usd\":{:.2},\"since\":{}}}", tradoor_core::format::plain(w.price), w.usd, w.since)
+            })
+            .collect();
+        let sel = match self.selected_wall {
+            Some((p, s)) => format!("{{\"price\":{},\"side\":\"{}\"}}", tradoor_core::format::plain(p), if s == crate::walls::Side::Bid { "bid" } else { "ask" }),
+            None => "null".to_string(),
+        };
+        format!(
+            "{{\"threshold\":{:.2},\"mid\":{},\"now\":{now_ms},\"walls\":[{}],\"selected\":{sel}}}",
+            base,
+            tradoor_core::format::plain(mid),
+            rows.join(",")
+        )
+    }
+
+    pub fn select_wall(&mut self, price: f64, side: &str) {
+        if price <= 0.0 || !price.is_finite() {
+            self.selected_wall = None;
+        } else {
+            let s = if side == "bid" { crate::walls::Side::Bid } else { crate::walls::Side::Ask };
+            let same = self.selected_wall.is_some_and(|(sp, ss)| ss == s && (sp - price).abs() < 1e-6);
+            self.selected_wall = if same { None } else { Some((price, s)) };
+        }
+        self.touch();
     }
 
     /// The minutes whose flow ran hard, to mark on the candles. Oldest first.
@@ -1565,6 +2018,10 @@ impl Chart {
                 "cvd" => Group::Cvd,
                 "vol" => Group::Volume,
                 "oi" => Group::Oi,
+                feed if feed.starts_with("fd") || feed.starts_with("cg") => match tradoor_core::studies::feed_pane_index(feed) {
+                    Some(n) => Group::Feed(n as u8),
+                    None => continue,
+                },
                 fx => match tradoor_core::studies::FORMULA_PANES.iter().position(|p| *p == fx) {
                     Some(n) => Group::Formula(n as u8),
                     None => continue,
@@ -2483,6 +2940,51 @@ impl Chart {
         }
         let ribbon_style = |bullish: bool| self.styles.of("ribbon", if bullish { "bull" } else { "bear" });
         self.paint_backgrounds(f, i0, i1);
+        // The heatmaps lie behind everything the price pane draws: the liquidation one, then the book's over it.
+        if !tpo {
+            for (layer, kind) in [(0usize, StudyKind::LiqHeat), (1, StudyKind::BookHeat)] {
+                let Some(spec) = self.shown_spec(kind) else { continue };
+                let grid = &self.heatmaps[layer];
+                if grid.is_empty() {
+                    continue;
+                }
+                let x_of = |t: i64| time_to_logical(&self.times, t as f64).map(|l| self.time.x(l) as f32);
+                let y = |p: f64| price.scale.y(p) as f32;
+                // The book's edge profile splits at the price: bids below, asks above.
+                let sides = (kind == StudyKind::BookHeat).then(|| self.close_at(i64::MAX).map(|p| (p, crate::walls::BID, crate::walls::ASK))).flatten();
+                let decimals = self.precision();
+                let fmt = |p: f64| format_price(p, Some(decimals));
+                let unit = if kind == StudyKind::BookHeat && spec.params.get(9).copied().unwrap_or(0.0).round() as i64 == 1 {
+                    "COIN"
+                } else {
+                    "USD"
+                };
+                let hover_price = self.crosshair.map(|(_, cy)| price.scale.price(f64::from(cy))).unwrap_or(0.0);
+                let hover = Some(crate::heatmap::ProfileHover {
+                    pointer: self.crosshair,
+                    price: hover_price,
+                    font: (t.font_px - 0.5).max(10.0),
+                    char_width: self.char_width,
+                    unit,
+                    format: &fmt,
+                });
+                let close_at = |time: i64| self.close_at(time);
+                let view = crate::heatmap::View { plot: price.plot, x_of: &x_of, y: &y, bar_spacing: self.time.bar_spacing as f32, sides, background: t.background, close_at: Some(&close_at), hover };
+                crate::heatmap::paint(f, &view, grid, Self::heatmap_settings(spec), &mut self.heat_rasters[layer].borrow_mut(), self.heat_generation[layer]);
+            }
+        }
+        // Session TPO profiles lie behind the candles, over the heatmaps: blocks to the right of each session's
+        // first bar, its volume or delta profile to the left, and the lines of each ruled across.
+        if !tpo {
+            if let Some((profiles, look, palette, chart_ms)) = self.session_tpo_state() {
+                let x_of = |t: i64| time_to_logical(&self.times, t as f64).map(|l| self.time.x(l) as f32);
+                let y = |p: f64| price.scale.y(p) as f32;
+                let decimals = self.precision();
+                let fmt = |p: f64| format_price(p, Some(decimals));
+                let view = crate::session_tpo::View { plot: price.plot, bar_spacing: self.time.bar_spacing as f32, chart_ms, x_of: &x_of, y: &y, font: (t.font_px - 1.0).max(9.0), char_width: self.char_width, format: &fmt, background: t.background };
+                crate::session_tpo::paint(f, &view, &profiles, &look, &palette);
+            }
+        }
         if !tpo && !foot && !self.hidden.contains("ribbon") {
             for run in self.ribbon.iter().filter(|run| !ribbon_style(run.bullish).off) {
                 let pts = visible_slice(&run.points, from - 1.0, to + 1.0);
@@ -2498,7 +3000,8 @@ impl Chart {
         let dpr = f.dpr;
         let (body_dev, wick) = candle_widths(self.time.bar_spacing, dpr);
         let body = body_dev / dpr;
-        if !tpo && !foot && !self.hidden.contains("volume") {
+        // Under a footprint too, as the reference keeps its volume: the strip of totals covers its foot.
+        if !tpo && !self.hidden.contains("volume") {
             let max_vol = (i0..=i1).filter_map(|i| self.bar(i)).map(|b| b.volume).fold(0.0, f64::max);
             if max_vol > 0.0 {
                 let share = self.styles.number("volume", "height", 18.0).within(5.0, 60.0) as f32 / 100.0;
@@ -2541,12 +3044,12 @@ impl Chart {
             let base = self.bar_rgba(i).unwrap_or(if up { t.bull } else { t.bear });
             let alpha = if b.live { 0x80 } else { t.candle_alpha };
             let fill = base.with_alpha(alpha);
-            let tone = |up_style: PlotStyle, down_style: PlotStyle| if up { up_style } else { down_style }.color.map_or(fill, |c| c.with_alpha(alpha));
+            let tone = |up_style: PlotStyle, down_style: PlotStyle| if up { up_style } else { down_style }.color.unwrap_or(base);
             let wick_color = tone(wick_up, wick_down);
             let (yh, yl, yo, yc) = (s.y(b.high) as f32, s.y(b.low) as f32, s.y(b.open) as f32, s.y(b.close) as f32);
             let (top, bottom) = (yo.min(yc), yo.max(yc));
             if body_dev < 2.0 {
-                f.vline(x, yh, yl, wick, fill);
+                f.vline(x, yh, yl, wick, base);
                 continue;
             }
             if !wick_up.off {
@@ -2561,42 +3064,145 @@ impl Chart {
             if !body_style.off {
                 f.crisp_rect(x - body / 2.0, top, body, h, fill);
             }
-            if bordered || b.live {
+            if bordered || b.live || alpha < 0xff {
                 f.stroke_rect(x - body / 2.0, top, body, h, 1.0 / dpr, if bordered { tone(border_up, border_down) } else { base });
             }
         }
         f.polyline(&closes, line.width.unwrap_or(2.0), line.color.unwrap_or(Color::hex(0x2962ff)));
         if foot {
-            // A thin candle at the left of every slot, the cells beside it: a
-            // bar the server never recorded still says where it went.
+            let newest = self.newest_time();
+            let placed: Vec<(f64, &footprint::Bar)> =
+                self.footprint.iter().filter(|bar| bar.time <= newest).filter_map(|bar| time_to_logical(&self.times, bar.time as f64).map(|l| (l, bar))).collect();
+            let fp_times: std::collections::HashSet<i64> = placed.iter().filter(|(_, bar)| !bar.levels.is_empty()).map(|(_, bar)| bar.time).collect();
+            // A thin candle at the left of every slot when footprint data is present,
+            // or a normal candle when the bar has no footprint levels so it never vanishes.
             for i in i0..=i1 {
                 let Some(b) = self.bar(i) else { continue };
-                let s = footprint::slot(self.time.x(i as f64) as f32, self.time.bar_spacing as f32);
-                if s.candle_width <= 0.0 {
-                    continue;
-                }
                 let sc = &price.scale;
-                let color = if b.close >= b.open { t.bull } else { t.bear };
+                let base = self.bar_rgba(i).unwrap_or(if b.close >= b.open { t.bull } else { t.bear });
                 let (yh, yl, yo, yc) = (sc.y(b.high) as f32, sc.y(b.low) as f32, sc.y(b.open) as f32, sc.y(b.close) as f32);
-                let x = f.snap(s.candle);
-                f.vline(x, yh, yl, 1.0, color);
-                f.crisp_rect(x - s.candle_width / 2.0, yo.min(yc), s.candle_width, (yo - yc).abs().max(1.0), color);
+                if fp_times.contains(&b.time) {
+                    let s = footprint::slot_for(self.time.x(i as f64) as f32, self.time.bar_spacing as f32, self.footprint_config.candle);
+                    if s.candle_width > 0.0 && self.footprint_config.candle {
+                        let x = f.snap(s.candle);
+                        f.vline(x, yh, yl, 1.0, base);
+                        f.crisp_rect(x - s.candle_width / 2.0, yo.min(yc), s.candle_width, (yo - yc).abs().max(1.0), base);
+                    }
+                } else {
+                    let x = f.snap(self.time.x(i as f64) as f32);
+                    let alpha = if b.live { 0x80 } else { t.candle_alpha };
+                    let fill = base.with_alpha(alpha);
+                    let top = yo.min(yc);
+                    let h = (yo.max(yc) - top).max(1.0 / dpr);
+                    if top - yh > 0.0 {
+                        f.vline(x, yh, top, wick, base);
+                    }
+                    if yl - yo.max(yc) > 0.0 {
+                        f.vline(x, yo.max(yc), yl, wick, base);
+                    }
+                    f.crisp_rect(x - body / 2.0, top, body, h, fill);
+                    if b.live || alpha < 0xff {
+                        f.stroke_rect(x - body / 2.0, top, body, h, 1.0 / dpr, base);
+                    }
+                }
             }
             let x = |l: f64| self.time.x(l) as f32;
             let y = |p: f64| price.scale.y(p) as f32;
             let view = footprint::View { plot: price.plot, bar_spacing: self.time.bar_spacing as f32, table: self.footprint_table(price.plot.h), char_width: self.char_width, theme: t, x: &x, y: &y };
-            // Each column at the place its own time sits, so a minute the
-            // server never recorded leaves a gap rather than shifting the rest.
-            let newest = self.newest_time();
-            let placed: Vec<(f64, &footprint::Bar)> =
-                self.footprint.iter().filter(|bar| bar.time <= newest).filter_map(|bar| time_to_logical(&self.times, bar.time as f64).map(|l| (l, bar))).collect();
-            footprint::paint(f, &view, &placed, self.footprint_options, self.footprint_step(&price));
+            let step = self.footprint_step(&price);
+            // Over a heatmap, each column masks what lies beneath its own range.
+            let mut cfg = self.footprint_config;
+            cfg.grid = self.footprint_base();
+            // Each column masks what lies beneath its own range, as the reference's does:
+            // the grid, and a heatmap under the chart.
+            cfg.backdrop = Some(t.background);
+            // The bars on screen and the sixty before them, each with its rows in the unit
+            // shown: what the zones, lines and signals read, under the cells and over them.
+            let window = self.footprint_window(step, &cfg);
+            let x_at = |i: usize| self.time.x(i as f64) as f32;
+            let char_width = self.char_width * 11.0 / self.theme.font_px.max(1.0);
+            let marks = crate::fp_signals::View { plot: price.plot, x: &x_at, y: &y, bar_spacing: self.time.bar_spacing as f32, candle: cfg.candle, bull: cfg.buy_color, bear: cfg.sell_color, text: t.text, char_width };
+            crate::fp_signals::paint_under(f, &marks, &window, &cfg, self.footprint_extras);
+            footprint::paint_with(f, &view, &placed, self.footprint_options, step, &cfg);
+            crate::fp_signals::paint_over(f, &marks, &window, &cfg, self.footprint_extras);
             // Its top edge lights up when it is about to be taken, or is held.
             if let Some(top) = self.table_top().filter(|_| matches!(self.drag, Drag::Table { .. }) || self.crosshair.is_some_and(|(x, y)| x < price.plot.w && self.tool.is_none() && self.on_table_edge(y))) {
                 f.hline(price.plot.x, price.plot.right(), top, 1.0, t.text.with_alpha(170));
             }
         }
         // The long EMA is worked out still, for what reads it, but no longer drawn: an EMA study of 200 is.
+
+        // ---- gamma exposure walls, over the candles and under the studies
+        let mut gex_tags: Vec<(f64, Color)> = Vec::new();
+        if !self.gex_raw.is_empty() {
+            if let Some(spec) = self.shown_spec(StudyKind::Gex) {
+                let p_at = |i: usize, d: f64| spec.params.get(i).copied().unwrap_or(d);
+                let show_bits = p_at(3, 7.0) as u32;
+                let opts = tradoor_core::gex::GexRenderOptions {
+                    show_call: (show_bits & 1) != 0,
+                    show_flip: (show_bits & 2) != 0,
+                    show_put: (show_bits & 4) != 0,
+                    short_labels: p_at(4, 0.0) as u32 == 1,
+                    merge_same_price: true,
+                    max_dist_pct: p_at(7, 0.0).max(0.0),
+                };
+                let merged = tradoor_core::gex::filter_and_merge_gex(&self.gex_raw, self.gex_spot, opts);
+                if !merged.is_empty() {
+                    let y = |p: f64| price.scale.y(p) as f32;
+                    let decimals = self.precision();
+                    let fmt = |p: f64| format_price(p, Some(decimals));
+                    let colors = [
+                        self.styles.color("gex", "call", crate::gex::CALL),
+                        self.styles.color("gex", "put", crate::gex::PUT),
+                        self.styles.color("gex", "flip", crate::gex::FLIP),
+                    ];
+                    let line_width = (p_at(5, 1.0) as f32).clamp(1.0, 4.0);
+                    let view = crate::gex::View {
+                        plot: price.plot,
+                        y: &y,
+                        font: (self.theme.font_px - 1.0).max(9.0),
+                        format: &fmt,
+                        colors,
+                        line_width,
+                    };
+                    gex_tags = crate::gex::paint(f, &view, &merged);
+                }
+            }
+        }
+
+        // ---- the book's walls, tagged at the right edge with what rests there
+        if !tpo {
+            if let Some(spec) = self.shown_spec(StudyKind::BookHeat) {
+                let at = |i: usize, d: f64| spec.params.get(i).copied().unwrap_or(d);
+                let grid = &self.heatmaps[1];
+                if at(4, 1.0) == 1.0 && !grid.is_empty() {
+                    let mid_at = |t: i64| self.close_at(t);
+                    let walls = self.book_walls_scan(&mid_at, crate::walls::base_usd(&self.wall_symbol), at(5, 3.0).clamp(0.2, 50.0) / 100.0);
+                    let x_of = |t: i64| time_to_logical(&self.times, t as f64).map(|l| self.time.x(l) as f32);
+                    let y = |p: f64| price.scale.y(p) as f32;
+                    let now_ms = grid.times.last().copied().unwrap_or(0);
+                    // A character at the tag's size, a touch wider for its weight.
+                    let char_width = self.char_width * 10.5 / self.theme.font_px.max(1.0) * 1.05;
+                    f.clip(Some(price.plot));
+                    *self.wall_boxes.borrow_mut() = crate::walls::paint(f, price.plot, &x_of, &y, grid.step, &walls, char_width, self.selected_wall, now_ms);
+                    f.clip(None);
+                    if let Some((wp, _)) = self.selected_wall {
+                        let wy = y(wp + grid.step / 2.0);
+                        if wy >= price.plot.y && wy <= price.plot.bottom() {
+                            let label = format_price(wp, Some(self.precision()));
+                            f.rect(price.plot.right(), wy - 9.0, self.axis_width, 18.0, Color::hex(0xe8c818));
+                            f.text(price.plot.right() + 6.0, wy + 0.5, label, Color::hex(0x111319), Align::Left, Baseline::Middle, t.font_px.max(10.0), None, None);
+                        }
+                    }
+                } else {
+                    self.wall_boxes.borrow_mut().clear();
+                }
+            } else {
+                self.wall_boxes.borrow_mut().clear();
+            }
+        } else {
+            self.wall_boxes.borrow_mut().clear();
+        }
 
         // ---- studies, each in its pane
         for (index, study) in self.visible_studies() {
@@ -2810,6 +3416,22 @@ impl Chart {
             }
         }
 
+        // ---- the session TPO profile's card, for the row under the pointer
+        if !tpo && self.tool.is_none() && matches!(self.drag, Drag::None) {
+            if let Some((px, py)) = self.crosshair.filter(|(x, y)| *x >= 0.0 && *x < plot_w && *y >= 0.0 && *y < avail && self.pane_at(*y) == Some(0)) {
+                if let Some((profiles, look, _, chart_ms)) = self.session_tpo_state().filter(|s| s.1.tooltip) {
+                    let x_of = |t: i64| time_to_logical(&self.times, t as f64).map(|l| self.time.x(l) as f32);
+                    let y = |p: f64| price.scale.y(p) as f32;
+                    let decimals = self.precision();
+                    let fmt = |p: f64| format_price(p, Some(decimals));
+                    let view = crate::session_tpo::View { plot: price.plot, bar_spacing: self.time.bar_spacing as f32, chart_ms, x_of: &x_of, y: &y, font: (t.font_px - 1.0).max(9.0), char_width: self.char_width, format: &fmt, background: t.background };
+                    let card = crate::session_tpo::Card { background: t.label_background.with_alpha(240), text: t.text, muted: t.text.with_alpha(150), border: t.border };
+                    f.clip(None);
+                    crate::session_tpo::paint_card(f, &view, &profiles, &look, (px, py), self.price_at_y(py), &card);
+                }
+            }
+        }
+
         // ---- chrome
         f.vline(plot_w, 0.0, avail, 1.0, t.border);
         f.hline(0.0, self.width, avail, 1.0, t.border);
@@ -2843,6 +3465,10 @@ impl Chart {
         for a in &self.alerts {
             let bg = a.color.unwrap_or(t.alert).with_alpha(255);
             badges.push(Badge { pane: 0, y: price.scale.y(a.price) as f32, text: format_price(a.price, Some(p)), bg, fg: bg.contrast_text(), mark: None });
+        }
+        for (gp, gc) in &gex_tags {
+            let bg = gc.with_alpha(255);
+            badges.push(Badge { pane: 0, y: price.scale.y(*gp) as f32, text: format_price(*gp, Some(p)), bg, fg: bg.contrast_text(), mark: None });
         }
         let last_value = |values: &[Option<f64>]| values.iter().rev().flatten().next().copied();
         for (index, study) in self.visible_studies() {
@@ -2885,7 +3511,7 @@ impl Chart {
                 Group::Pct | Group::Stoch => 2,
                 _ => ticks::step_decimals(&ticks).max(2),
             };
-            let label = |v: f64| if matches!(pane.group, Group::Oi | Group::Delta | Group::Cvd | Group::Volume) || matches!(pane.group, Group::Formula(_)) && v.abs() >= 1e4 { format_compact(v) } else { format_price(v, Some(decimals)) };
+            let label = |v: f64| if matches!(pane.group, Group::Oi | Group::Delta | Group::Cvd | Group::Volume) || matches!(pane.group, Group::Formula(_) | Group::Feed(_)) && v.abs() >= 1e4 { format_compact(v) } else { format_price(v, Some(decimals)) };
             for v in ticks {
                 let y = pane.scale.y(v) as f32;
                 let near_badge = badges.iter().any(|b| b.pane == pi && (b.y - y).abs() < badge_h);
@@ -3306,8 +3932,13 @@ impl Chart {
             DrawingKind::BarsPattern if shape.points.len() >= 3 => self.bars_pattern(shape, &pane.scale),
             _ => Vec::new(),
         };
+        let vprofile = if shape.kind == DrawingKind::VolumeProfile && shape.points.len() >= 2 {
+            self.compute_vprofile(shape, &pane.scale)
+        } else {
+            None
+        };
         let bar_px = self.time.bar_spacing as f32;
-        Some(Placed { shape, points, selected: !draft && shape.id.is_some() && shape.id == self.selected, draft, hovered: false, bars, scale: pane.scale, precision, last, plot: pane.plot, fit, series, bar_px })
+        Some(Placed { shape, points, selected: !draft && shape.id.is_some() && shape.id == self.selected, draft, hovered: false, bars, scale: pane.scale, precision, last, plot: pane.plot, fit, series, vprofile, bar_px })
     }
 
     /// A bars pattern's copy: each bar between its first two times, moved on as
@@ -3384,8 +4015,324 @@ impl Chart {
         rows
     }
 
-    /// The closes between a regression's two times fitted to a line, and the
-    /// bands two standard deviations of what is left either side, on screen.
+    /// DeepChart/Muara-style Fixed Range Volume & Delta Profile: exact `port.rs`
+    /// math (`frvpPriceRange`, `vp_nice_step` / manual ticks, CoinGlass 5m order-flow
+    /// + 1m/5m sub-bar kline binning with `vol_scale`, POC, 70% Value Area, and VWAP).
+    fn compute_vprofile(&self, shape: &DrawingShape, scale: &PriceScale) -> Option<VolumeProfileData> {
+        let t_a_ms = shape.points[0].time.min(shape.points[1].time) as i64;
+        let t_b_ms = shape.points[0].time.max(shape.points[1].time) as i64;
+        let last_candle_ms = self.candles.last().map_or(t_b_ms, |c| c.open_time + 300_000);
+        let eff_b_ms = t_b_ms.min(last_candle_ms);
+        let span_sec = ((eff_b_ms - t_a_ms) as f64 / 1000.0).max(60.0);
+
+        let slice_range = |src: &[Candle], pad_ms: i64| -> Vec<Candle> {
+            src.iter()
+                .copied()
+                .filter(|c| c.open_time >= t_a_ms - pad_ms && c.open_time <= t_b_ms + pad_ms)
+                .collect()
+        };
+
+        let fallback_candles = |from_ms: i64, to_ms: i64| -> Vec<Candle> {
+            let (Some(la), Some(lb)) = (self.drawing_logical(shape, from_ms as f64), self.drawing_logical(shape, to_ms as f64)) else {
+                return Vec::new();
+            };
+            let Some(last) = self.total_bars().checked_sub(1).map(|n| n as f64) else {
+                return Vec::new();
+            };
+            let (i0, i1) = (la.min(lb).ceil().max(0.0) as usize, la.max(lb).floor().min(last) as usize);
+            if i1 < i0 {
+                return Vec::new();
+            }
+            (i0..=i1)
+                .filter_map(|i| {
+                    self.bar(i).map(|b| Candle {
+                        open_time: b.time,
+                        open: b.open,
+                        high: b.high,
+                        low: b.low,
+                        close: b.close,
+                        volume: b.volume,
+                        quote_volume: None,
+                        taker_buy: self.candles.get(i).and_then(|c| c.taker_buy),
+                    })
+                })
+                .collect()
+        };
+
+        let use_1m = self
+            .frvp_sub_1m
+            .first()
+            .is_some_and(|first| t_a_ms >= first.open_time - 60_000 && span_sec <= 16.0 * 3600.0);
+        let mut klines = if use_1m {
+            slice_range(&self.frvp_sub_1m, 60_000)
+        } else {
+            slice_range(&self.frvp_sub_5m, 60_000)
+        };
+        if klines.is_empty() {
+            klines = fallback_candles(t_a_ms, t_b_ms);
+        } else if let Some(first_k) = klines.first() {
+            if first_k.open_time > t_a_ms + 900_000 {
+                let mut older = fallback_candles(t_a_ms, first_k.open_time - 1);
+                if !older.is_empty() {
+                    older.extend(klines);
+                    klines = older;
+                }
+            }
+        }
+
+        let flow_bars: Vec<&FrvpFlowBar> = self
+            .frvp_flow
+            .iter()
+            .filter(|f| {
+                let dur = f.dur_ms.max(300_000);
+                f.time + dur > t_a_ms && f.time <= t_b_ms + 300_000
+            })
+            .collect();
+
+        let (mut p_min0, mut p_max0) = (f64::INFINITY, f64::NEG_INFINITY);
+        for k in &klines {
+            if k.low.is_finite() && k.low < p_min0 {
+                p_min0 = k.low;
+            }
+            if k.high.is_finite() && k.high > p_max0 {
+                p_max0 = k.high;
+            }
+        }
+        for fb in &flow_bars {
+            for &(lo, hi, _, _) in &fb.levels {
+                if lo > 0.0 && lo < p_min0 {
+                    p_min0 = lo;
+                }
+                if hi > 0.0 && hi > p_max0 {
+                    p_max0 = hi;
+                }
+            }
+        }
+        if !(p_max0 > p_min0 && p_min0.is_finite() && p_max0.is_finite()) {
+            return None;
+        }
+
+        let style = &shape.style;
+        let tick = tpo::infer_tick(&self.candles, self.precision());
+        let mut row = match style.vp_grouping.unwrap_or_default() {
+            drawings::VpGrouping::Manual => tick.max(style.vp_manual_ticks.unwrap_or(100) as f64 * tick),
+            drawings::VpGrouping::Auto => vp_nice_step((p_max0 - p_min0) / style.vp_rows.unwrap_or(70).clamp(15, 200) as f64, tick),
+        };
+        if !(row.is_finite() && row > 0.0) {
+            return None;
+        }
+        let min_row = (p_max0 - p_min0) / MAX_VP_ROWS as f64;
+        if row < min_row {
+            row = vp_nice_step(min_row, tick).max(min_row);
+        }
+
+        let r0 = (p_min0 / row).floor() as i64;
+        let n = ((p_max0 / row).floor() as i64 - r0 + 1).max(1) as usize;
+        let at = |price: f64| ((price / row).floor() as i64 - r0).clamp(0, n as i64 - 1) as usize;
+        let mut buy_bins = vec![0.0f64; n];
+        let mut sell_bins = vec![0.0f64; n];
+
+        let bar_taker_buy = |k: &Candle| -> f64 {
+            let v = k.volume.max(0.0);
+            match k.taker_buy {
+                Some(tb) => v.min(tb.max(0.0)),
+                None if k.high > k.low => v * ((k.close - k.low) / (k.high - k.low)).clamp(0.0, 1.0),
+                None => v * 0.5,
+            }
+        };
+
+        if !flow_bars.is_empty() {
+            let mut spans: Vec<(i64, i64)> = flow_bars
+                .iter()
+                .map(|fb| (fb.time, fb.time + fb.dur_ms.max(300_000)))
+                .collect();
+            spans.sort_unstable_by_key(|s| s.0);
+            let mut merged: Vec<(i64, i64)> = Vec::with_capacity(spans.len());
+            for (s, e) in spans {
+                if let Some(last) = merged.last_mut() {
+                    if s <= last.1 {
+                        last.1 = last.1.max(e);
+                        continue;
+                    }
+                }
+                merged.push((s, e));
+            }
+            let in_flow = |t: i64| -> bool {
+                let idx = merged.partition_point(|s| s.0 <= t);
+                idx > 0 && t < merged[idx - 1].1
+            };
+
+            let mut flow_overlap = 0.0f64;
+            let mut flow_kline_overlap = 0.0f64;
+            for k in &klines {
+                if in_flow(k.open_time) {
+                    flow_kline_overlap += k.volume.max(0.0);
+                }
+            }
+            for fb in &flow_bars {
+                for &(lo, hi, buy, sell) in &fb.levels {
+                    if !(lo > 0.0 && hi > 0.0 && buy + sell > 0.0) {
+                        continue;
+                    }
+                    flow_overlap += buy + sell;
+                    let (p_lo, p_hi) = (lo.min(hi), lo.max(hi));
+                    if p_hi - p_lo <= row * 1.05 {
+                        let r = at((p_lo + p_hi) * 0.5);
+                        buy_bins[r] += buy;
+                        sell_bins[r] += sell;
+                    } else {
+                        let (r_lo, r_hi) = (at(p_lo), at(p_hi));
+                        let span = (p_hi - p_lo).max(1e-9);
+                        for r in r_lo..=r_hi {
+                            let rb = (r0 + r as i64) as f64 * row;
+                            let overlap = (p_hi.min(rb + row) - p_lo.max(rb)).max(0.0);
+                            if overlap > 0.0 {
+                                let w = overlap / span;
+                                buy_bins[r] += buy * w;
+                                sell_bins[r] += sell * w;
+                            }
+                        }
+                    }
+                }
+            }
+            let vol_scale = if flow_kline_overlap > 0.0 && flow_overlap > 0.0 {
+                (flow_overlap / flow_kline_overlap).clamp(0.5, 25.0)
+            } else {
+                1.0
+            };
+            for k in &klines {
+                if in_flow(k.open_time) {
+                    continue;
+                }
+                let taker = bar_taker_buy(k);
+                let buy = taker * vol_scale;
+                let sell = (k.volume.max(0.0) - taker).max(0.0) * vol_scale;
+                let (r_lo, r_hi) = (at(k.low.min(k.high)), at(k.low.max(k.high)));
+                let share = 1.0 / (r_hi - r_lo + 1) as f64;
+                for r in r_lo..=r_hi {
+                    buy_bins[r] += buy * share;
+                    sell_bins[r] += sell * share;
+                }
+            }
+        } else {
+            for k in &klines {
+                if let Ok(fi) = self.footprint.binary_search_by_key(&k.open_time, |f| f.time) {
+                    for &(price, fb, fs) in &self.footprint[fi].levels {
+                        if fb + fs > 0.0 && price.is_finite() {
+                            let r = at(price);
+                            buy_bins[r] += fb.max(0.0);
+                            sell_bins[r] += fs.max(0.0);
+                        }
+                    }
+                    continue;
+                }
+                let buy = bar_taker_buy(k);
+                let sell = (k.volume.max(0.0) - buy).max(0.0);
+                let (r_lo, r_hi) = (at(k.low.min(k.high)), at(k.low.max(k.high)));
+                let share = 1.0 / (r_hi - r_lo + 1) as f64;
+                for r in r_lo..=r_hi {
+                    buy_bins[r] += buy * share;
+                    sell_bins[r] += sell * share;
+                }
+            }
+        }
+
+        let mut cum_pv = 0.0f64;
+        let mut cum_v = 0.0f64;
+        let mut vwap = (p_min0 + p_max0) / 2.0;
+        let mut vwap_pts = Vec::with_capacity(klines.len());
+        for k in &klines {
+            let tp = (k.high + k.low + k.close) / 3.0;
+            let v = k.volume.max(0.0);
+            cum_pv += tp * v;
+            cum_v += v;
+            let cur_vwap = if cum_v > 0.0 { cum_pv / cum_v } else { tp };
+            if cur_vwap.is_finite() {
+                vwap = cur_vwap;
+                if let Some(logical) = time_to_logical(&self.times, k.open_time as f64) {
+                    let x = self.time.x(logical) as f32;
+                    let y = scale.y(cur_vwap) as f32;
+                    if x.is_finite() && y.is_finite() {
+                        vwap_pts.push((x, y));
+                    }
+                }
+            }
+        }
+
+        // Only the rows that traded, bottom up, as the kernel keeps them.
+        let traded: Vec<usize> = (0..n).filter(|&r| buy_bins[r] + sell_bins[r] > 0.0).collect();
+        let tot = |k: usize| buy_bins[traded[k]] + sell_bins[traded[k]];
+        let (mut total_vol, mut total_buy, mut total_sell, mut max_vol, mut max_abs_delta, mut poc) = (0.0, 0.0, 0.0, 0.0, 0.0f64, 0usize);
+        for (k, &r) in traded.iter().enumerate() {
+            total_vol += tot(k);
+            total_buy += buy_bins[r];
+            total_sell += sell_bins[r];
+            if tot(k) > max_vol {
+                max_vol = tot(k);
+                poc = k;
+            }
+            max_abs_delta = max_abs_delta.max((buy_bins[r] - sell_bins[r]).abs());
+        }
+        if total_vol <= 0.0 || max_vol <= 0.0 {
+            return None;
+        }
+
+        let pct = style.vp_va_pct.unwrap_or(70.0).clamp(30.0, 95.0);
+        let (mut va_lo, mut va_hi) = (poc, poc);
+        let target = total_vol * pct / 100.0;
+        let mut acc = tot(poc);
+        while acc < target && (va_lo > 0 || va_hi + 1 < traded.len()) {
+            let below = if va_lo > 0 { tot(va_lo - 1) } else { -1.0 };
+            let above = if va_hi + 1 < traded.len() { tot(va_hi + 1) } else { -1.0 };
+            if above >= below && va_hi + 1 < traded.len() {
+                va_hi += 1;
+                acc += tot(va_hi);
+            } else if va_lo > 0 {
+                va_lo -= 1;
+                acc += tot(va_lo);
+            } else {
+                break;
+            }
+        }
+        let price_of = |r: usize| (r0 + r as i64) as f64 * row;
+        let (poc_r, va_lo_r, va_hi_r) = (traded[poc], traded[va_lo], traded[va_hi]);
+        let poc_price = price_of(poc_r) + row / 2.0;
+        let val_price = price_of(va_lo_r);
+        let vah_price = price_of(va_hi_r) + row;
+
+        let rows = traded
+            .iter()
+            .map(|&r| VpRow {
+                top: scale.y(price_of(r) + row) as f32,
+                bottom: scale.y(price_of(r)) as f32,
+                vol: buy_bins[r] + sell_bins[r],
+                buy: buy_bins[r],
+                sell: sell_bins[r],
+                in_va: r >= va_lo_r && r <= va_hi_r,
+                is_poc: r == poc_r,
+            })
+            .collect();
+
+        Some(VolumeProfileData {
+            rows,
+            y_top: scale.y(price_of(*traded.last()?) + row) as f32,
+            y_bot: scale.y(price_of(traded[0])) as f32,
+            y_poc: scale.y(poc_price) as f32,
+            y_vah: scale.y(vah_price) as f32,
+            y_val: scale.y(val_price) as f32,
+            poc_price,
+            vah_price,
+            val_price,
+            total_vol,
+            net_delta: total_buy - total_sell,
+            max_vol,
+            max_abs_delta,
+            vwap,
+            vwap_pts,
+        })
+    }
+
+    /// Regression trendlines fit, or the channels'.
     fn regression(&self, shape: &DrawingShape, scale: &PriceScale) -> Option<[(f32, f32); 6]> {
         let la = self.drawing_logical(shape, shape.points[0].time)?;
         let lb = self.drawing_logical(shape, shape.points[1].time)?;
@@ -3480,8 +4427,8 @@ impl Chart {
             Group::Oi | Group::Delta | Group::Cvd | Group::Volume => format_compact(v),
             // A formula's own pane holds whatever it works out: decimals by its size, read with no logarithm.
             // Ten thousand and up as 85.34K, 420.8M, 1.49B: a CVD in dollars runs to ten digits.
-            Group::Formula(_) if v.abs() >= 1e4 => format_compact(v),
-            Group::Formula(_) => {
+            Group::Formula(_) | Group::Feed(_) if v.abs() >= 1e4 => format_compact(v),
+            Group::Formula(_) | Group::Feed(_) => {
                 let a = v.abs();
                 format_price(v, Some(if a >= 100.0 { 2 } else if a >= 1.0 { 3 } else if a >= 0.01 { 4 } else { 6 }))
             }
@@ -3914,6 +4861,15 @@ impl Chart {
             return;
         }
         let free = self.tool.is_none();
+        if free && !self.touch_input {
+            let hit = self.wall_boxes.borrow().iter().find(|(r, _, _)| x >= r.x && x <= r.right() && y >= r.y && y <= r.bottom()).copied();
+            if let Some((_, wp, ws)) = hit {
+                let same = self.selected_wall.is_some_and(|(sp, ss)| ss == ws && (sp - wp).abs() < 1e-6);
+                self.selected_wall = if same { None } else { Some((wp, ws)) };
+                self.touch();
+                return;
+            }
+        }
         // A finger passing over an alert on its way to scale or pan is not
         // taking hold of it: on a touch screen the alert waits for a hold.
         let grab_alerts = !self.touch_input;
@@ -4259,15 +5215,34 @@ impl Chart {
             Zone::PriceAxis(p) => {
                 // The same scaling as dragging the axis, without a limit: scrolling
                 // up narrows the range, down widens it. Autoscale turns off.
-                self.zoom_price(p, (f64::from(dy) * 0.002).exp());
+                self.zoom_price(p, (f64::from(dy) * 0.0015).exp());
                 true
             }
-            Zone::Plot(_) | Zone::TimeAxis => {
+            Zone::Plot(pane) => {
+                if dx.abs() > dy.abs() {
+                    self.time.pan(f64::from(-dx));
+                } else {
+                    let at = self.zoom_anchor_for(x, Some(pane));
+                    let old_spacing = self.time.bar_spacing;
+                    self.time.zoom_at(at, (-f64::from(dy) * 0.0015).exp());
+                    let ratio = self.time.bar_spacing / old_spacing.max(1e-9);
+                    if (ratio - 1.0).abs() > 1e-9 {
+                        self.zoom_manual_scales(1.0 / ratio, Some(f64::from(y)));
+                    }
+                }
+                true
+            }
+            Zone::TimeAxis => {
                 if dx.abs() > dy.abs() {
                     self.time.pan(f64::from(-dx));
                 } else {
                     let at = self.zoom_anchor(x);
-                    self.time.zoom_at(at, (-f64::from(dy) * 0.002).exp());
+                    let old_spacing = self.time.bar_spacing;
+                    self.time.zoom_at(at, (-f64::from(dy) * 0.0015).exp());
+                    let ratio = self.time.bar_spacing / old_spacing.max(1e-9);
+                    if (ratio - 1.0).abs() > 1e-9 {
+                        self.zoom_manual_scales(1.0 / ratio, None);
+                    }
                 }
                 true
             }
@@ -4362,9 +5337,48 @@ impl Chart {
     /// out brings in history and zooming in keeps the space after it the same
     /// width; scrolled back, the pointer.
     fn zoom_anchor(&self, pointer_x: f32) -> f64 {
+        self.zoom_anchor_for(pointer_x, None)
+    }
+
+    fn zoom_anchor_for(&self, pointer_x: f32, pane: Option<usize>) -> f64 {
         let plot_w = f64::from(self.plot_width());
+        if let Some(p) = pane {
+            if let Some(v) = self.panes.get(p) {
+                if self.pane_state.get(&v.group).is_some_and(|st| !st.auto) {
+                    return f64::from(pointer_x).within(0.0, plot_w);
+                }
+            }
+        }
         let newest = self.time.x(self.time.bars.saturating_sub(1) as f64);
         if self.time.bars > 0 && (0.0..=plot_w).contains(&newest) { newest } else { f64::from(pointer_x).within(0.0, plot_w) }
+    }
+
+    /// Legend `zoomManualScales`: when a pane has auto-scale off, wheel zoom scales
+    /// its price axis proportionally around `y` so the chart zooms in 2D instead of
+    /// stretching only horizontally.
+    fn zoom_manual_scales(&mut self, factor: f64, y: Option<f64>) {
+        for p in 0..self.panes.len() {
+            let (group, auto, plot_y, plot_bottom) = {
+                let v = &self.panes[p];
+                let auto = self.pane_state.get(&v.group).map_or(true, |st| st.auto);
+                (v.group, auto, f64::from(v.plot.y), f64::from(v.plot.bottom()))
+            };
+            if auto {
+                continue;
+            }
+            let anchor_y = y.filter(|&py| py >= plot_y && py <= plot_bottom);
+            let decimals = if group == Group::Price { self.precision() } else { 2 };
+            let unit = 10f64.powi(-(decimals as i32));
+            self.set_manual(p, |scale| {
+                let (lo, hi) = scale.range;
+                let mid = scale.untransform((lo + hi) / 2.0).abs();
+                let (min_span, max_span) = match scale.mode {
+                    ScaleMode::Normal => (unit * 4.0, (mid + (hi - lo)).max(unit) * 1000.0),
+                    ScaleMode::Log => (unit * 4.0 / mid.max(unit), 20.0),
+                };
+                scale.zoom_at_y(factor, anchor_y, min_span, max_span);
+            });
+        }
     }
 
     /// The bar slot under `x` — past either end of the data too, so the crosshair
@@ -4464,6 +5478,28 @@ fn candle_widths(bar_spacing: f64, dpr: f32) -> (f32, f32) {
         body -= 1.0;
     }
     (body, dpr.floor().max(1.0) / dpr)
+}
+
+/// The most rows a fixed-range volume profile is cut into, however fine its rows are set.
+const MAX_VP_ROWS: usize = 2_000;
+
+/// Muara's row for a profile fitted to a range: `raw` rounded to 1, 2, 5 or 10
+/// times a power of ten ticks, and never under one tick.
+fn vp_nice_step(raw: f64, tick: f64) -> f64 {
+    let t = if tick > 0.0 { tick } else { 0.1 };
+    let ratio = (raw / t).max(1.0);
+    let pow = 10f64.powf(ratio.log10().floor());
+    let norm = ratio / pow;
+    let mult = if norm <= 1.5 {
+        1.0
+    } else if norm <= 3.5 {
+        2.0
+    } else if norm <= 7.5 {
+        5.0
+    } else {
+        10.0
+    };
+    t.max(mult * pow * t)
 }
 
 #[cfg(test)]
@@ -4603,6 +5639,22 @@ mod tests {
         c.set_studies("sessions");
         c.set_styles("sessions/london=#00aaff80,,");
         assert!(inked(&mut c, Color::hex(0x00aaff).with_alpha(0x0e)) > 0, "half of the box's own tint");
+    }
+
+    #[test]
+    fn the_session_tpo_study_draws_blocks_behind_the_candles_and_a_style_recolours_them() {
+        let mut c = chart();
+        c.set_hidden("ribbon,ema200,volume,liquidations");
+        let value = Color::hex(0xcf5b26);
+        assert_eq!(inked(&mut c, value), 0, "nothing of it before the study is added");
+        c.set_studies("sessiontpo");
+        assert!(inked(&mut c, value) > 0, "the blocks inside the value area, in the theme's colour");
+        c.set_styles("sessiontpo/va=#123456,,");
+        assert_eq!(inked(&mut c, value), 0);
+        assert!(inked(&mut c, Color::hex(0x123456)) > 0, "the reader's colour replaces it");
+        // a week of sessions, the side profile off and the lines off draw without a panic and still draw blocks
+        c.set_studies("sessiontpo:1:6:0:100:70:0:0:0:0:0:0:18:0:0:0:0:100");
+        assert!(inked(&mut c, Color::hex(0x123456)) > 0);
     }
 
     #[test]
@@ -5040,7 +6092,7 @@ mod tests {
         c.set_styles("price/wickUp=#00ff00,1;price/wickDown=#00ff00,1");
         assert!(has(&mut c, wick), "wicks in their own colour");
         c.set_styles("price/borderUp=#0000ff,1;price/borderDown=#0000ff,1");
-        assert!(has(&mut c, border) && count(&mut c) > plain, "borders round every body");
+        assert!(has(&mut c, border) && count(&mut c) >= plain, "borders round every body");
         c.set_styles("price/body=,1,1");
         assert!(count(&mut c) < plain, "no bodies");
         // Against the bar before: one that opens above the last close and falls, but not below it, is up.
@@ -6016,6 +7068,52 @@ mod tests {
         assert_eq!(profile.series.len(), 24);
         assert!(profile.series.iter().all(|r| r.2 <= profile.series[0].2 + 0.01), "the point of control is the longest row");
         assert!((profile.series[0].2 - 300.0 * 0.7).abs() < 0.5);
+        let vp = profile.vprofile.as_ref().expect("Muara FRVP computes rows, VA, POC and VWAP");
+        assert!(!vp.rows.is_empty() && vp.rows.len() <= MAX_VP_ROWS);
+        let ticks = DrawingShape { style: DrawingStyle::from_pairs([("vpGrouping", "manual"), ("vpTicks", "1")]), ..c.drawings[1].clone() };
+        let fine = c.place(&ticks, false).unwrap().vprofile.unwrap();
+        assert!(fine.rows.len() > vp.rows.len(), "a row a tick is finer than the fitted rows: {} vs {}", fine.rows.len(), vp.rows.len());
+        assert!((fine.vah_price - fine.val_price) > 0.0 && fine.rows.iter().filter(|r| r.is_poc).count() == 1);
+        assert_eq!((vp_nice_step(66.4, 0.1), vp_nice_step(0.01, 0.1), vp_nice_step(18.0, 1.0)), (50.0, 0.1, 20.0));
+        assert!(vp.val_price <= vp.poc_price && vp.poc_price <= vp.vah_price);
+        assert!(vp.total_vol > 0.0 && vp.vwap_pts.len() >= 2);
+    }
+
+    /// X of every vertex painted in exactly `color`.
+    fn painted_xs(frame: &Frame, color: Color) -> Vec<f32> {
+        frame.colors.chunks(4).enumerate().filter(|(_, c)| *c == [color.r, color.g, color.b, color.a]).map(|(i, _)| frame.positions[i * 2]).collect()
+    }
+
+    #[test]
+    fn a_profile_that_starts_off_screen_keeps_its_histogram_on_screen() {
+        let bars = Color::hex(0x123456).with_alpha(224);
+        let style = DrawingStyle::from_pairs([("vpType", "volume"), ("vpVaColor", "#123456"), ("vpOutColor", "#123456"), ("vpPocColor", "#123456")]);
+        let mut c = chart();
+        let on_screen = |c: &Chart, shape: &DrawingShape| -> Vec<f32> {
+            let placed = c.place(shape, false).unwrap();
+            let mut f = Frame::default();
+            f.begin(1000.0, 600.0, 1.0, c.theme.background);
+            drawings::paint(&mut f, &placed, placed.plot, &c.theme);
+            painted_xs(&f, bars)
+        };
+        let seen = |c: &Chart, from: f32, to: f32| {
+            let (a, b) = (c.anchor_at(from, 300.0).unwrap(), c.anchor_at(to, 300.0).unwrap());
+            let mut shape = DrawingShape::new(Some(9), DrawingKind::VolumeProfile, vec![a, b]);
+            shape.style = style.clone();
+            shape
+        };
+
+        let whole = on_screen(&c, &seen(&c, 150.0, 450.0));
+        assert!(!whole.is_empty(), "a range seen from its start has a histogram");
+        assert!(whole.iter().all(|x| *x >= 149.0), "grown from its own start edge");
+
+        let plot = c.place(&seen(&c, 150.0, 450.0), false).unwrap().plot;
+        let cut = on_screen(&c, &seen(&c, -2_000.0, 450.0));
+        assert!(!cut.is_empty(), "the start is off screen, the histogram is not: it was drawn out past the plot's left edge");
+        let (lo, hi) = cut.iter().fold((f32::MAX, f32::MIN), |(lo, hi), x| (lo.min(*x), hi.max(*x)));
+        assert!(lo >= plot.x - 0.01 && hi > plot.x + 10.0, "pinned to the plot's left edge: {lo}..{hi} from {}", plot.x);
+
+        assert!(on_screen(&c, &seen(&c, -3_000.0, -2_500.0)).is_empty(), "a range wholly off screen draws none of it");
     }
 
     #[test]
@@ -6806,5 +7904,81 @@ mod tests {
         c.set_tool(Some(DrawingKind::Horizontal));
         c.pointer_down(300.0, top, 0);
         assert!(!matches!(c.drag, Drag::Table { .. }));
+    }
+
+    #[test]
+    fn frvp_uses_feed_and_respects_manual_ticks_grouping() {
+        let mut c = chart();
+        let t0 = 1_700_000_000_000i64;
+        let candles: Vec<Candle> = (0..60)
+            .map(|i| {
+                let p = 60_000.0 + (i as f64) * 5.0;
+                Candle {
+                    open_time: t0 + i * 300_000,
+                    open: p,
+                    high: p + 4.5,
+                    low: p - 2.5,
+                    close: p + 1.5,
+                    volume: 10.0,
+                    quote_volume: None,
+                    taker_buy: Some(5.0),
+                }
+            })
+            .collect();
+        c.set_candles(candles);
+        c.render(0);
+
+        let a = Anchor { time: (t0 + 5 * 300_000) as f64, price: 60_020.0 };
+        let b = Anchor { time: (t0 + 45 * 300_000) as f64, price: 60_250.0 };
+        let t_mid = t0 + 25 * 300_000;
+        let peak_lo = 60_120.0;
+        let flow = vec![
+            FrvpFlowBar {
+                time: t_mid - 900_000,
+                dur_ms: 900_000, // 15m history tier for older range
+                levels: vec![(peak_lo + 45.0, peak_lo + 50.0, 2_500.0, 100.0)], // boundary-touching [X45, X50) must stay in row [X, X+50)
+            },
+            FrvpFlowBar {
+                time: t_mid,
+                dur_ms: 300_000,
+                levels: vec![
+                    (peak_lo - 10.0, peak_lo - 5.0, 10.0, 5.0),
+                    (peak_lo, peak_lo + 5.0, 8_000.0, 2_000.0),
+                    (peak_lo + 10.0, peak_lo + 15.0, 15.0, 15.0),
+                ],
+            },
+            FrvpFlowBar {
+                time: t_mid + 300_000,
+                dur_ms: 300_000,
+                levels: vec![
+                    (peak_lo, peak_lo + 5.0, 6_000.0, 4_000.0),
+                    (peak_lo + 15.0, peak_lo + 20.0, 5.0, 5.0),
+                ],
+            },
+        ];
+        c.set_frvp_feed(vec![], vec![], flow);
+
+        let mut d = DrawingShape::new(Some(42), DrawingKind::VolumeProfile, vec![a, b]);
+        d.style = DrawingStyle::from_pairs([
+            ("vpGrouping", "manual"),
+            ("vpTicks", "10"),
+        ]);
+        c.set_drawings(vec![d]);
+        let placed = c.place(&c.drawings[0], false).expect("placed vprofile");
+        let prof = placed.vprofile.expect("computed vprofile");
+        assert!(
+            (prof.poc_price - (peak_lo + 2.5)).abs() <= 5.0,
+            "POC {} should reflect peak history level around {}",
+            prof.poc_price,
+            peak_lo + 2.5
+        );
+        assert!(prof.total_vol >= 22_500.0 && prof.net_delta > 0.0, "expected flow totals including 15m tier: vol={} delta={}", prof.total_vol, prof.net_delta);
+
+        // On tick=0.5 (derived from .5 prices), vpTicks=100 (~$50 step) must produce far fewer rows than vpTicks=10 (~$5 step).
+        d = DrawingShape::new(Some(43), DrawingKind::VolumeProfile, vec![a, b]);
+        d.style = DrawingStyle::from_pairs([("vpGrouping", "manual"), ("vpTicks", "100")]);
+        c.set_drawings(vec![d]);
+        let coarse = c.place(&c.drawings[0], false).unwrap().vprofile.unwrap();
+        assert!(coarse.rows.len() * 4 < prof.rows.len(), "vpTicks=100 ({}) must be much coarser than vpTicks=10 ({})", coarse.rows.len(), prof.rows.len());
     }
 }

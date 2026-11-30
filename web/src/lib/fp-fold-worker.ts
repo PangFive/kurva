@@ -10,6 +10,7 @@
  * here and folding it in fp-fold.ts, with the same bars to the last digit;
  * where the module cannot load or fold, fp-fold.ts does it, as it did before.
  */
+import './net-proxy';
 import foldUrl from '../wasm/footprint/footprint.wasm?url';
 import { foldMinutes, type Minute } from './fp-fold';
 import type { Footprint, Levels, Settings } from './footprint';

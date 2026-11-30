@@ -215,7 +215,8 @@ export function LiquidationsPanel(props: { panel: LiquidationsPanelState }) {
                     <td class="num dim">{formatClock(h.time)}</td>
                     <td class={h.long ? 'bear' : 'bull'} data-tip={tlf('{0} · {1} closed out', exchangeOfVenue(h.venue).name, h.long ? tl('a long') : tl('a short'))}>
                       <ExchangeLogo exchange={exchangeOfVenue(h.venue)} size={11} />
-                      {h.long ? tl('LONG') : tl('SHORT')}
+                      <span class="mx-liq-pill" classList={{ bull: !h.long, bear: h.long }}>Liq</span>
+                      <span>{h.long ? tl('LONG') : tl('SHORT')}</span>
                     </td>
                     <td class="num">{formatPrice(h.price, tick())}</td>
                     <td class="num">{usd(h.usd)}</td>

@@ -11,6 +11,7 @@
  * theme. Imported app modules would be split off into chunks the app then loads
  * on every visit.
  */
+import '../lib/net-proxy';
 import type { Calls, ChartStatus, FromWorker, StudyMeta, ToWorker } from '../engine/protocol';
 import './community.css';
 

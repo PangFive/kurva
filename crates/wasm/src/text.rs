@@ -30,7 +30,7 @@ pub struct TextLayer {
 }
 
 fn font(size: f32, bold: bool) -> String {
-    format!("{}{}px ui-monospace, SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace", if bold { "bold " } else { "" }, tradoor_core::format::plain(f64::from(size)))
+    format!("{}{}px system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif", if bold { "600 " } else { "" }, tradoor_core::format::plain(f64::from(size)))
 }
 
 impl TextLayer {

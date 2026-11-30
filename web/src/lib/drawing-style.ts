@@ -58,7 +58,34 @@ export function factoryStyle(kind: string): Style {
     case 'avwap':
       return { color: '#ff9800', width: 1.5 };
     case 'vprofile':
-      return { color: '#2962ff', width: 1, fillOn: true, fill: '#2962ff55' };
+      return {
+        vpType: 'delta_vol',
+        vpGrouping: 'auto',
+        vpRows: 70,
+        vpTicks: 100,
+        vpWidth: 35,
+        vpDeltaWidth: 22,
+        vpRight: false,
+        vpBox: true,
+        vpOpacity: 0.88,
+        vpPoc: true,
+        vpPocHighlight: true,
+        vpPocColor: '#e5484d',
+        vpPocLine: true,
+        vpPocExtend: false,
+        vpVa: true,
+        vpVaPct: 70,
+        vpVaColor: '#cf5b26',
+        vpOutColor: '#ccb638',
+        vpVaLine: true,
+        vpVaExtend: false,
+        vpVaLineColor: '#9f9fa8',
+        vpDeltaPos: '#74ff79',
+        vpDeltaNeg: '#8f4ffe',
+        vpVwap: true,
+        vpVwapColor: '#3b82f6',
+        vpSummary: true,
+      };
     case 'gannbox':
       return { color: '#2962ff', width: 1, fillOn: true, fill: '#2962ff14' };
     case 'signpost':
@@ -109,7 +136,13 @@ export function templates(): Record<string, Style> {
 /** What a drawing looks like, as against what it does: these carry from one
  *  drawing to the next of its kind, and make a saved style. Extending a line,
  *  its arrows, a position's size and the like stay with the drawing. */
-export const LOOK_KEYS = ['color', 'width', 'dash', 'fill', 'fillOn', 'textColor', 'textSize', 'textBg', 'levels', 'levelLabels', 'profitFill', 'stopFill', 'profitLine', 'stopLine'];
+export const LOOK_KEYS = [
+  'color', 'width', 'dash', 'fill', 'fillOn', 'textColor', 'textSize', 'textBg', 'levels', 'levelLabels', 'profitFill', 'stopFill', 'profitLine', 'stopLine',
+  'vpType', 'vpGrouping', 'vpRows', 'vpTicks', 'vpWidth', 'vpDeltaWidth', 'vpRight', 'vpBox', 'vpOpacity',
+  'vpPoc', 'vpPocHighlight', 'vpPocColor', 'vpPocLine', 'vpPocExtend',
+  'vpVa', 'vpVaPct', 'vpVaColor', 'vpOutColor', 'vpVaLine', 'vpVaExtend', 'vpVaLineColor',
+  'vpDeltaPos', 'vpDeltaNeg', 'vpVwap', 'vpVwapColor', 'vpSummary',
+];
 
 export const lookOf = (style: Style): Style => Object.fromEntries(LOOK_KEYS.filter((k) => style[k] !== undefined).map((k) => [k, style[k]!]));
 

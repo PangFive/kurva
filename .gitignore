@@ -11,3 +11,7 @@ web/src/wasm/footprint
 web/src/wasm/trade
 web/src/wasm/lighter
 *.log
+# Third-party reference mirror: research only, never shipped
+/referensi/
+# Stale engine build output beside pkg/
+/web/src/wasm/tradoor_wasm*

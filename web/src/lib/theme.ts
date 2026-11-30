@@ -9,29 +9,29 @@ export interface ThemeKey {
 
 /** The chart's colours, by the name the engine knows each by: Settings (CHART_LABELS) says what each colours. */
 export const CHART_THEME: readonly { name: string; value: string }[] = [
-  { name: 'background', value: '#0f0f0f' },
-  { name: 'border', value: '#232823' },
-  { name: 'text', value: '#7c847d' },
-  { name: 'labelBackground', value: '#2a2f2a' },
-  { name: 'crosshair', value: '#7c847d' },
-  { name: 'bull', value: '#a4c588' },
-  { name: 'bear', value: '#d97161' },
+  { name: 'background', value: '#0e0e10' },
+  { name: 'border', value: '#27272e' },
+  { name: 'text', value: '#a3a3ad' },
+  { name: 'labelBackground', value: '#24242a' },
+  { name: 'crosshair', value: '#84848d' },
+  { name: 'bull', value: '#00ff0a' },
+  { name: 'bear', value: '#ffffff' },
   // The page's alone: sent with the line chart's style (ChartPanel), as the engine's theme has no slot for it.
-  { name: 'line', value: '#2962ff' },
-  { name: 'ribbonFast', value: '#aafd35' },
-  { name: 'ribbonSlow', value: '#ff293a' },
-  { name: 'ema200', value: '#ffb03a' },
-  { name: 'tpo', value: '#5f9f3a' },
-  { name: 'tpoOutside', value: '#858c86' },
-  { name: 'tpoPoc', value: '#e6f5d3' },
-  { name: 'drawing', value: '#ff5fd2' },
-  { name: 'drawingSelected', value: '#ffa8e6' },
-  { name: 'study0', value: '#7fb2ff' },
-  { name: 'study1', value: '#c58fff' },
-  { name: 'study2', value: '#ffd166' },
-  { name: 'study3', value: '#4ecdc4' },
-  { name: 'study4', value: '#ff8fab' },
-  { name: 'study5', value: '#9ae66e' },
+  { name: 'line', value: '#6b9bff' },
+  { name: 'ribbonFast', value: '#22b07d' },
+  { name: 'ribbonSlow', value: '#e5484d' },
+  { name: 'ema200', value: '#ff9800' },
+  { name: 'tpo', value: '#cf5b26' },
+  { name: 'tpoOutside', value: '#ccb638' },
+  { name: 'tpoPoc', value: '#e5484d' },
+  { name: 'drawing', value: '#6b9bff' },
+  { name: 'drawingSelected', value: '#93b6ff' },
+  { name: 'study0', value: '#6b9bff' },
+  { name: 'study1', value: '#ff9800' },
+  { name: 'study2', value: '#b39ddb' },
+  { name: 'study3', value: '#22b07d' },
+  { name: 'study4', value: '#fdd835' },
+  { name: 'study5', value: '#e5484d' },
 ];
 
 /**
@@ -55,7 +55,7 @@ export function candleStyles(theme: Record<string, string | undefined>): string 
   return out.join(';');
 }
 
-export const FONT_PX = { name: 'fontPx', value: '11' };
+export const FONT_PX = { name: 'fontPx', value: '12' };
 
 /** The page's text, as a share of its usual size: every size in the CSS is in rem, so one root size moves them all. */
 export const TEXT_SCALE = { name: 'ui.textScale', value: '1' };
@@ -67,11 +67,11 @@ export const FONT_BOLD = { name: 'fontBold', value: '0' };
 export const SCHEME = { name: 'ui.scheme', css: '--scheme' };
 
 export const UI_THEME: readonly (ThemeKey & { css: string })[] = [
-  { name: 'ui.primary', css: '--primary', label: 'Accent', value: '#aafd35' },
-  { name: 'ui.bg', css: '--bg', label: 'Page', value: '#070907' },
-  { name: 'ui.surface', css: '--surface', label: 'Panels', value: '#0d100e' },
-  { name: 'ui.border', css: '--border', label: 'Borders', value: '#232823' },
-  { name: 'ui.text', css: '--text', label: 'Text', value: '#dfe6e0' },
-  { name: 'ui.bull', css: '--bull', label: 'Up', value: '#aafd35' },
-  { name: 'ui.bear', css: '--bear', label: 'Down', value: '#ff4d5f' },
+  { name: 'ui.primary', css: '--primary', label: 'Accent', value: '#6b9bff' },
+  { name: 'ui.bg', css: '--bg', label: 'Page', value: '#0e0e10' },
+  { name: 'ui.surface', css: '--surface', label: 'Panels', value: '#131316' },
+  { name: 'ui.border', css: '--border', label: 'Borders', value: '#27272e' },
+  { name: 'ui.text', css: '--text', label: 'Text', value: '#ededf0' },
+  { name: 'ui.bull', css: '--bull', label: 'Up', value: '#22b07d' },
+  { name: 'ui.bear', css: '--bear', label: 'Down', value: '#e5484d' },
 ];

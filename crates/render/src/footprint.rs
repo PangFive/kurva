@@ -37,6 +37,12 @@ pub enum Mode {
     Delta,
     /// One cell: everything that traded at the level, whichever way.
     Total,
+    /// Average trade size at each level (volume / trades).
+    AvgSize,
+    /// Split horizontal histogram profile inside the column.
+    Profile,
+    /// Centered delta histogram profile inside the column.
+    DeltaProfile,
     /// A bar across the cell, as long as the level was busy, and its volume
     /// where it fits.
     Cluster,
@@ -47,11 +53,115 @@ pub enum Mode {
 impl Mode {
     pub fn parse(raw: &str) -> Self {
         match raw {
-            "split" => Self::Split,
-            "total" => Self::Total,
+            "split" | "ba" => Self::Split,
+            "total" | "vol" => Self::Total,
+            "avg" => Self::AvgSize,
+            "prof" => Self::Profile,
+            "dprof" => Self::DeltaProfile,
             "cluster" => Self::Cluster,
             "ladder" => Self::Ladder,
             _ => Self::Delta,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Unit {
+    #[default]
+    Coin,
+    Usd,
+    Trades,
+}
+
+impl Unit {
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "usd" => Self::Usd,
+            "trades" | "cnt" => Self::Trades,
+            _ => Self::Coin,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Shading {
+    #[default]
+    Delta,
+    Volume,
+}
+
+impl Shading {
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "vol" | "volume" => Self::Volume,
+            _ => Self::Delta,
+        }
+    }
+}
+
+/// Full CoinGlass Legend footprint configuration (with Legend defaults).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Config {
+    pub unit: Unit,
+    pub shading: Shading,
+    pub row_merge: u32, // 0 = auto, else 1..100
+    pub display_labels: bool,
+    pub candle: bool,
+    pub poc: bool,
+    pub va_pct: f64,
+    pub imbalance: bool,
+    pub imbalance_ratio: f64, // e.g. 3.0 for 300%
+    pub imbalance_min: f64,
+    pub stacked_rows: usize,
+    pub stacked_zones: bool,
+    pub unfinished: bool,
+    pub poc_migration: bool,
+    pub large_trades: bool,
+    pub totals_cum_delta: bool,
+    pub totals_trades: bool,
+    pub totals_avg_size: bool,
+    pub totals_bs_ratio: bool,
+    pub opacity: f32,
+    pub buy_color: Color,
+    pub sell_color: Color,
+    /// The numbers in the cells: white at 62 %, as the reference starts.
+    pub font_color: Color,
+    /// Filled behind each column over the bar's range, so a heatmap under the
+    /// chart does not show through the cells. None where nothing lies beneath.
+    pub backdrop: Option<Color>,
+    /// The finest row the data holds: a bar whose own rows are coarser has them
+    /// merged by the same factor as the rest. 0 where it is not known.
+    pub grid: f64,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            unit: Unit::Coin,
+            shading: Shading::Delta,
+            row_merge: 0,
+            display_labels: true,
+            candle: true,
+            poc: true,
+            va_pct: 70.0,
+            imbalance: true,
+            imbalance_ratio: 3.0,
+            imbalance_min: 0.0,
+            stacked_rows: 3,
+            stacked_zones: true,
+            unfinished: true,
+            poc_migration: false,
+            large_trades: false,
+            totals_cum_delta: true,
+            totals_trades: false,
+            totals_avg_size: false,
+            totals_bs_ratio: false,
+            opacity: 1.0,
+            buy_color: Color::hex(0x3ea20a),
+            sell_color: Color::hex(0xae0505),
+            font_color: Color { r: 0xff, g: 0xff, b: 0xff, a: 0x9d },
+            backdrop: None,
+            grid: 0.0,
         }
     }
 }
@@ -70,7 +180,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { mode: Mode::default(), value_area: true, stats: true, profile: true }
+        Self { mode: Mode::default(), value_area: false, stats: true, profile: false }
     }
 }
 
@@ -81,8 +191,13 @@ impl Default for Options {
 pub struct Bar {
     pub time: i64,
     pub levels: Vec<(f64, f64, f64)>,
+    /// Optional per-level `(buy_usd, sell_usd, buy_trades, sell_trades)` matching `levels` indices.
+    pub level_extra: Vec<(f64, f64, f64, f64)>,
     pub max_delta: f64,
     pub min_delta: f64,
+    /// The height of the rows it came in, where the data says: some bars come
+    /// coarser than the rest. 0 where it is not known.
+    pub step: f64,
 }
 
 /// What a cell must have to carry a number, in pixels: the height of its row,
@@ -96,15 +211,8 @@ pub const READABLE_SPACING: f64 = 90.0;
 const READABLE_ROW: f32 = 16.0;
 /// A cell is never drawn thinner than this, so a busy bar still reads.
 const MIN_ROW: f32 = 1.0;
-/// A slot narrower than this is all cells: no room for a candle beside them.
-const CANDLE_FROM: f32 = 24.0;
-/// How many times the other side a side must take, one level down, to be an
-/// imbalance. Exocharts asks two and a half, ATAS one and a half; this is
-/// theirs, and the diagonal is everyone's.
-const IMBALANCE: f64 = 2.5;
-/// A level this quiet against the bar's loudest is noise, whatever its ratio.
-const IMBALANCE_FLOOR: f64 = 0.04;
 /// Imbalances in a row that make a run worth marking as one.
+#[cfg(test)]
 const STACKED: usize = 3;
 /// The share of a bar's volume the value area holds, as every platform has it.
 const VALUE_AREA: f64 = 0.7;
@@ -112,15 +220,29 @@ const VALUE_AREA: f64 = 0.7;
 const PROFILE_SHARE: f32 = 0.12;
 /// The table under the bars, a row a figure. The extremes are read at each
 /// minute's close, so they are near the true ones, not the true ones.
-pub const TABLE_ROWS: [&str; 5] = ["Volume", "Delta", "Delta %", "Max Δ ≈", "Min Δ ≈"];
+pub const TABLE_ROWS: [&str; 4] = ["Volume", "Delta", "Delta %", "Cum. delta"];
 /// How tall one row of that table stands, until the reader drags its top edge.
-pub const TABLE_ROW: f32 = 26.0;
+pub const TABLE_ROW: f32 = 17.0;
 /// How short and how tall the reader can make a row.
 const TABLE_ROW_RANGE: (f32, f32) = (12.0, 40.0);
 /// The most of the plot the table takes: the bars are what it stands under.
 const TABLE_SHARE: f32 = 0.5;
-/// The biggest its figures are written, however tall the row.
-const TABLE_TEXT: f32 = 15.0;
+
+/// The strip's rows: volume, delta and its share always, then what the settings switch on.
+pub fn table_rows(cfg: &Config) -> Vec<&'static str> {
+    let mut rows = vec!["Volume", "Delta", "Delta %"];
+    for (on, name) in [(cfg.totals_cum_delta, "Cum. delta"), (cfg.totals_trades, "Trades"), (cfg.totals_avg_size, "Avg size"), (cfg.totals_bs_ratio, "Buy/sell")] {
+        if on {
+            rows.push(name);
+        }
+    }
+    rows
+}
+
+/// How tall a strip of count rows stands, which the price scale keeps clear.
+pub fn table_height_for(row: f32, plot_h: f32, count: usize) -> f32 {
+    (row * count as f32).min(plot_h * TABLE_SHARE)
+}
 
 /// A row height as the reader may have it.
 pub fn table_row(row: f32) -> f32 {
@@ -165,14 +287,29 @@ pub struct Slot {
 }
 
 pub fn slot(center: f32, bar_spacing: f32) -> Slot {
-    let width = (bar_spacing * 0.86).max(2.0);
-    let left = center - width / 2.0;
-    if width < CANDLE_FROM {
-        return Slot { left, width, candle: center, candle_width: 0.0, cells: left, cells_width: width };
+    slot_for(center, bar_spacing, true)
+}
+
+/// The candle in a footprint slot: a body where the bars stand more than 25 px
+/// apart, a line where they do not.
+pub fn candle_width(bar_spacing: f32) -> f32 {
+    if bar_spacing > 25.0 {
+        6.0
+    } else {
+        1.0
     }
-    let candle_width = (width * 0.1).within(3.0, 9.0).round();
-    let gap = 2.0;
-    Slot { left, width, candle: left + candle_width / 2.0, candle_width, cells: left + candle_width + gap, cells_width: width - candle_width - gap }
+}
+
+/// Where a bar's parts sit across its slot: the candle 2 px in from the left,
+/// a gap of 5 px after it (3 px without a candle), then the cells, which stop
+/// 2 px short of the next bar.
+pub fn slot_for(center: f32, bar_spacing: f32, candle: bool) -> Slot {
+    let width = bar_spacing.max(2.0);
+    let left = center - width / 2.0;
+    let body = if candle { candle_width(width) } else { 1.0 };
+    let gap = if candle { 5.0 } else { 3.0 };
+    let cells_width = (width - body - gap - 2.0).max(0.0);
+    Slot { left, width, candle: left + body / 2.0 + 2.0, candle_width: if candle { body } else { 0.0 }, cells: left + body + gap, cells_width }
 }
 
 /// The price one row covers. Fitted, it is the finest round number of `grid`'s
@@ -198,12 +335,45 @@ pub fn row_step(y: &dyn Fn(f64) -> f32, at: f64, grid: f64, fitted: bool) -> f64
     grid * power
 }
 
+/// The row a bar is merged on: `step`, the finest grid merged by a factor, made
+/// that factor of the bar's own rows where they are coarser — as the reference
+/// merges each bar on its own row height.
+pub fn own_step(bar: &Bar, step: f64, grid: f64) -> f64 {
+    if step > 0.0 && grid > 0.0 && bar.step > grid * (1.0 + 1e-9) {
+        step * bar.step / grid
+    } else {
+        step
+    }
+}
+
+/// Where the row holding a level starts: the level's own where the rows are the
+/// bar's own, unmerged (the reference leaves them as they came), else the step
+/// below it.
+pub fn row_low(bar: &Bar, price: f64, step: f64) -> f64 {
+    if bar.step > 0.0 && (step - bar.step).abs() <= bar.step * 1e-9 {
+        price
+    } else {
+        (price / step + 1e-9).floor() * step
+    }
+}
+
+/// The busiest level's index, the lowest where two tie, as the reference picks it.
+pub fn busiest(levels: &[(f64, f64, f64)]) -> Option<usize> {
+    let mut best: Option<(usize, f64)> = None;
+    for (i, (_, buy, sell)) in levels.iter().enumerate() {
+        if best.is_none_or(|(_, most)| buy + sell > most) {
+            best = Some((i, buy + sell));
+        }
+    }
+    best.map(|(i, _)| i)
+}
+
 /// A bar's levels added up onto rows of `step`, lowest first.
 pub fn grouped(bar: &Bar, step: f64) -> Bar {
     let mut levels: Vec<(f64, f64, f64)> = Vec::with_capacity(bar.levels.len());
     for (price, buy, sell) in &bar.levels {
         // A hair over, so a level that is a whole number of steps lands on its own row.
-        let at = (price / step + 1e-9).floor() * step;
+        let at = row_low(bar, *price, step);
         match levels.last_mut() {
             Some(row) if (row.0 - at).abs() < step * 1e-6 => {
                 row.1 += buy;
@@ -239,170 +409,292 @@ fn short(v: f64) -> String {
     format!("{sign}{}{unit}", tradoor_core::format::fixed(n, decimals))
 }
 
-/// A delta, with the sign either way.
-fn signed(v: f64) -> String {
-    if v > 0.0 { format!("+{}", short(v)) } else { short(v) }
-}
 
 /// The bars in view, each at its logical index, their levels put onto rows of
 /// `step` — the same for every bar on screen.
 pub fn paint(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options: Options, step: f64) {
+    paint_with(f, view, bars, options, step, &Config::default());
+}
+
+/// The blue the reference fills volume and average-size cells with, and draws naked POCs in.
+pub const ACCENT: Color = Color { r: 0x3b, g: 0x82, b: 0xf6, a: 0xff };
+
+/// What marks a row: 1 a buy imbalance, 2 a sell imbalance, 4 a row of a
+/// buying run, 8 a row of a selling run, 16 a large-trade cell. levels are in
+/// the unit shown, lowest first; averages is each row's coins per trade (0 where
+/// no trades were counted) and average the bar's own.
+pub fn row_flags(levels: &[(f64, f64, f64)], cfg: &Config, averages: &[f64], average: f64) -> Vec<u8> {
+    let mut flags = vec![0u8; levels.len()];
+    let last = levels.len().saturating_sub(1);
+    if cfg.imbalance {
+        let ratio = cfg.imbalance_ratio.max(1.0);
+        for (i, (_, buy, sell)) in levels.iter().enumerate() {
+            // The diagonal: buying at a row against selling a row beneath, selling
+            // against buying a row above. The bottom row has nothing beneath it,
+            // the top nothing above, so neither is ever measured against nothing.
+            if i > 0 && *buy > 0.0 && *buy >= cfg.imbalance_min && *buy >= ratio * levels[i - 1].2 {
+                flags[i] |= 1;
+            }
+            if i < last && *sell > 0.0 && *sell >= cfg.imbalance_min && *sell >= ratio * levels[i + 1].1 {
+                flags[i] |= 2;
+            }
+        }
+        let need = cfg.stacked_rows.max(1);
+        for (side, run) in [(1u8, 4u8), (2u8, 8u8)] {
+            let on: Vec<bool> = flags.iter().map(|f| f & side != 0).collect();
+            for (from, to) in stacked_by(&on, need) {
+                for f in &mut flags[from..=to] {
+                    *f |= run;
+                }
+            }
+        }
+    }
+    if average > 0.0 {
+        for (i, a) in averages.iter().enumerate().take(levels.len()) {
+            if *a > 0.0 && *a >= 3.0 * average {
+                flags[i] |= 16;
+            }
+        }
+    }
+    flags
+}
+
+/// Trades counted at each row once grouped as grouped groups them; 0 where none were.
+fn grouped_counts(bar: &Bar, step: f64) -> Vec<f64> {
+    let mut rows: Vec<(f64, f64)> = Vec::with_capacity(bar.levels.len());
+    for (i, (price, _, _)) in bar.levels.iter().enumerate() {
+        let at = row_low(bar, *price, step);
+        let n = bar.level_extra.get(i).map_or(0.0, |e| e.2 + e.3);
+        match rows.last_mut() {
+            Some(row) if (row.0 - at).abs() < step * 1e-6 => row.1 += n,
+            _ => rows.push((at, n)),
+        }
+    }
+    rows.into_iter().map(|(_, n)| n).collect()
+}
+
+/// A fill at the reference's opacity, under the one the reader set.
+#[allow(clippy::too_many_arguments)]
+fn shade(f: &mut Frame, color: Color, alpha: f64, opacity: f32, x: f32, y: f32, w: f32, h: f32) {
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    let a = (alpha.within(0.0, 1.0) as f32 * opacity * 255.0).round().within(0.0, 255.0) as u8;
+    f.rect(x, y, w, h, color.with_alpha(a));
+}
+
+/// Every column as the reference draws it. Cells are shaded in the footprint's
+/// own buy and sell colours, never the candles': a theme with white candles
+/// would otherwise paint white blocks. Numbers are written only where the row
+/// is 10 px tall and the cell 60 px wide (Bid x Ask) or 36 px (the rest).
+pub fn paint_with(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options: Options, step: f64, cfg: &Config) {
     let t = view.theme;
     let mode = options.mode;
-    let weight = |buy: f64, sell: f64| match mode {
-        Mode::Split => buy.max(sell),
-        Mode::Delta | Mode::Ladder => (buy - sell).abs(),
-        Mode::Total | Mode::Cluster => buy + sell,
-    };
+    let (buy_c, sell_c) = (cfg.buy_color, cfg.sell_color);
+    let opacity = cfg.opacity.within(0.0, 1.0);
     // Only the bars in view, each put onto the screen's rows.
-    let rows: Vec<(f32, Bar)> = bars
+    let kept: Vec<(f32, &Bar)> = bars
         .iter()
         .filter_map(|(logical, bar)| {
             let x = (view.x)(*logical);
-            let s = slot(x, view.bar_spacing);
+            let s = slot_for(x, view.bar_spacing, cfg.candle);
             if bar.levels.is_empty() || s.left + s.width < view.plot.x || s.left > view.plot.right() {
                 return None;
             }
-            let step = if step > 0.0 { step } else { level_step(bar) };
-            Some((x, grouped(bar, step)))
+            Some((x, *bar))
         })
         .collect();
-    if !rows.iter().flat_map(|(_, bar)| bar.levels.iter()).any(|(_, buy, sell)| weight(*buy, *sell) > 0.0) {
+    let rows: Vec<(f32, Bar)> = kept
+        .iter()
+        .map(|(x, bar)| {
+            let step = if step > 0.0 { own_step(bar, step, cfg.grid) } else { level_step(bar) };
+            (*x, grouped(bar, step))
+        })
+        .collect();
+    if !rows.iter().flat_map(|(_, bar)| bar.levels.iter()).any(|(_, buy, sell)| buy + sell > 0.0) {
         return;
     }
     // Numbers are written after every fill, so the table's background would not
     // hide what the bars write: they stop at its top themselves.
     let above = Rect { h: view.plot.h - if options.stats { view.table } else { 0.0 }, ..view.plot };
 
-    for (x, bar) in &rows {
-        // A cell is filled against the loudest level of ITS OWN bar. Against
-        // the loudest on screen, a busy minute an hour ago left every level of
-        // every quiet bar the same near-invisible wash.
-        let loudest = bar.levels.iter().map(|(_, buy, sell)| weight(*buy, *sell)).fold(0.0_f64, f64::max);
-        if loudest <= 0.0 {
+    // The merged row's height where the scale is, as the reference measures it
+    // once for all the bars: the gap between rows, the font, whether numbers fit.
+    let merged_px = kept.first().map_or(0.0, |(_, bar)| {
+        let at = bar.levels[bar.levels.len() / 2].0;
+        ((view.y)(at) - (view.y)(at + step.max(0.0))).abs()
+    });
+    let device = 1.0 / f.dpr;
+    let gap = if merged_px > 4.0 { (f.dpr.round().max(1.0)) / f.dpr } else { 0.0 };
+    let font = (merged_px.floor() - 2.0).within(9.0, 11.0);
+    let whole = cfg.unit == Unit::Trades;
+    let plus = |v: f64| format!("{}{}", if v > 0.0 { "+" } else { "" }, figure(v, whole));
+    for ((x, coins), (_, original)) in rows.iter().zip(&kept) {
+        let s = slot_for(*x, view.bar_spacing, cfg.candle);
+        if s.cells_width < 2.0 || coins.levels.is_empty() {
             continue;
         }
-        let s = slot(*x, view.bar_spacing);
-        let step = if step > 0.0 { step } else { level_step(bar) };
-        let row = row_height(view, bar.levels[bar.levels.len() / 2].0, step);
-        let half = s.cells_width / 2.0;
-        let pad = 3.0;
-        // A number as big as its row allows and small enough to fit across its cell, or none.
-        let fit = |text: &str, room: f32| fitted(view, text, room, row);
-        let top_of = |price: f64| (view.y)(price + step);
-        let full_at = |price: f64| row_height(view, price, step);
-        // A pixel between rows once there is room for one, so each cell reads as its own.
-        let drawn_at = |price: f64| {
-            let full = full_at(price);
-            (full - if full >= 6.0 { 1.0 } else { 0.5 }).max(MIN_ROW)
+        let step = if step > 0.0 { own_step(original, step, cfg.grid) } else { level_step(original) };
+        // The levels in the unit shown; coins per trade from the counts, where there are any.
+        let bar = &grouped_for_unit(original, step, cfg.unit, Mode::Split);
+        let counts = grouped_counts(original, step);
+        let averages: Vec<f64> = coins.levels.iter().zip(&counts).map(|((_, b, s), n)| if *n > 0.0 { (b + s) / n } else { 0.0 }).collect();
+        let traded: f64 = counts.iter().sum();
+        let bar_average = if traded > 0.0 { coins.levels.iter().map(|(_, b, s)| b + s).sum::<f64>() / traded } else { 0.0 };
+        let labels = cfg.display_labels && mode != Mode::Profile && merged_px >= 10.0 && s.cells_width >= if mode == Mode::Split { 60.0 } else { 36.0 };
+        let flags = row_flags(&bar.levels, cfg, &averages, bar_average);
+        let most = |value: &dyn Fn(f64, f64, usize) -> f64| bar.levels.iter().enumerate().map(|(i, (_, b, s))| value(*b, *s, i)).fold(0.0_f64, f64::max).max(f64::MIN_POSITIVE);
+        let average = |i: usize| averages.get(i).copied().unwrap_or(0.0);
+        let max_side = most(&|b, s, _| b.max(s));
+        let max_delta = most(&|b, s, _| (b - s).abs());
+        let max_total = most(&|b, s, _| b + s);
+        let max_avg = most(&|_, _, i| average(i));
+        let max_running = {
+            let mut run = 0.0_f64;
+            bar.levels.iter().map(|(_, b, s)| {
+                run += b - s;
+                run.abs()
+            }).fold(0.0_f64, f64::max).max(f64::MIN_POSITIVE)
         };
-        let on_screen = |price: f64| top_of(price) + full_at(price) >= above.y && top_of(price) <= above.bottom();
+        // The cells from the slot's edges, snapped to device pixels.
+        let l = f.snap(s.cells);
+        let w = f.snap(s.cells + s.cells_width) - l;
+        let n = f.snap(l + w / 2.0);
+        let by_sign = |v: f64| if v >= 0.0 { buy_c } else { sell_c };
 
-        // The delta added up from the foot of the bar, for the ladder.
+        if let Some(back) = cfg.backdrop {
+            let (y0, y1) = (f.snap((view.y)(bar.levels[bar.levels.len() - 1].0 + step)), f.snap((view.y)(bar.levels[0].0)));
+            let (top, bottom) = (y0.min(y1).max(above.y), y0.max(y1).min(above.bottom()));
+            if bottom > top {
+                f.rect(l, top, w, bottom - top, back);
+            }
+        }
+
         let mut running = 0.0;
-        for (price, buy, sell) in &bar.levels {
+        for (i, (price, buy, sell)) in bar.levels.iter().enumerate() {
             running += buy - sell;
-            if !on_screen(*price) {
+            let top = (view.y)(price + step);
+            let full = ((view.y)(*price) - top).abs();
+            if top + full < above.y || top > above.bottom() {
                 continue;
             }
-            let (top, drawn) = (top_of(*price), drawn_at(*price));
-            let alpha = |v: f64| (55.0 + 200.0 * (v / loudest).within(0.0, 1.0).sqrt() as f32) as u8;
-            // A number reads in black or white, whichever stands out more from
-            // the colour its cell actually shows — the fill over the background.
-            let ink = |color: Color, fill: u8| color.with_alpha(fill).over(t.background).ink();
-            let side = if buy >= sell { t.bull } else { t.bear };
-            let middle = top + drawn / 2.0;
+            let y = f.snap(top);
+            let h = (f.snap(top + full) - y - gap).max(device);
+            let middle = top + full / 2.0;
+            let (delta, total) = (buy - sell, buy + sell);
+            let bits = if cfg.imbalance { flags[i] } else { flags[i] & 16 };
+            let show = labels && h >= 9.0;
+            let ink = cfg.font_color;
             match mode {
                 Mode::Split => {
-                    f.rect(s.cells, top, half - 0.5, drawn, t.bear.with_alpha(alpha(*sell)));
-                    f.rect(s.cells + half + 0.5, top, half - 0.5, drawn, t.bull.with_alpha(alpha(*buy)));
-                    let (sold, bought) = (short(*sell), short(*buy));
-                    if let Some(size) = fit(&sold, half - pad) {
-                        f.text(s.cells + half - pad, middle, sold, ink(t.bear, alpha(*sell)), Align::Right, Baseline::Middle, size, None, Some(above));
+                    if cfg.shading == Shading::Volume {
+                        shade(f, sell_c, 0.05 + 0.5 * sell / max_side, opacity, l, y, n - l, h);
+                        shade(f, buy_c, 0.05 + 0.5 * buy / max_side, opacity, n, y, l + w - n, h);
+                    } else {
+                        shade(f, by_sign(delta), 0.07 + 0.45 * (delta.abs() / max_delta).min(1.0), opacity, l, y, w, h);
                     }
-                    if let Some(size) = fit(&bought, half - pad) {
-                        f.text(s.cells + half + pad, middle, bought, ink(t.bull, alpha(*buy)), Align::Left, Baseline::Middle, size, None, Some(above));
+                    if bits & 2 != 0 {
+                        shade(f, sell_c, 0.6, opacity, l, y, n - l, h);
+                    }
+                    if bits & 1 != 0 {
+                        shade(f, buy_c, 0.6, opacity, n, y, l + w - n, h);
+                    }
+                    if show {
+                        f.text(n - 5.0, middle, figure(*sell, whole), ink, Align::Right, Baseline::Middle, font, None, Some(above));
+                        f.text(n + 5.0, middle, figure(*buy, whole), ink, Align::Left, Baseline::Middle, font, None, Some(above));
+                    }
+                }
+                Mode::Delta | Mode::Ladder => {
+                    let (value, loudest) = if mode == Mode::Ladder { (running, max_running) } else { (delta, max_delta) };
+                    shade(f, by_sign(value), 0.07 + 0.5 * (value.abs() / loudest).min(1.0), opacity, l, y, w, h);
+                    if show {
+                        f.text(n, middle, plus(value), ink, Align::Center, Baseline::Middle, font, None, Some(above));
+                    }
+                }
+                Mode::Total => {
+                    shade(f, ACCENT, 0.07 + 0.5 * total / max_total, opacity, l, y, w, h);
+                    if show {
+                        f.text(n, middle, figure(total, whole), ink, Align::Center, Baseline::Middle, font, None, Some(above));
                     }
                 }
                 Mode::Cluster => {
-                    // The length of the bar is the reading, which is all a
-                    // chart zoomed out has room to say; where the row has room,
-                    // the volume is written too.
-                    let total = buy + sell;
-                    let (bar, fill) = (s.cells_width * (total / loudest).within(0.0, 1.0) as f32, alpha(total));
-                    f.rect(s.cells, top, bar, drawn, side.with_alpha(fill));
-                    let text = short(total);
-                    if let Some((on, size)) = on_or_past(view, &text, bar, s.cells_width, row) {
-                        let (from, color) = if on { (s.cells, ink(side, fill)) } else { (s.cells + bar, t.background.ink()) };
-                        f.text(from + pad, middle, text, color, Align::Left, Baseline::Middle, size, None, Some(above));
+                    // A bar across the cell as long as the row was busy, in the side that took more;
+                    // its volume on it or just past it, wherever it fits whole.
+                    let length = w * (total / max_total).min(1.0) as f32;
+                    shade(f, by_sign(delta), 0.6, opacity, l, y, length, h);
+                    if cfg.display_labels {
+                        let text = figure(total, whole);
+                        if let Some((on, size)) = on_or_past(view, &text, length, w, full) {
+                            f.text(if on { l } else { l + length } + 3.0, middle, text, ink, Align::Left, Baseline::Middle, size, None, Some(above));
+                        }
                     }
                 }
-                Mode::Delta | Mode::Total | Mode::Ladder => {
-                    let value = match mode {
-                        Mode::Total => buy + sell,
-                        Mode::Ladder => running,
-                        _ => buy - sell,
-                    };
-                    let color = if mode == Mode::Total { side } else if value >= 0.0 { t.bull } else { t.bear };
-                    f.rect(s.cells, top, s.cells_width, drawn, color.with_alpha(alpha(value.abs())));
-                    let text = if mode == Mode::Total { short(value) } else { signed(value) };
-                    if let Some(size) = fit(&text, s.cells_width) {
-                        f.text(s.cells + s.cells_width / 2.0, middle, text, ink(color, alpha(value.abs())), Align::Center, Baseline::Middle, size, None, Some(above));
+                Mode::AvgSize => {
+                    let avg = average(i);
+                    shade(f, ACCENT, 0.07 + 0.5 * (avg / max_avg).min(1.0), opacity, l, y, w, h);
+                    if show {
+                        f.text(n, middle, figure(avg, false), ink, Align::Center, Baseline::Middle, font, None, Some(above));
+                    }
+                }
+                Mode::Profile => {
+                    // Sold out to the left of the middle, bought out to the right, each against the bar's busiest side.
+                    let half = w / 2.0 - 1.0;
+                    let (sold, bought) = ((sell / max_side) as f32 * half, (buy / max_side) as f32 * half);
+                    shade(f, sell_c, if bits & 2 != 0 { 1.0 } else { 0.6 }, opacity, n - 1.0 - sold, y, sold, h);
+                    shade(f, buy_c, if bits & 1 != 0 { 1.0 } else { 0.6 }, opacity, n + 1.0, y, bought, h);
+                }
+                Mode::DeltaProfile => {
+                    let length = ((delta.abs() / max_delta) as f32 * w).max(gap.max(1.0));
+                    shade(f, by_sign(delta), if bits & 3 != 0 { 0.95 } else { 0.6 }, opacity, l, y, length, h);
+                    if show {
+                        f.text(l + 4.0, middle, plus(delta), ink, Align::Left, Baseline::Middle, font, None, Some(above));
+                    }
+                }
+            }
+            // A run of imbalances: a strip at the cell's edge, buying at the right, selling at the left.
+            if bits & 4 != 0 {
+                shade(f, buy_c, 1.0, opacity, l + w - 2.0, y, 2.0, h);
+            }
+            if bits & 8 != 0 {
+                shade(f, sell_c, 1.0, opacity, l, y, 2.0, h);
+            }
+            // Trades three times the bar's average size, where the large-trade cells are on.
+            if cfg.large_trades && bits & 16 != 0 && h >= 4.0 {
+                f.circle(l + w - 4.0, y + (h / 2.0).min(4.0), 2.0, ACCENT);
+            }
+        }
+
+        // The row that traded most, framed.
+        if cfg.poc {
+            if let Some(i) = busiest(&bar.levels) {
+                let price = bar.levels[i].0;
+                let top = f.snap((view.y)(price + step));
+                let h = (f.snap((view.y)(price)) - top - gap).max(device);
+                if top + h >= above.y && top <= above.bottom() {
+                    if h >= 3.0 {
+                        f.stroke_rect(l + 0.5, top + 0.5, w - 1.0, h - 1.0, 1.0, t.text);
+                    } else {
+                        f.rect(l, top, w, 1.0, t.text);
                     }
                 }
             }
         }
-
-        // A side that took far more than the other side took one level away.
-        // The diagonal, because a buyer lifts the offer where a seller hits the
-        // bid a level beneath it.
-        let mut bought_runs = vec![false; bar.levels.len()];
-        let mut sold_runs = vec![false; bar.levels.len()];
-        if row >= 2.0 {
-            let at = |price: f64| bar.levels.iter().find(|(p, _, _)| (p - price).abs() < step / 2.0);
-            for (i, (price, buy, sell)) in bar.levels.iter().enumerate() {
-                let (top, drawn) = (top_of(*price), drawn_at(*price));
-                let below_sell = at(*price - step).map_or(0.0, |(_, _, s)| *s);
-                let above_buy = at(*price + step).map_or(0.0, |(_, b, _)| *b);
-                let (bought_into, sold_into) = imbalanced(*buy, *sell, below_sell, above_buy, loudest);
-                bought_runs[i] = bought_into;
-                sold_runs[i] = sold_into;
-                if !on_screen(*price) {
-                    continue;
-                }
-                let (bought_x, sold_x, w) = if mode == Mode::Split { (s.cells + half, s.cells, half) } else { (s.cells, s.cells, s.cells_width) };
-                if bought_into {
-                    f.stroke_rect(bought_x, top, w, drawn, 1.0, t.bull);
-                }
-                if sold_into {
-                    f.stroke_rect(sold_x, top, w, drawn, 1.0, t.bear);
-                }
-            }
-        }
-
-        // Three imbalances in a row or more: a band of one-sided aggression,
-        // which is what an order-flow reader is actually looking for. Marked
-        // beside the cells so the run reads as one thing.
-        for (side, runs) in [(t.bull, stacked(&bought_runs)), (t.bear, stacked(&sold_runs))] {
-            for (from, to) in runs {
-                let top = top_of(bar.levels[to].0);
-                let bottom = top_of(bar.levels[from].0) + drawn_at(bar.levels[from].0);
-                let at_x = if side == t.bull { s.cells + s.cells_width + 1.0 } else { s.cells - 2.0 };
-                f.rect(at_x, top, 2.0, bottom - top, side);
-            }
-        }
-
-        // The rows holding most of the bar's volume, and the one that held most.
+        // The value area, a strip just right of the cells.
         if options.value_area {
-            if let Some((low, high)) = value_area(&bar.levels) {
-                let top = top_of(bar.levels[high].0);
-                let bottom = top_of(bar.levels[low].0) + drawn_at(bar.levels[low].0);
-                f.stroke_rect(s.cells, top, s.cells_width, bottom - top, 1.0, t.text.with_alpha(70));
+            if let Some((low, high)) = value_area_at(&bar.levels, cfg.va_pct / 100.0) {
+                let (y0, y1) = ((view.y)(bar.levels[high].0 + step), (view.y)(bar.levels[low].0));
+                f.rect(l + w + 1.0, y0.min(y1), 2.0, (y1 - y0).abs(), t.text);
             }
         }
-        if let Some(index) = bar.levels.iter().enumerate().max_by(|a, b| (a.1 .1 + a.1 .2).total_cmp(&(b.1 .1 + b.1 .2))).map(|(i, _)| i) {
-            let price = bar.levels[index].0;
-            f.stroke_rect(s.cells, top_of(price), s.cells_width, drawn_at(price), 1.0, t.text.with_alpha(150));
+        // The bar's delta over its top row, where the bars are wide enough to carry
+        // it and the strip of totals under the bars does not already say it.
+        if !options.stats && view.bar_spacing > 30.0 && merged_px > 0.0 {
+            let delta: f64 = bar.levels.iter().map(|(_, b, s)| b - s).sum();
+            let size = (1.2 * merged_px).min(view.bar_spacing / 3.0).min(13.0).max(10.0);
+            let y = (view.y)(bar.levels[bar.levels.len() - 1].0 + step) - 3.0;
+            if y - size >= above.y && y <= above.bottom() {
+                f.text(*x, y, compact(delta), by_sign(delta), Align::Center, Baseline::Bottom, size, None, Some(above));
+            }
         }
     }
 
@@ -428,20 +720,21 @@ pub fn paint(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options: Opti
             if top + drawn < above.y || top > above.bottom() || loudest <= 0.0 {
                 continue;
             }
-            let w = (room * ((buy + sell) / loudest) as f32).max(1.0);
-            let color = if buy >= sell { t.bull } else { t.bear };
-            f.rect(view.plot.right() - w, top, w, drawn, color.with_alpha(90));
-            // What traded there, written from the right as the bar grows.
+            // Sold and bought side by side from the right edge, the sold part outermost.
+            let whole = (room * ((buy + sell) / loudest) as f32).max(1.0);
+            let sold = whole * (sell / (buy + sell).max(f64::MIN_POSITIVE)) as f32;
+            f.rect(view.plot.right() - whole, top, whole - sold, drawn, buy_c.with_alpha(150));
+            f.rect(view.plot.right() - sold, top, sold, drawn, sell_c.with_alpha(150));
             let text = short(buy + sell);
-            if let Some((on, size)) = on_or_past(view, &text, w, room, row_height(view, *price, step)) {
-                let (to, ink) = if on { (view.plot.right(), color.with_alpha(90).over(t.background).ink()) } else { (view.plot.right() - w, t.background.ink()) };
+            if let Some((on, size)) = on_or_past(view, &text, whole, room, row_height(view, *price, step)) {
+                let (to, ink) = if on { (view.plot.right(), t.text) } else { (view.plot.right() - whole, t.text) };
                 f.text(to - 3.0, top + drawn / 2.0, text, ink, Align::Right, Baseline::Middle, size, None, Some(above));
             }
         }
     }
 
     if options.stats {
-        table(f, view, &rows);
+        table(f, view, bars, &kept, cfg);
     }
 }
 
@@ -474,60 +767,162 @@ fn on_or_past(view: &View<'_>, text: &str, bar: f32, room: f32, row: f32) -> Opt
     }
 }
 
-/// What each bar came to, in a table along the foot of the plot: a row a
-/// figure, a cell a bar, under the bar it belongs to. Each row is shaded
-/// against its own loudest on screen, so a big bar stands out of its row.
-fn table(f: &mut Frame, view: &View<'_>, rows: &[(f32, Bar)]) {
+/// A figure as the reference writes it in the strip and on the card: B and M
+/// with two decimals, K with one from ten thousand and two under, whole from a
+/// hundred (or always, for counts), then one, two, or two figures.
+pub fn figure(v: f64, whole: bool) -> String {
+    let a = v.abs();
+    let sign = if v < 0.0 { "-" } else { "" };
+    if a >= 1e9 {
+        format!("{sign}{:.2}B", a / 1e9)
+    } else if a >= 1e6 {
+        format!("{sign}{:.2}M", a / 1e6)
+    } else if a >= 1e4 {
+        format!("{sign}{:.1}K", a / 1e3)
+    } else if a >= 1e3 {
+        format!("{sign}{:.2}K", a / 1e3)
+    } else if whole || a >= 100.0 {
+        format!("{sign}{a:.0}")
+    } else if a >= 10.0 {
+        format!("{sign}{a:.1}")
+    } else if a >= 1.0 {
+        format!("{sign}{a:.2}")
+    } else if a > 0.0 {
+        let digits = (2 - (a.log10().floor() as i32) - 1).max(0) as usize;
+        let text = format!("{a:.digits$}");
+        let text = if text.contains('.') { text.trim_end_matches('0').trim_end_matches('.').to_string() } else { text };
+        format!("{sign}{text}")
+    } else {
+        "0".to_string()
+    }
+}
+
+/// A bar's delta as the reference writes it over the bar: one decimal under a
+/// hundred of a unit (K, M, B), none past it, trailing zeros dropped.
+pub fn compact(v: f64) -> String {
+    let a = v.abs();
+    let trim = |s: String| if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s };
+    if a >= 1e9 {
+        format!("{}B", trim(format!("{:.*}", if a >= 1e11 { 0 } else { 1 }, v / 1e9)))
+    } else if a >= 1e6 {
+        format!("{}M", trim(format!("{:.*}", if a >= 1e8 { 0 } else { 1 }, v / 1e6)))
+    } else if a >= 1e3 {
+        format!("{}K", trim(format!("{:.*}", if a >= 1e5 { 0 } else { 1 }, v / 1e3)))
+    } else {
+        trim(format!("{:.*}", if a >= 100.0 { 0 } else if a >= 10.0 { 1 } else { 2 }, v))
+    }
+}
+
+/// What a bar came to in the unit shown: bought, sold, its trades (None where
+/// the data has no counts) and coins a trade.
+fn totals(bar: &Bar, unit: Unit) -> (f64, f64, Option<f64>, f64) {
+    let (mut buy, mut sell, mut trades, mut coins, mut counted) = (0.0, 0.0, 0.0, 0.0, false);
+    for (i, &(price, b, s)) in bar.levels.iter().enumerate() {
+        let extra = bar.level_extra.get(i).copied();
+        let (ub, us) = match unit {
+            Unit::Coin => (b, s),
+            Unit::Usd => extra.map_or((b * price, s * price), |e| (e.0, e.1)),
+            Unit::Trades => extra.map_or((0.0, 0.0), |e| (e.2, e.3)),
+        };
+        buy += ub;
+        sell += us;
+        coins += b + s;
+        if let Some(e) = extra {
+            counted = true;
+            trades += e.2 + e.3;
+        }
+    }
+    (buy, sell, counted.then_some(trades), if trades > 0.0 { coins / trades } else { 0.0 })
+}
+
+/// What each bar came to, in a strip along the foot of the plot: a row a figure,
+/// a cell a bar, shaded by its share of the loudest on screen (a fixed share for
+/// the running delta, the trades and the size), the figures written where the
+/// bars stand 44 px apart, the rows named in boxes over the left edge. The
+/// running delta starts each UTC day, counted from the day's first bar even
+/// where that is off screen (600 bars back at most).
+fn table(f: &mut Frame, view: &View<'_>, all: &[(f64, &Bar)], shown: &[(f32, &Bar)], cfg: &Config) {
     let t = view.theme;
-    let row = view.table / TABLE_ROWS.len() as f32;
+    let names = table_rows(cfg);
+    let row = view.table / names.len() as f32;
     let top = view.plot.bottom() - view.table;
-    f.rect(view.plot.x, top, view.plot.w, view.table, t.background);
+    f.rect(view.plot.x, top, view.plot.w, view.table, t.background.with_alpha(230));
     f.hline(view.plot.x, view.plot.right(), top, 1.0, t.border);
     // A grip in the middle of the top edge: it is there to be dragged.
     f.rect(view.plot.x + view.plot.w / 2.0 - 14.0, top - 1.0, 28.0, 3.0, t.text.with_alpha(110));
-    let size = (row * 0.66).min(TABLE_TEXT);
-    // A bar's figures: volume, delta, delta %, the most and the least the delta reached.
-    // None for a bar under the names: their column holds it, and numbers are written over every fill.
-    let longest = TABLE_ROWS.iter().map(|name| name.chars().count()).max().unwrap_or(0);
-    let names_end = view.plot.x + 12.0 + longest as f32 * char_share(view) * size;
-    // A cell the bar's whole width and its row's whole height: the table reads as one, no gaps.
-    let cell = |x: f32| (x - view.bar_spacing / 2.0, view.bar_spacing);
-    let figures: Vec<(f32, [f64; 5])> = rows
+    let whole = cfg.unit == Unit::Trades;
+    let interval = all.windows(2).map(|w| w[1].1.time - w[0].1.time).filter(|d| *d > 0).min().unwrap_or(0);
+    let daily = interval > 0 && interval < 86_400_000;
+    let day_of = |time: i64| time.div_euclid(86_400_000);
+    let delta_of = |bar: &Bar| {
+        let (b, s, _, _) = totals(bar, cfg.unit);
+        b - s
+    };
+    // The running delta from the start of the first shown bar's day.
+    let mut running = 0.0;
+    let mut day = i64::MIN;
+    if let Some((_, first)) = shown.first() {
+        day = day_of(first.time);
+        if daily {
+            let reach = first.time - 600 * interval;
+            running = all.iter().filter(|(_, b)| b.time < first.time && b.time >= reach && day_of(b.time) == day).map(|(_, b)| delta_of(b)).sum();
+        }
+    }
+    let figures: Vec<(f32, f64, f64, f64, f64, Option<f64>, f64)> = shown
         .iter()
-        .filter(|(x, _)| cell(*x).0 >= names_end)
         .map(|(x, bar)| {
-            let (bought, sold) = bar.levels.iter().fold((0.0, 0.0), |(b, s), (_, buy, sell)| (b + buy, s + sell));
-            let volume = bought + sold;
-            let delta = bought - sold;
-            let share = if volume > 0.0 { delta / volume * 100.0 } else { 0.0 };
-            (*x, [volume, delta, share, bar.max_delta.max(0.0), bar.min_delta.min(0.0)])
+            let (buy, sell, trades, avg) = totals(bar, cfg.unit);
+            if daily && day_of(bar.time) != day {
+                running = 0.0;
+                day = day_of(bar.time);
+            }
+            running += buy - sell;
+            (*x, buy, sell, buy + sell, running, trades, avg)
         })
         .collect();
-    for (r, _) in TABLE_ROWS.iter().enumerate() {
-        let loudest = figures.iter().map(|(_, v)| v[r].abs()).fold(0.0_f64, f64::max);
-        let y = top + r as f32 * row;
-        for (x, values) in &figures {
-            let (left, width) = cell(*x);
-            let v = values[r];
-            let strength = if loudest > 0.0 { (v.abs() / loudest).within(0.0, 1.0).sqrt() } else { 0.0 };
-            let color = if r == 0 { t.text } else if v >= 0.0 { t.bull } else { t.bear };
-            let alpha = (if r == 0 { 12.0 + 60.0 * strength } else { 25.0 + 160.0 * strength }) as u8;
-            f.rect(left, y, width, row, color.with_alpha(alpha));
-            let text = match r {
-                0 => short(v),
-                2 => format!("{}{}%", if v > 0.0 { "+" } else { "" }, tradoor_core::format::fixed(v, 0)),
-                _ => signed(v),
+    let loudest_volume = figures.iter().map(|v| v.3).fold(0.0_f64, f64::max);
+    let loudest_delta = figures.iter().map(|v| (v.1 - v.2).abs()).fold(0.0_f64, f64::max);
+    let written = view.bar_spacing >= 44.0;
+    for &(x, buy, sell, volume, running, trades, avg) in &figures {
+        let delta = buy - sell;
+        let pct = if volume != 0.0 { delta / volume * 100.0 } else { 0.0 };
+        let plus = |v: f64| if v > 0.0 { "+" } else { "" };
+        let cells: Vec<(String, Option<f64>, f64)> = names
+            .iter()
+            .map(|name| match *name {
+                "Volume" => (figure(volume, whole), None, volume / if loudest_volume > 0.0 { loudest_volume } else { 1.0 }),
+                "Delta" => (format!("{}{}", plus(delta), figure(delta, whole)), Some(delta), delta.abs() / if loudest_delta > 0.0 { loudest_delta } else { 1.0 }),
+                "Delta %" => (format!("{}{:.1}%", plus(pct), pct), Some(pct), pct.abs() / 30.0),
+                "Cum. delta" => (format!("{}{}", plus(running), figure(running, whole)), Some(running), 0.5),
+                "Trades" => (trades.map_or("—".to_string(), |n| figure(n, true)), None, 0.25),
+                "Avg size" => (if avg != 0.0 { figure(avg, false) } else { "—".to_string() }, None, 0.25),
+                _ => (if sell > 0.0 { format!("{:.2}", buy / sell) } else { "—".to_string() }, Some(delta), (delta.abs() / if volume != 0.0 { volume } else { 1.0 } * 3.0).min(1.0)),
+            })
+            .collect();
+        let (left, width) = (x - view.bar_spacing / 2.0 + 1.0, view.bar_spacing - 2.0);
+        for (r, (text, sign, share)) in cells.into_iter().enumerate() {
+            let y = top + r as f32 * row;
+            let color = match sign {
+                None => t.text,
+                Some(v) if v >= 0.0 => cfg.buy_color,
+                Some(_) => cfg.sell_color,
             };
-            if let Some(size) = fitted_up_to(view, &text, width, row, size) {
-                let ink = color.with_alpha(alpha).over(t.background).ink();
-                f.text(left + width / 2.0, y + row / 2.0, text, ink, Align::Center, Baseline::Middle, size, None, Some(view.plot));
+            let alpha = ((0.08 + 0.42 * share.min(1.0)) * 255.0) as u8;
+            f.rect(left, y + 1.0, width, (row - 2.0).max(1.0), color.with_alpha(alpha));
+            if written {
+                if let Some(size) = fitted_up_to(view, &text, width, row, 11.0) {
+                    f.text(left + width / 2.0, y + row / 2.0, text, t.text, Align::Center, Baseline::Middle, size, None, Some(view.plot));
+                }
             }
         }
     }
-    // The names, in a column of their own at the left.
+    // The names, in boxes over the left edge.
     if row >= NUMBER_HEIGHT {
-        for (r, name) in TABLE_ROWS.iter().enumerate() {
-            f.text(view.plot.x + 6.0, top + r as f32 * row + row / 2.0, (*name).to_string(), t.text.with_alpha(190), Align::Left, Baseline::Middle, size, None, Some(view.plot));
+        for (r, name) in names.iter().enumerate() {
+            let y = top + r as f32 * row;
+            let wide = name.chars().count() as f32 * char_share(view) * 11.0 + 12.0;
+            f.rect(view.plot.x, y + 1.0, wide, (row - 2.0).max(1.0), t.background.with_alpha(235));
+            f.text(view.plot.x + 6.0, y + row / 2.0, (*name).to_string(), t.text.with_alpha(200), Align::Left, Baseline::Middle, 11.0_f32.min(row - 2.0), None, Some(view.plot));
         }
     }
 }
@@ -536,14 +931,20 @@ fn table(f: &mut Frame, view: &View<'_>, rows: &[(f32, Bar)]) {
 /// level outwards, a neighbour at a time — the way every platform builds it.
 /// Returns the lowest and highest row of that band.
 fn value_area(levels: &[(f64, f64, f64)]) -> Option<(usize, usize)> {
+    value_area_at(levels, VALUE_AREA)
+}
+
+/// The rows holding share of a bar's volume, grown from the busiest level outwards.
+pub fn value_area_at(levels: &[(f64, f64, f64)], share: f64) -> Option<(usize, usize)> {
+    let share = if share > 0.0 && share <= 1.0 { share } else { VALUE_AREA };
     let total: f64 = levels.iter().map(|(_, buy, sell)| buy + sell).sum();
     if total <= 0.0 {
         return None;
     }
     let at = |i: usize| levels[i].1 + levels[i].2;
-    let poc = (0..levels.len()).max_by(|a, b| at(*a).total_cmp(&at(*b)))?;
+    let poc = busiest(levels)?;
     let (mut low, mut high, mut held) = (poc, poc, at(poc));
-    while held < total * VALUE_AREA && (low > 0 || high + 1 < levels.len()) {
+    while held < total * share && (low > 0 || high + 1 < levels.len()) {
         let below = if low > 0 { at(low - 1) } else { f64::MIN };
         let above = if high + 1 < levels.len() { at(high + 1) } else { f64::MIN };
         if above >= below {
@@ -557,15 +958,21 @@ fn value_area(levels: &[(f64, f64, f64)]) -> Option<(usize, usize)> {
     Some((low, high))
 }
 
-/// Runs of `STACKED` or more imbalances on the same side, as index ranges.
+/// Runs of STACKED or more imbalances on the same side, as index ranges.
+#[cfg(test)]
 fn stacked(flags: &[bool]) -> Vec<(usize, usize)> {
+    stacked_by(flags, STACKED)
+}
+
+/// Runs of need or more flags in a row, as index ranges.
+fn stacked_by(flags: &[bool], need: usize) -> Vec<(usize, usize)> {
     let mut runs = Vec::new();
     let mut start = None;
     for (i, on) in flags.iter().chain(std::iter::once(&false)).enumerate() {
         match (*on, start) {
             (true, None) => start = Some(i),
             (false, Some(from)) => {
-                if i - from >= STACKED {
+                if i - from >= need {
                     runs.push((from, i - 1));
                 }
                 start = None;
@@ -574,16 +981,6 @@ fn stacked(flags: &[bool]) -> Vec<(usize, usize)> {
         }
     }
     runs
-}
-
-/// Whether a side of a level took far more than the other side took one level
-/// away — the diagonal, because a buyer lifts the offer where a seller hits the
-/// bid beneath it. A level too quiet against the bar's loudest says nothing,
-/// whatever its ratio: one coin against a tenth of one is not aggression.
-fn imbalanced(buy: f64, sell: f64, below_sell: f64, above_buy: f64, loudest: f64) -> (bool, bool) {
-    let loud = |v: f64| v >= loudest * IMBALANCE_FLOOR;
-    let over = |side: f64, diagonal: f64| side >= diagonal * IMBALANCE && side > 0.0;
-    (loud(buy) && over(buy, below_sell), loud(sell) && over(sell, above_buy))
 }
 
 /// How tall one level stands on screen, measured at the price it sits at.
@@ -606,6 +1003,99 @@ pub(crate) fn level_step(bar: &Bar) -> f64 {
     } else {
         step
     }
+}
+
+/// CoinGlass Legend row merge step: selects the smallest factor from
+/// `[1, 2, 5, 10, 20, 50, 100]` (or fixed `row_merge > 0`) so each row meets
+/// Legend's pixel target (13 px when labels shown, 6 px profile, 3 px compact).
+pub fn merge_step(y: &dyn Fn(f64) -> f32, at: f64, base_step: f64, row_merge: u32, labels: bool, mode: Mode, cells_width: f32) -> f64 {
+    let base = if base_step > 0.0 { base_step } else { 1.0 };
+    if row_merge > 0 {
+        return base * f64::from(row_merge);
+    }
+    // The reference: rows 13 px tall where numbers are written, 6 px for a
+    // profile view with a cell 30 px wide, 3 px otherwise; the smallest of its
+    // factors that reaches that.
+    let target = if labels {
+        13.0
+    } else if matches!(mode, Mode::Profile | Mode::DeltaProfile) && cells_width >= 30.0 {
+        6.0
+    } else {
+        3.0
+    };
+    let row = ((y)(at) - (y)(at + base)).abs();
+    if !(row > 0.0) {
+        return base * 5000.0;
+    }
+    let need = target / row;
+    let factor = [1.0_f32, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0].into_iter().find(|f| *f >= need).unwrap_or(5000.0);
+    base * f64::from(factor)
+}
+
+/// Converts a bar's levels into the active `Unit` (`Coin`, `Usd`, `Trades`) and
+/// groups onto `step`.
+pub fn grouped_for_unit(bar: &Bar, step: f64, unit: Unit, mode: Mode) -> Bar {
+    let mut rows: Vec<(f64, f64, f64, f64, f64, f64, f64)> = Vec::with_capacity(bar.levels.len());
+    for (idx, &(price, buy, sell)) in bar.levels.iter().enumerate() {
+        let extra = bar.level_extra.get(idx).copied().unwrap_or((buy * price, sell * price, 0.0, 0.0));
+        let at = if step > 0.0 { row_low(bar, price, step) } else { price };
+        match rows.last_mut() {
+            Some(r) if (r.0 - at).abs() < step.max(1e-9) * 1e-6 => {
+                r.1 += buy;
+                r.2 += sell;
+                r.3 += extra.0;
+                r.4 += extra.1;
+                r.5 += extra.2;
+                r.6 += extra.3;
+            }
+            _ => rows.push((at, buy, sell, extra.0, extra.1, extra.2, extra.3)),
+        }
+    }
+    let levels = rows
+        .into_iter()
+        .map(|(p, b, s, bu, su, bc, sc)| {
+            if mode == Mode::AvgSize {
+                let cnt = bc + sc;
+                let avg = if cnt > 0.0 { (b + s) / cnt } else { b + s };
+                return (p, avg * 0.5, avg * 0.5);
+            }
+            match unit {
+                Unit::Coin => (p, b, s),
+                Unit::Usd => (p, bu, su),
+                Unit::Trades => (p, bc, sc),
+            }
+        })
+        .collect();
+    Bar { levels, level_extra: Vec::new(), ..bar.clone() }
+}
+
+/// Computes Legend Alt+D Footprint Detail Card JSON for `bar`.
+pub fn bar_detail_json(bar: &Bar, step: f64, mode: Mode, cfg: Config) -> String {
+    let g = grouped_for_unit(bar, step.max(1e-9), cfg.unit, mode);
+    let (buy, sell) = g.levels.iter().fold((0.0, 0.0), |(b, s), l| (b + l.1, s + l.2));
+    let vol = buy + sell;
+    let delta = buy - sell;
+    let delta_pct = if vol > 0.0 { delta / vol * 100.0 } else { 0.0 };
+    let trades: f64 = bar.level_extra.iter().map(|e| e.2 + e.3).sum();
+    let avg_size = if trades > 0.0 { vol / trades } else { 0.0 };
+    let poc = busiest(&g.levels).map_or(0.0, |i| g.levels[i].0);
+    let (va_lo, va_hi) = value_area(&g.levels).map_or((0.0, 0.0), |(lo, hi)| (g.levels[lo].0, g.levels[hi].0));
+    let mut imb_buy = 0usize;
+    let mut imb_sell = 0usize;
+    for (i, l) in g.levels.iter().enumerate() {
+        if i > 0 && l.1 > 0.0 && l.1 >= cfg.imbalance_min && l.1 >= cfg.imbalance_ratio * g.levels[i - 1].2 {
+            imb_buy += 1;
+        }
+        if i + 1 < g.levels.len() && l.2 > 0.0 && l.2 >= cfg.imbalance_min && l.2 >= cfg.imbalance_ratio * g.levels[i + 1].1 {
+            imb_sell += 1;
+        }
+    }
+    let unfin_top = g.levels.last().is_some_and(|l| l.1 > 0.0 && l.2 > 0.0);
+    let unfin_bot = g.levels.first().is_some_and(|l| l.1 > 0.0 && l.2 > 0.0);
+    format!(
+        "{{\"time\":{},\"volume\":{},\"delta\":{},\"deltaPct\":{},\"buy\":{},\"sell\":{},\"trades\":{},\"avgSize\":{},\"poc\":{},\"vaLow\":{},\"vaHigh\":{},\"imbBuy\":{},\"imbSell\":{},\"unfinTop\":{},\"unfinBot\":{}}}",
+        bar.time, vol, delta, delta_pct, buy, sell, trades.round(), avg_size, poc, va_lo, va_hi, imb_buy, imb_sell, unfin_top, unfin_bot
+    )
 }
 
 #[cfg(test)]
@@ -631,7 +1121,10 @@ mod tests {
         assert_eq!(short(0.004), "0.004", "a few thousandths of a coin still says something");
         assert_eq!(short(0.0004), "0");
         assert_eq!(short(-3.0), "-3.00", "a delta that lost its minus would say the opposite");
-        assert_eq!(signed(3.0), "+3.00");
+        // As the reference writes them in the cells and the strip (eK), and over a bar (tp).
+        assert_eq!([figure(12.051, false), figure(1234.0, false), figure(12_345.0, false), figure(0.073, false)], ["12.1", "1.23K", "12.3K", "0.073"]);
+        assert_eq!([figure(5.0, true), figure(-3.0, false), figure(0.0, false), figure(2_500_000.0, false)], ["5", "-3.00", "0", "2.50M"]);
+        assert_eq!([compact(-370.25), compact(57.2), compact(1240.0), compact(2.0), compact(4.02)], ["-370", "57.2", "1.2K", "2", "4.02"]);
     }
 
     #[test]
@@ -681,6 +1174,7 @@ mod tests {
 
     #[test]
     fn a_number_takes_the_colour_that_reads_over_its_own_cell() {
+        // The reference writes every number in the font colour, whatever the cell beneath.
         let theme = Theme::default();
         let plot = Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 };
         let mut f = Frame::default();
@@ -688,14 +1182,50 @@ mod tests {
         let x = |l: f64| 200.0 + l as f32;
         let y = |p: f64| 300.0 - (p as f32 - 99.0) * 100.0;
         let view = View { plot, bar_spacing: 80.0, table: 0.0, char_width: 6.0, theme: &theme, x: &x, y: &y };
-        // One level traded a hundred coins, the next a fiftieth of that.
         let bar = Bar { time: 0, levels: vec![(100.0, 100.0, 0.02), (101.0, 0.02, 0.02)], ..Default::default() };
         paint(&mut f, &view, &[(0.0, &bar)], Options { mode: Mode::Split, value_area: false, stats: false, profile: false }, 1.0);
         let colour_of = |text: &str| f.texts.iter().find(|t| t.text == text).map(|t| t.color);
-        let black = Color::hex(0x0f0f0f);
-        let white = Color::hex(0xf2f5f2);
-        assert_eq!(colour_of("100"), Some(black), "over a filled cell, black reads");
-        assert_eq!(colour_of("0.02"), Some(white), "over a faint one, white does — never a grey that reads over neither");
+        let ink = Config::default().font_color;
+        assert_eq!(colour_of("100"), Some(ink));
+        assert_eq!(colour_of("0.02"), Some(ink));
+    }
+
+    /// Cells take the footprint's own colours, never the candles': white candles must not paint white cells.
+    #[test]
+    fn cells_take_the_footprint_colours_whatever_the_candles() {
+        let theme = Theme { bull: Color::hex(0xffffff), bear: Color::hex(0xffffff), ..Theme::default() };
+        let plot = Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 };
+        let mut f = Frame::default();
+        f.begin(400.0, 300.0, 1.0, theme.background);
+        let x = |l: f64| 200.0 + l as f32;
+        let y = |p: f64| 300.0 - (p as f32 - 99.0) * 100.0;
+        let view = View { plot, bar_spacing: 80.0, table: 0.0, char_width: 6.0, theme: &theme, x: &x, y: &y };
+        paint(&mut f, &view, &[(0.0, &bar())], Options { mode: Mode::Split, value_area: false, stats: false, profile: false }, 1.0);
+        let cfg = Config::default();
+        let colours: Vec<(u8, u8, u8)> = f.colors.chunks_exact(4).map(|c| (c[0], c[1], c[2])).collect();
+        let tinted = |c: Color| colours.iter().any(|&(r, g, b)| (r, g, b) == (c.r, c.g, c.b));
+        assert!(tinted(cfg.buy_color) && tinted(cfg.sell_color), "the cells are in the footprint's buy and sell colours");
+    }
+
+    /// Bid x Ask shaded by delta: the whole row in the side that took more, at 0.07 + 0.45 of its share of the bar's largest delta.
+    #[test]
+    fn a_row_is_shaded_by_its_delta_against_the_bar_s_largest() {
+        let cfg = Config::default();
+        let theme = Theme::default();
+        let plot = Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 };
+        let mut f = Frame::default();
+        f.begin(400.0, 300.0, 1.0, theme.background);
+        let x = |l: f64| 200.0 + l as f32;
+        let y = |p: f64| 300.0 - (p as f32 - 99.0) * 100.0;
+        let view = View { plot, bar_spacing: 80.0, table: 0.0, char_width: 6.0, theme: &theme, x: &x, y: &y };
+        // Deltas -3, +1, +7.5: the top row is the loudest, the bottom sold more.
+        let options = Options { mode: Mode::Split, value_area: false, stats: false, profile: false };
+        paint_with(&mut f, &view, &[(0.0, &bar())], options, 1.0, &Config { imbalance: false, poc: false, ..cfg });
+        let alphas: Vec<(u8, u8, u8, u8)> = f.colors.chunks_exact(4).map(|c| (c[0], c[1], c[2], c[3])).collect();
+        let full = ((0.07 + 0.45) * 255.0_f64).round() as u8;
+        assert!(alphas.iter().any(|&(r, g, b, a)| (r, g, b) == (cfg.buy_color.r, cfg.buy_color.g, cfg.buy_color.b) && a == full), "the loudest row at full strength");
+        let sold = ((0.07 + 0.45 * 3.0 / 7.5) * 255.0_f64).round() as u8;
+        assert!(alphas.iter().any(|&(r, g, b, a)| (r, g, b) == (cfg.sell_color.r, cfg.sell_color.g, cfg.sell_color.b) && a == sold), "the sold row at its share");
     }
 
     #[test]
@@ -718,18 +1248,27 @@ mod tests {
 
     #[test]
     fn a_side_that_took_far_more_than_the_diagonal_is_an_imbalance() {
-        // Ten bought against one sold a level beneath: the buyers were paying up.
-        assert_eq!(imbalanced(10.0, 1.0, 1.0, 1.0, 10.0), (true, false));
-        // The same on the other side of the book.
-        assert_eq!(imbalanced(1.0, 10.0, 1.0, 1.0, 10.0), (false, true));
-        // Evenly matched, whichever way it is read.
-        assert_eq!(imbalanced(1.0, 1.0, 1.0, 1.0, 10.0), (false, false));
-        // A tenth of a coin against a hundredth is ten times as much and still
-        // nothing at all, on a bar that traded ten.
-        assert_eq!(imbalanced(0.1, 0.0, 0.01, 0.0, 10.0), (false, false));
-        // Nothing on the diagonal at all, and a side worth noticing: an
-        // imbalance, since the other side was not there to take it.
-        assert_eq!(imbalanced(5.0, 0.0, 0.0, 0.0, 10.0), (true, false));
+        let cfg = Config::default();
+        let flags = |levels: &[(f64, f64, f64)], cfg: &Config| row_flags(levels, cfg, &[], 0.0);
+        // Ten bought against one sold a row beneath: the buyers paid up, at the default 300 %.
+        let bought = [(100.0, 1.0, 1.0), (101.0, 10.0, 1.0), (102.0, 1.0, 1.0)];
+        assert_eq!(flags(&bought, &cfg)[1] & 3, 1);
+        // Ten sold against one bought a row above: the sellers hit the bid.
+        let sold = [(100.0, 1.0, 1.0), (101.0, 1.0, 10.0), (102.0, 1.0, 1.0)];
+        assert_eq!(flags(&sold, &cfg)[1] & 3, 2);
+        // Evenly matched: nothing, and the edges are never measured against nothing.
+        assert!(flags(&[(100.0, 5.0, 1.0), (101.0, 1.0, 1.0), (102.0, 1.0, 5.0)], &cfg).iter().all(|f| f & 3 == 0));
+        // Under the minimum the reader set, a ratio says nothing; imbalances off, no marks at all.
+        assert_eq!(flags(&sold, &Config { imbalance_min: 20.0, ..cfg })[1] & 2, 0);
+        assert!(flags(&sold, &Config { imbalance: false, ..cfg }).iter().all(|f| *f == 0));
+        // Three buying rows in a row are a run, marked on each; two are not.
+        let run = [(100.0, 0.0, 1.0), (101.0, 9.0, 0.0), (102.0, 9.0, 0.0), (103.0, 9.0, 0.0)];
+        let marked = flags(&run, &cfg);
+        assert!(marked[1..].iter().all(|f| f & 4 == 4), "{marked:?}");
+        assert!(flags(&run[..3], &cfg).iter().all(|f| f & 4 == 0));
+        // A row whose trades averaged three times the bar's is a large-trade cell.
+        let big = row_flags(&bought, &cfg, &[0.1, 0.9, 0.1], 0.2);
+        assert_eq!(big.iter().map(|f| f & 16).collect::<Vec<_>>(), vec![0, 16, 0]);
     }
 
     #[test]
@@ -834,14 +1373,17 @@ mod tests {
         assert!(wide.texts.iter().any(|t| t.text == "8.00"), "the loudest level writes what it was");
         assert!(wide.texts.len() >= 6, "both sides of every level: {:?}", wide.texts.len());
 
-        let narrow = paint_at(6.0);
-        assert!(narrow.texts.is_empty(), "no room for numbers, so none are drawn");
+        // Narrow, the cells stay and the numbers go: 20 px leaves a 12 px cell.
+        let narrow = paint_at(20.0);
+        assert!(narrow.texts.is_empty(), "no numbers in a 12 px cell: {:?}", narrow.texts.iter().map(|t| &t.text).collect::<Vec<_>>());
         assert!(narrow.vertex_count() > 0, "the cells are still there");
+        // Too narrow for a cell at all: nothing.
+        assert_eq!(paint_at(8.0).vertex_count(), 0);
     }
 
     #[test]
     fn rows_join_onto_round_steps_and_keep_every_coin() {
-        let bar = Bar { time: 0, levels: vec![(100.0, 1.0, 2.0), (101.0, 3.0, 0.5), (102.0, 0.25, 4.0), (103.0, 1.0, 1.0)], max_delta: 2.0, min_delta: -3.0 };
+        let bar = Bar { time: 0, levels: vec![(100.0, 1.0, 2.0), (101.0, 3.0, 0.5), (102.0, 0.25, 4.0), (103.0, 1.0, 1.0)], max_delta: 2.0, min_delta: -3.0, ..Default::default() };
         let joined = grouped(&bar, 2.0);
         assert_eq!(joined.levels, vec![(100.0, 4.0, 2.5), (102.0, 1.25, 5.0)]);
         assert_eq!((joined.max_delta, joined.min_delta), (2.0, -3.0), "the bar's own figures go with it");
@@ -868,12 +1410,16 @@ mod tests {
 
     #[test]
     fn a_wide_slot_has_a_thin_candle_at_its_left_and_the_cells_beside_it() {
+        // 80 px: a 6 px candle 2 px in, a 5 px gap, cells to 2 px short of the next bar.
         let wide = slot(100.0, 80.0);
-        assert!(wide.candle_width >= 3.0 && wide.candle < wide.cells, "the candle first: {wide:?}");
-        assert!(wide.cells + wide.cells_width <= wide.left + wide.width + 0.01, "the cells within the slot: {wide:?}");
-        let narrow = slot(100.0, 10.0);
-        assert_eq!(narrow.candle_width, 0.0, "too narrow for both, the cells take it all");
-        assert_eq!((narrow.cells, narrow.cells_width), (narrow.left, narrow.width));
+        assert_eq!((wide.left, wide.candle_width, wide.candle), (60.0, 6.0, 65.0));
+        assert_eq!((wide.cells, wide.cells_width), (71.0, 67.0));
+        // 20 px: the candle is a line.
+        let narrow = slot(100.0, 20.0);
+        assert_eq!((narrow.candle_width, narrow.cells, narrow.cells_width), (1.0, 96.0, 12.0));
+        // No candle: a 3 px gap instead.
+        let bare = slot_for(100.0, 80.0, false);
+        assert_eq!((bare.candle_width, bare.cells, bare.cells_width), (0.0, 64.0, 74.0));
     }
 
     #[test]
@@ -892,13 +1438,13 @@ mod tests {
         for name in TABLE_ROWS {
             assert!(texts.contains(&name), "the row {name} is named: {texts:?}");
         }
-        for figure in ["16.5", "+5.50", "+33%", "+6.00", "-1.00"] {
+        for figure in ["16.5", "+5.50", "+33.3%"] {
             assert!(texts.contains(&figure), "{figure} is written: {texts:?}");
         }
         assert_eq!([short(1_366_000_000.0), short(-2_191_000_000.0), short(999_400_000.0)], ["1.37B", "-2.19B", "999M"], "past a thousand million, in B");
-        // Each cell the bar's whole width, touching its row's next: no gap between them.
-        let fills: Vec<f32> = f.positions.chunks(2).map(|p| p[0]).filter(|px| (*px - 160.0).abs() < 0.5 || (*px - 240.0).abs() < 0.5).collect();
-        assert!(!fills.is_empty(), "a cell from one bar's edge to the next");
+        // Each cell the bar's width less a pixel each side, as the reference leaves between bars.
+        let fills: Vec<f32> = f.positions.chunks(2).map(|p| p[0]).filter(|px| (*px - 161.0).abs() < 0.5 || (*px - 239.0).abs() < 0.5).collect();
+        assert!(!fills.is_empty(), "a cell from a pixel inside one bar's edge to a pixel inside the next");
     }
 
     #[test]
@@ -930,11 +1476,11 @@ mod tests {
 
     #[test]
     fn the_table_stays_within_half_the_plot_and_its_figures_grow_with_it() {
-        assert_eq!(table_height(40.0, 1000.0), 200.0);
+        assert_eq!(table_height(40.0, 1000.0), 160.0, "four rows");
         assert_eq!(table_height(40.0, 300.0), 150.0, "half the plot at most");
         assert_eq!(table_row_for(10.0, 1000.0), 12.0, "a row as short as still reads");
         assert_eq!(table_row_for(5000.0, 1000.0), 40.0, "and no taller than this");
-        assert_eq!(table_row_for(5000.0, 300.0), 30.0, "what half the plot allows is what is kept");
+        assert_eq!(table_row_for(5000.0, 300.0), 37.5, "what half the plot allows is what is kept");
 
         let theme = Theme::default();
         let plot = Rect { x: 0.0, y: 0.0, w: 400.0, h: 1000.0 };
@@ -947,7 +1493,54 @@ mod tests {
             paint(&mut f, &view, &[(0.0, &bar())], Options { mode: Mode::Delta, value_area: false, stats: true, profile: false }, 1.0);
             f.texts.iter().find(|t| t.text == "Volume").map(|t| t.size).expect("the row is named")
         };
-        assert!(sizes(30.0) > sizes(18.0) && sizes(18.0) > sizes(12.0));
-        assert_eq!(sizes(40.0), TABLE_TEXT, "however tall the row");
+        // At 11 px, as the reference writes them, smaller only where the row is too short for it.
+        assert_eq!((sizes(40.0), sizes(18.0), sizes(12.0)), (11.0, 11.0, 10.0));
+    }
+
+    #[test]
+    fn legend_row_merge_unit_switch_and_bar_detail_match_spec() {
+        let y = |p: f64| 1000.0 - p as f32 * 2.0; // 2 px per base step
+        assert_eq!(merge_step(&y, 60000.0, 5.0, 0, true, Mode::Split, 67.0), 10.0, "10 px a base row: factor 2 for 13 px");
+        assert_eq!(merge_step(&y, 60000.0, 5.0, 10, true, Mode::Split, 67.0), 50.0, "explicit factor 10 * base 5 = 50");
+        // No numbers: 3 px rows; a profile view with a 30 px cell: 6 px.
+        let fine = |p: f64| 1000.0 - p as f32 * 0.1; // half a pixel a $5 row
+        assert_eq!(merge_step(&fine, 60000.0, 5.0, 0, false, Mode::Split, 14.0), 50.0, "3 px needs 6 rows: factor 10");
+        assert_eq!(merge_step(&fine, 60000.0, 5.0, 0, false, Mode::Profile, 40.0), 100.0, "6 px needs 12 rows: factor 20");
+        assert_eq!(merge_step(&fine, 60000.0, 5.0, 0, false, Mode::Profile, 20.0), 50.0, "a narrow profile cell goes by 3 px");
+
+        let bar = Bar {
+            time: 1_700_000_000_000,
+            levels: vec![(100.0, 2.0, 4.0), (105.0, 15.0, 1.0)],
+            level_extra: vec![(200.0, 400.0, 3.0, 5.0), (1575.0, 105.0, 12.0, 2.0)],
+            max_delta: 14.0,
+            min_delta: -2.0,
+            step: 0.0,
+        };
+        let trades = grouped_for_unit(&bar, 5.0, Unit::Trades, Mode::Split);
+        assert_eq!(trades.levels, vec![(100.0, 3.0, 5.0), (105.0, 12.0, 2.0)]);
+        let usd = grouped_for_unit(&bar, 5.0, Unit::Usd, Mode::Split);
+        assert_eq!(usd.levels, vec![(100.0, 200.0, 400.0), (105.0, 1575.0, 105.0)]);
+        let json = bar_detail_json(&bar, 5.0, Mode::Split, Config::default());
+        assert!(json.contains("\"poc\":105") && json.contains("\"imbBuy\":1") && json.contains("\"unfinTop\":true"));
+    }
+
+    #[test]
+    fn poc_picks_busiest_level_and_recorded_bars_override_history_on_overlap() {
+        let mut bars = std::collections::BTreeMap::new();
+        // History bar at t=1000 and t=2000
+        bars.insert(1000_i64, Bar { time: 1000, levels: vec![(100.0, 2.0, 3.0), (105.0, 10.0, 8.0)], ..Bar::default() });
+        bars.insert(2000_i64, Bar { time: 2000, levels: vec![(100.0, 4.0, 4.0)], ..Bar::default() });
+        // Recorded bar overlaps t=2000 with higher volume at 110.0
+        let recorded = Bar { time: 2000, levels: vec![(100.0, 1.0, 1.0), (110.0, 20.0, 15.0)], ..Bar::default() };
+        if !recorded.levels.is_empty() {
+            bars.insert(recorded.time, recorded);
+        }
+        assert_eq!(bars.len(), 2);
+        let b1 = bars.get(&1000).unwrap();
+        let b2 = bars.get(&2000).unwrap();
+        let j1 = bar_detail_json(b1, 5.0, Mode::Split, Config::default());
+        let j2 = bar_detail_json(b2, 5.0, Mode::Split, Config::default());
+        assert!(j1.contains("\"poc\":105"), "105.0 has vol 18 > 5: {j1}");
+        assert!(j2.contains("\"poc\":110"), "recorded bar wins on overlap with POC at 110.0: {j2}");
     }
 }

@@ -33,12 +33,49 @@ const TABS: readonly { id: Tab; label: string }[] = [
   { id: 'community', label: 'Community' },
   { id: 'mine', label: 'My scripts' },
 ];
+type S3Cat = 'all' | 'templates' | 'favorite' | 'on_chart' | 'heatmaps' | 'order_flow' | 'oi' | 'funding' | 'ls' | 'liq' | 'market' | 'technical';
+const S3_CATS: readonly { id: S3Cat; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'templates', label: 'Popular templates' },
+  { id: 'favorite', label: 'Favorite' },
+  { id: 'on_chart', label: 'On the chart' },
+  { id: 'heatmaps', label: 'Heatmaps' },
+  { id: 'order_flow', label: 'Order Flow' },
+  { id: 'oi', label: 'Open Interest' },
+  { id: 'funding', label: 'Funding Rate' },
+  { id: 'ls', label: 'Long/Short Ratio' },
+  { id: 'liq', label: 'Liquidations' },
+  { id: 'market', label: 'Market' },
+  { id: 'technical', label: 'Technical' },
+];
+const POPULAR_TEMPLATES: readonly { id: string; name: string; desc: string; studies: string; footprint?: boolean }[] = [
+  { id: 'orderflow', name: 'Order flow', desc: 'Footprint + Net Taker Flow + Aggregated CVD', studies: 'flow,futcvd,spotcvd', footprint: true },
+  { id: 'liqhunt', name: 'Liquidation hunt', desc: 'Liquidation Heatmap + Liquidations History + GEX', studies: 'liqheat,liq,gex' },
+  { id: 'derivs', name: 'Derivatives sentiment', desc: 'Funding Rate + Long/Short Ratio + Aggregated OI', studies: 'funding,ls,oi' },
+  { id: 'dualheat', name: 'Dual heatmaps', desc: 'Liquidation Heatmap + Liquidity Heatmap + Order Book Depth', studies: 'liqheat,bookheat,obdepthdelta' },
+];
+function s3CategoryOf(e: Entry): S3Cat {
+  const id = e.id;
+  if (id === 'liqheat' || id === 'bookheat') return 'heatmaps';
+  if (id === 'oi' || id.startsWith('oi') || id === 'cmebtcoi' || id === 'cmeethoi') return 'oi';
+  if (id === 'funding' || id === 'pfr' || id === 'avgfr') return 'funding';
+  if (id === 'ls' || id.startsWith('ls') || id === 'netlong' || id === 'netshort') return 'ls';
+  if (id === 'liq' || id === 'liquidations' || id.startsWith('liq')) return 'liq';
+  if (
+    id === 'flow' || id === 'volumedelta' || id === 'cvd' || id === 'volume' || id === 'taker' ||
+    id === 'futcvd' || id === 'spotcvd' || id.startsWith('obdepth') || id.startsWith('taker') ||
+    id.startsWith('aggfut') || id.startsWith('aggspot') || id.startsWith('whale') || id.startsWith('fx-')
+  ) return 'order_flow';
+  if (id === 'fng' || id === 'premium' || id === 'futspot' || id === 'gex' || id === 'sessiontpo' || id === 'sessions' || id === 'moon' || id === 'keylevels' || id === 'swingmap' || id === 'indexprice' || id === 'basis' || id === 'marketcap' || id === 'premiumidx' || id === 'marginrate' || id === 'grayscaleoi') return 'market';
+  return 'technical';
+}
 /** A row: an entry, with its author's username for one from the Community, or whether one's own is public. */
 type Listed = Entry & { by?: string; tag?: 'public' | 'private' };
 
 export function IndicatorPicker(props: { panel: ChartPanelState; onClose(): void }) {
   const [query, setQuery] = createSignal('');
   const [cur, setCur] = createSignal(0);
+  const [cat, setCat] = createSignal<S3Cat>('all');
   const [defs] = createResource(() => studyCatalog());
   // The tab last open, in this browser.
   const [tab, setTab] = createSignal<Tab>(TABS.find((t) => t.id === readPref('pickerTab'))?.id ?? 'built-in');
@@ -247,6 +284,7 @@ export function IndicatorPicker(props: { panel: ChartPanelState; onClose(): void
           <span class="ishort">{e.short}</span>
         </Show>
         <span class="spacer" />
+        <span class="itag">{tl(e.layer || e.def?.group === 'price' ? 'Main chart' : 'Sub-pane')}</span>
         {/* A script the moderator removed says so, on the chart or not. */}
         <Show when={!shown() || e.where === 'removed'}>
           <span class="where">{e.layer && !removed().includes(e.id) ? tl('hidden') : e.where}</span>
@@ -299,7 +337,7 @@ export function IndicatorPicker(props: { panel: ChartPanelState; onClose(): void
               else pick(e);
             }}
           >
-            <Icon name="plus" size={12} />
+            {shown() ? tl('✓ Added') : tl('+ Add')}
           </button>
         </Show>
       </div>
@@ -380,6 +418,9 @@ export function IndicatorPicker(props: { panel: ChartPanelState; onClose(): void
         }}
       >
         <header>
+          <span class="title caps" style={{ 'margin-right': '10px', 'white-space': 'nowrap' }}>
+            {tl('Indicators')} · {tl('On the chart')} {active().length}
+          </span>
           <Icon name="search" size={12} />
           <input ref={input} class="q" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} placeholder={tl('Search indicators')} aria-label={tl('Search indicators')} />
           <button class="x" onClick={() => props.onClose()}>
@@ -401,45 +442,79 @@ export function IndicatorPicker(props: { panel: ChartPanelState; onClose(): void
             )}
           </For>
         </nav>
-        <div class="list" ref={list} role="listbox">
-          <Show when={tab() !== 'built-in' || defs.state !== 'errored'} fallback={<div class="empty warn">▲ {errorText(defs.error)}</div>}>
-            <Show when={flat().length > 0 || (!q() && tab() === 'built-in')} fallback={<Empty />}>
-              <For each={sections()}>
-                {(section, s) => (
-                  <>
-                    <Show when={tl(section.title)}>
-                      <div class="ind-head">
-                        <span>{tl(section.title)}</span>
-                        <Show when={section.showcase}>
-                          <a class="ind-hint" href="/community.html" target="_blank" rel="noopener" data-tip="Every public script, with its description and source, on a page of its own to share">
-                            {tl('The showcase ↗')}
-                          </a>
-                        </Show>
-                        <Show when={section.title === 'Favourites' && !session() && favourites().length > 0}>
-                          <button
-                            class="ind-hint"
-                            data-tip="Without signing in, your favourites stay in this browser. Sign in with Telegram and they follow you to every device"
-                            onClick={() => {
-                              props.onClose();
-                              setOverlay({ kind: 'settings' });
-                            }}
-                          >
-                            {tl('This browser only · sign in to keep them')}
-                          </button>
-                        </Show>
-                      </div>
-                    </Show>
-                    <Show when={section.title === 'Favourites' && section.items.length === 0}>
-                      <div class="ind-none">
-                        <Icon name="star" size={11} /> {tl('Star an indicator to keep it here')}
-                      </div>
-                    </Show>
-                    <For each={section.items}>{(entry, i) => <Row entry={entry} index={sections().slice(0, s()).reduce((n, x) => n + x.items.length, 0) + i()} />}</For>
-                  </>
-                )}
+        <div class="set" style={{ flex: '1 1 auto', 'min-height': 0, display: 'flex' }}>
+          <Show when={tab() === 'built-in'}>
+            <nav class="set-nav" style={{ 'min-width': '158px', 'overflow-y': 'auto' }}>
+              <For each={S3_CATS}>
+                {(c) => {
+                  const cnt = () => {
+                    if (c.id === 'all') return builtins().length;
+                    if (c.id === 'templates') return POPULAR_TEMPLATES.length;
+                    if (c.id === 'favorite') return builtins().filter((e) => favourites().includes(e.id)).length;
+                    if (c.id === 'on_chart') return builtins().filter((e) => (e.layer ? !hidden().includes(e.id) : on(e.id).length > 0)).length;
+                    return builtins().filter((e) => s3CategoryOf(e) === c.id).length;
+                  };
+                  return (
+                    <button classList={{ on: cat() === c.id }} onClick={() => setCat(c.id)}>
+                      <span>{tl(c.label)}</span>
+                      <span class="dim" style={{ 'margin-left': 'auto', 'font-size': '11px' }}>{cnt()}</span>
+                    </button>
+                  );
+                }}
               </For>
-            </Show>
+            </nav>
           </Show>
+          <div class="list" ref={list} role="listbox" style={{ flex: '1 1 auto' }}>
+            <Show when={tab() === 'built-in' && cat() === 'templates' && !q()}>
+              <div class="themes" style={{ padding: '10px' }}>
+                <For each={POPULAR_TEMPLATES}>
+                  {(tpl) => (
+                    <button
+                      class="theme-card"
+                      onClick={() => {
+                        patchPanel(props.panel.id, {
+                          studies: tpl.studies,
+                          ...(tpl.footprint ? { footprint: true } : {}),
+                        });
+                        toast({ tone: 'info', title: tpl.name, body: tpl.desc });
+                      }}
+                    >
+                      <span class="theme-name">{tl(tpl.name)}</span>
+                      <span class="theme-note">{tl(tpl.desc)}</span>
+                    </button>
+                  )}
+                </For>
+              </div>
+            </Show>
+            <Show when={tab() !== 'built-in' || cat() !== 'templates' || q()}>
+              <Show when={tab() !== 'built-in' || defs.state !== 'errored'} fallback={<div class="empty warn">▲ {errorText(defs.error)}</div>}>
+                <Show when={flat().length > 0 || (!q() && tab() === 'built-in')} fallback={<Empty />}>
+                  <For each={sections()}>
+                    {(section, s) => {
+                      const items = () =>
+                        tab() !== 'built-in' || q() || cat() === 'all'
+                          ? section.items
+                          : cat() === 'favorite'
+                            ? section.items.filter((e) => favourites().includes(e.id))
+                            : cat() === 'on_chart'
+                              ? section.items.filter((e) => (e.layer ? !hidden().includes(e.id) : on(e.id).length > 0))
+                              : section.items.filter((e) => s3CategoryOf(e) === cat());
+                      return (
+                        <Show when={items().length > 0}>
+                          <Show when={tl(section.title)}>
+                            <div class="ind-head">
+                              <span>{tl(section.title)}</span>
+                            </div>
+                          </Show>
+                          <For each={items()}>{(entry, i) => <Row entry={entry} index={sections().slice(0, s()).reduce((n, x) => n + x.items.length, 0) + i()} />}</For>
+                        </Show>
+                      );
+                    }}
+                  </For>
+                </Show>
+              </Show>
+            </Show>
+          </div>
         </div>
         <footer class="ind-about">
           <span>{current()?.about ?? blurb()}</span>

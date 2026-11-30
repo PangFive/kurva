@@ -35,7 +35,7 @@ export async function titled({ picture, px }: { picture: ImageBitmap; px: number
   picture.close();
   ctx.scale(px, px);
   const family = getComputedStyle(document.body).fontFamily || 'monospace';
-  const text = themed('--text', '#dfe6e0');
+  const text = themed('--text', '#dbdbdb');
   // Muted and dim are the text over the surface, as the page mixes them: drawn faded over the box.
   type Run = { text: string; size: number; bold?: boolean; color: string; alpha?: number };
   const lines: Run[][] = [
@@ -47,7 +47,7 @@ export async function titled({ picture, px }: { picture: ImageBitmap; px: number
       ? [
           [
             { text: title.ohlc, size: 11.5, color: text, alpha: 0.6 },
-            { text: ` ${title.change}`, size: 11.5, color: themed(title.up ? '--bull' : '--bear', title.up ? '#aafd35' : '#ff4d5f') },
+            { text: ` ${title.change}`, size: 11.5, color: themed(title.up ? '--bull' : '--bear', title.up ? '#22ab94' : '#f23645') },
           ],
         ]
       : []),
@@ -68,11 +68,11 @@ export async function titled({ picture, px }: { picture: ImageBitmap; px: number
   ctx.beginPath();
   ctx.roundRect(x, y, box.w, box.h, 5);
   ctx.globalAlpha = 0.9;
-  ctx.fillStyle = themed('--surface', '#0d100e');
+  ctx.fillStyle = themed('--surface', '#171717');
   ctx.fill();
   ctx.globalAlpha = 1;
   ctx.lineWidth = 1;
-  ctx.strokeStyle = themed('--border', '#232823');
+  ctx.strokeStyle = themed('--border', '#2e2e2e');
   ctx.stroke();
   ctx.textBaseline = 'middle';
   let top = y + padY;
@@ -94,50 +94,21 @@ export async function titled({ picture, px }: { picture: ImageBitmap; px: number
   return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('the picture was not made'))), 'image/png'));
 }
 
-/** The name's sizes in a picture, in CSS pixels. */
-const [BIG, SMALL] = [11.5, 7.5];
+/** The wordmark's size in a picture, in CSS pixels. */
+const NAME_PX = 13;
 
-/**
- * The owl in the 34px box the live chart gives it, and TRADOOR TERMINAL to its
- * right as the top bar writes it: the name bold, TERMINAL spread under it to
- * the same width, the two centred on the owl.
- */
-function signed(ctx: CanvasRenderingContext2D, owl: HTMLImageElement, x: number, y: number, family: string, color: string): void {
-  const [w, h] = [34, 34 * (1820 / 2320)];
+/** The mark in the 34px box the live chart gives it, and MyTerminal to its right as the top bar writes it. */
+function signed(ctx: CanvasRenderingContext2D, mark: HTMLImageElement, x: number, y: number, family: string, color: string): void {
+  const size = 26;
   const middle = y + 17;
-  ctx.drawImage(owl, x, middle - h / 2, w, h);
-  const left = x + w + 6;
-  ctx.textBaseline = 'alphabetic';
+  ctx.drawImage(mark, x + 4, middle - size / 2, size, size);
+  const left = x + 38;
+  ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
+  ctx.font = `700 ${NAME_PX}px Inter, 'Segoe UI', system-ui, ${family}`;
+  ctx.fillStyle = themed('--primary', '#2962ff');
+  ctx.fillText('My', left, middle);
+  const w = ctx.measureText('My').width;
   ctx.fillStyle = color;
-  // TRADOOR, its letters spaced as the bar's are (0.12em), the last one's space not counted.
-  // The two lines together stand as tall as the owl's head and wings.
-  ctx.font = `700 ${BIG}px ${family}`;
-  const big = [...'TRADOOR'];
-  const track = BIG * 0.12;
-  const widths = big.map((c) => ctx.measureText(c).width);
-  const wide = widths.reduce((a, b) => a + b, 0) + track * (big.length - 1);
-  const cap = ctx.measureText('T').actualBoundingBoxAscent;
-  ctx.font = `600 ${SMALL}px ${family}`;
-  const small = [...'TERMINAL'];
-  const smallCap = ctx.measureText('T').actualBoundingBoxAscent;
-  const gap = 3;
-  const top = middle - (cap + gap + smallCap) / 2;
-  ctx.font = `700 ${BIG}px ${family}`;
-  let at = left;
-  big.forEach((c, i) => {
-    ctx.fillText(c, at, top + cap);
-    at += widths[i]! + track;
-  });
-  // TERMINAL: first letter at the left edge, last at the right, the rest spread evenly between.
-  ctx.font = `600 ${SMALL}px ${family}`;
-  ctx.globalAlpha = 0.75;
-  const sw = small.map((c) => ctx.measureText(c).width);
-  const space = (wide - sw.reduce((a, b) => a + b, 0)) / (small.length - 1);
-  at = left;
-  small.forEach((c, i) => {
-    ctx.fillText(c, at, top + cap + gap + smallCap);
-    at += sw[i]! + space;
-  });
-  ctx.globalAlpha = 1;
+  ctx.fillText('Terminal', left + w, middle);
 }

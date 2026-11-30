@@ -20,15 +20,16 @@ function css(name: string, fallback: string) {
 function draw(c: HTMLCanvasElement, p: Position, a: AccountRef, mark: number | null, showMoney: boolean, showPrices: boolean, logo: HTMLImageElement | null) {
   const ctx = c.getContext('2d')!;
   const font = getComputedStyle(document.body).fontFamily || 'monospace';
-  const bull = css('--bull', '#aafd35');
-  const bear = css('--bear', '#ff4d5f');
-  const text = css('--text', '#e6e8e6');
+  const bull = css('--bull', '#22ab94');
+  const bear = css('--bear', '#f23645');
+  const text = css('--text', '#dbdbdb');
   const muted = css('--muted', '#8a908a');
+  const bg = css('--bg', '#0f0f0f');
   const long = p.size > 0;
   const gain = p.pnl >= 0;
   const tone = gain ? bull : bear;
   // The ground: dark, a faint grid, a glow of the result's colour.
-  ctx.fillStyle = '#070907';
+  ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
   ctx.strokeStyle = 'rgba(255,255,255,0.035)';
   ctx.lineWidth = 1;
@@ -45,9 +46,13 @@ function draw(c: HTMLCanvasElement, p: Position, a: AccountRef, mark: number | n
   // The mark and the name.
   ctx.textBaseline = 'alphabetic';
   if (logo) ctx.drawImage(logo, 64, 56, 56, 56);
-  ctx.fillStyle = bull;
+  const nameX = logo ? 134 : 64;
   ctx.font = `700 34px ${font}`;
-  ctx.fillText('tradoor', logo ? 134 : 64, 96);
+  ctx.fillStyle = css('--primary', '#2962ff');
+  ctx.fillText('My', nameX, 96);
+  const myW = ctx.measureText('My').width;
+  ctx.fillStyle = text;
+  ctx.fillText('Terminal', nameX + myW, 96);
   ctx.fillStyle = muted;
   ctx.font = `400 20px ${font}`;
   ctx.textAlign = 'right';
@@ -64,7 +69,7 @@ function draw(c: HTMLCanvasElement, p: Position, a: AccountRef, mark: number | n
   const x0 = 64 + ctx.measureText(`${p.coin}-PERP`).width + 28;
   ctx.fillStyle = long ? bull : bear;
   ctx.fillRect(x0, 186, sw, 48);
-  ctx.fillStyle = '#070907';
+  ctx.fillStyle = bg;
   ctx.font = `700 26px ${font}`;
   ctx.fillText(side, x0 + 18, 220);
   ctx.fillStyle = muted;
@@ -93,7 +98,7 @@ function draw(c: HTMLCanvasElement, p: Position, a: AccountRef, mark: number | n
   ctx.font = `400 20px ${font}`;
   ctx.fillStyle = muted;
   ctx.fillText(new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }), W - 64, 566);
-  ctx.fillText('tradoorterminal.com', W - 64, 536);
+  ctx.fillText('MyTerminal', W - 64, 536);
   ctx.textAlign = 'left';
 }
 
@@ -125,7 +130,7 @@ export function PnlCard(props: { account: AccountRef; position: Position; mark: 
     const url = URL.createObjectURL(b);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `tradoor ${props.position.coin} ${props.position.size > 0 ? 'long' : 'short'}.png`;
+    a.download = `MyTerminal ${props.position.coin} ${props.position.size > 0 ? 'long' : 'short'}.png`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   };

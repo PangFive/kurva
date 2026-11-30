@@ -1,15 +1,15 @@
 /* The Community's showcase: tradoor's dark page, a grid of cards, one script opened over it. */
 :root {
-  --bg: #070907;
-  --surface: #0d100e;
-  --surface-2: #131714;
-  --border: #232823;
-  --text: #dfe6e0;
+  --bg: #0f0f0f;
+  --surface: #171717;
+  --surface-2: #1f1f1f;
+  --border: #2e2e2e;
+  --text: #dbdbdb;
   --muted: #9aa29b;
   --dim: #5d645e;
-  --bull: #aafd35;
-  --bear: #ff4d5f;
-  --ice: #8fd3ff;
+  --bull: #22ab94;
+  --bear: #f23645;
+  --ice: #5b9cf6;
   --font: ui-monospace, 'JetBrains Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
   color-scheme: dark;
 }

@@ -13,7 +13,7 @@ const [words, setWords] = createSignal<Record<string, string>>({});
 export { setWords };
 
 /** Left out (an optional label) stays left out. */
-export const tl = <S extends string | undefined>(s: S): S => ((s && words()[s]) || s) as S;
+export const tl = <S extends string | undefined>(s: S): S => ((s && (words()[s] || s)) || s) as S;
 
 /** A sentence with values in it, written {0}, {1}… in the catalog: translated, then filled in. */
 export const tlf = (s: string, ...v: unknown[]): string => tl(s).replace(/\{(\d+)\}/g, (_, i: string) => String(v[+i] ?? ''));

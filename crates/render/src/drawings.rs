@@ -254,6 +254,76 @@ impl Dash {
     }
 }
 
+/// How row height is grouped: automatically fit a nice tick multiple or use fixed ticks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum VpGrouping {
+    #[default]
+    Auto,
+    Manual,
+}
+
+impl VpGrouping {
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "manual" => Self::Manual,
+            _ => Self::Auto,
+        }
+    }
+}
+
+/// Which histogram bars a fixed-range volume profile draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum VpProfileType {
+    #[default]
+    DeltaVol,
+    Volume,
+    Delta,
+    BidAsk,
+}
+
+impl VpProfileType {
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "volume" => Self::Volume,
+            "delta" => Self::Delta,
+            "bid_ask" => Self::BidAsk,
+            _ => Self::DeltaVol,
+        }
+    }
+}
+
+/// One binned price row of a computed fixed-range volume profile.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VpRow {
+    pub top: f32,
+    pub bottom: f32,
+    pub vol: f64,
+    pub buy: f64,
+    pub sell: f64,
+    pub in_va: bool,
+    pub is_poc: bool,
+}
+
+/// Full Muara-style computed Fixed Range Volume & Delta Profile for one drawing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VolumeProfileData {
+    pub rows: Vec<VpRow>,
+    pub y_top: f32,
+    pub y_bot: f32,
+    pub y_poc: f32,
+    pub y_vah: f32,
+    pub y_val: f32,
+    pub poc_price: f64,
+    pub vah_price: f64,
+    pub val_price: f64,
+    pub total_vol: f64,
+    pub net_delta: f64,
+    pub max_vol: f64,
+    pub max_abs_delta: f64,
+    pub vwap: f64,
+    pub vwap_pts: Vec<(f32, f32)>,
+}
+
 /// One line of a fib or a channel: where it sits between the two main lines.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Level {
@@ -333,6 +403,33 @@ pub struct DrawingStyle {
     /// The lower pane it is drawn in, by its group (`pct` for RSI and Stoch
     /// RSI, `oi`…), on that pane's values; `None` in the price pane.
     pub pane: Option<Group>,
+    // Fixed-range volume & delta profile (Muara FRVP).
+    pub vp_type: Option<VpProfileType>,
+    pub vp_grouping: Option<VpGrouping>,
+    pub vp_rows: Option<usize>,
+    pub vp_manual_ticks: Option<usize>,
+    pub vp_width_pct: Option<f32>,
+    pub vp_delta_width_pct: Option<f32>,
+    pub vp_right: Option<bool>,
+    pub vp_box: Option<bool>,
+    pub vp_opacity: Option<f32>,
+    pub vp_poc: Option<bool>,
+    pub vp_poc_highlight: Option<bool>,
+    pub vp_poc_color: Option<Color>,
+    pub vp_poc_line: Option<bool>,
+    pub vp_poc_extend: Option<bool>,
+    pub vp_va: Option<bool>,
+    pub vp_va_pct: Option<f64>,
+    pub vp_va_color: Option<Color>,
+    pub vp_out_color: Option<Color>,
+    pub vp_va_line: Option<bool>,
+    pub vp_va_extend: Option<bool>,
+    pub vp_va_line_color: Option<Color>,
+    pub vp_delta_pos: Option<Color>,
+    pub vp_delta_neg: Option<Color>,
+    pub vp_vwap: Option<bool>,
+    pub vp_vwap_color: Option<Color>,
+    pub vp_summary: Option<bool>,
 }
 
 impl DrawingStyle {
@@ -401,6 +498,32 @@ impl DrawingStyle {
             "alwaysStats" => self.always_stats = flag(),
             "locked" => self.locked = flag(),
             "pane" => self.pane = [Group::Pct, Group::Stoch, Group::Macd, Group::Atr, Group::Oi, Group::Delta, Group::Cvd, Group::Volume].into_iter().find(|g| g.as_str() == value),
+            "vpType" => self.vp_type = Some(VpProfileType::parse(value)),
+            "vpGrouping" => self.vp_grouping = Some(VpGrouping::parse(value)),
+            "vpRows" => self.vp_rows = num().map(|v| (v.round() as usize).clamp(15, 200)),
+            "vpTicks" | "vpManualTicks" => self.vp_manual_ticks = num().map(|v| (v.round() as usize).clamp(1, 50_000)),
+            "vpWidth" => self.vp_width_pct = num().map(|v| (v as f32).within(10.0, 80.0)),
+            "vpDeltaWidth" => self.vp_delta_width_pct = num().map(|v| (v as f32).within(8.0, 60.0)),
+            "vpRight" => self.vp_right = Some(flag()),
+            "vpBox" => self.vp_box = Some(flag()),
+            "vpOpacity" => self.vp_opacity = num().map(|v| (v as f32).within(0.2, 1.0)),
+            "vpPoc" => self.vp_poc = Some(flag()),
+            "vpPocHighlight" => self.vp_poc_highlight = Some(flag()),
+            "vpPocColor" => self.vp_poc_color = color(),
+            "vpPocLine" => self.vp_poc_line = Some(flag()),
+            "vpPocExtend" => self.vp_poc_extend = Some(flag()),
+            "vpVa" => self.vp_va = Some(flag()),
+            "vpVaPct" => self.vp_va_pct = num().map(|v| v.within(30.0, 95.0)),
+            "vpVaColor" => self.vp_va_color = color(),
+            "vpOutColor" => self.vp_out_color = color(),
+            "vpVaLine" => self.vp_va_line = Some(flag()),
+            "vpVaExtend" => self.vp_va_extend = Some(flag()),
+            "vpVaLineColor" => self.vp_va_line_color = color(),
+            "vpDeltaPos" => self.vp_delta_pos = color(),
+            "vpDeltaNeg" => self.vp_delta_neg = color(),
+            "vpVwap" => self.vp_vwap = Some(flag()),
+            "vpVwapColor" => self.vp_vwap_color = color(),
+            "vpSummary" => self.vp_summary = Some(flag()),
             _ => {}
         }
     }
@@ -503,6 +626,8 @@ pub struct Placed<'a> {
     /// What a drawing reads off the bars: an anchored VWAP's line, or a volume
     /// profile's rows as (top, bottom, length) with the point of control first.
     pub series: Vec<(f32, f32, f32)>,
+    /// Rich Fixed Range Volume & Delta Profile data when computed.
+    pub vprofile: Option<VolumeProfileData>,
     /// One bar's width on screen, for what draws bars.
     pub bar_px: f32,
 }
@@ -560,6 +685,13 @@ pub fn handles(d: &Placed<'_>) -> Vec<(f32, f32)> {
             let (a, b) = (d.points[0], d.points[1]);
             let (mx, my) = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
             vec![a, b, (a.0, b.1), (b.0, a.1), (a.0, my), (b.0, my), (mx, a.1), (mx, b.1)]
+        }
+        DrawingKind::VolumeProfile if d.points.len() >= 2 => {
+            let ym = match &d.vprofile {
+                Some(vp) => (vp.y_top + vp.y_bot) / 2.0,
+                None => (d.points[0].1 + d.points[1].1) / 2.0,
+            };
+            vec![(d.points[0].0, ym), (d.points[1].0, ym)]
         }
         _ => d.points.clone(),
     }
@@ -1092,17 +1224,21 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
             }
         }
         (DrawingKind::VolumeProfile, Some(b), _) => {
-            let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
-            for (i, &(top, bottom, len)) in d.series.iter().enumerate() {
-                let poc = i == 0;
-                frame.rect(x0, top, len, (bottom - top - 1.0).max(1.0), if poc { color.with_alpha(200) } else { fill.unwrap_or(color.with_alpha(70)) });
-                if poc {
-                    stroke(frame, (x0, (top + bottom) / 2.0), (x1, (top + bottom) / 2.0), 1.0, color, Dash::Dashed);
+            if let Some(vp) = &d.vprofile {
+                paint_vprofile(frame, d, a, b, vp, plot, theme, font, digits);
+            } else {
+                let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
+                for (i, &(top, bottom, len)) in d.series.iter().enumerate() {
+                    let poc = i == 0;
+                    frame.rect(x0, top, len, (bottom - top - 1.0).max(1.0), if poc { color.with_alpha(200) } else { fill.unwrap_or(color.with_alpha(70)) });
+                    if poc {
+                        stroke(frame, (x0, (top + bottom) / 2.0), (x1, (top + bottom) / 2.0), 1.0, color, Dash::Dashed);
+                    }
                 }
-            }
-            if let (Some(t), Some(btm)) = (d.series.iter().map(|r| r.0).reduce(f32::min), d.series.iter().map(|r| r.1).reduce(f32::max)) {
-                for (p, q) in [((x0, t), (x1, t)), ((x1, t), (x1, btm)), ((x1, btm), (x0, btm)), ((x0, btm), (x0, t))] {
-                    stroke(frame, p, q, 1.0, color.with_alpha(120), Dash::Dotted);
+                if let (Some(t), Some(btm)) = (d.series.iter().map(|r| r.0).reduce(f32::min), d.series.iter().map(|r| r.1).reduce(f32::max)) {
+                    for (p, q) in [((x0, t), (x1, t)), ((x1, t), (x1, btm)), ((x1, btm), (x0, btm)), ((x0, btm), (x0, t))] {
+                        stroke(frame, p, q, 1.0, color.with_alpha(120), Dash::Dotted);
+                    }
                 }
             }
         }
@@ -1452,9 +1588,14 @@ pub fn distance(d: &Placed<'_>, cursor: (f32, f32), plot: Rect) -> f32 {
         DrawingKind::AnchoredVwap => d.series.windows(2).map(|w| distance_to_segment(cursor, (w[0].0, w[0].1), (w[1].0, w[1].1))).fold(((cursor.0 - d.points[0].0).hypot(cursor.1 - d.points[0].1) - 4.0).max(0.0), f32::min),
         DrawingKind::VolumeProfile if d.points.len() >= 2 => {
             let (x0, x1) = (d.points[0].0.min(d.points[1].0), d.points[0].0.max(d.points[1].0));
-            match (d.series.iter().map(|r| r.0).reduce(f32::min), d.series.iter().map(|r| r.1).reduce(f32::max)) {
-                (Some(t), Some(b)) if cursor.0 >= x0 && cursor.0 <= x1 && cursor.1 >= t && cursor.1 <= b => 0.0,
-                (Some(t), Some(b)) => distance_to_segment(cursor, (x0, t), (x0, b)).min(distance_to_segment(cursor, (x1, t), (x1, b))),
+            let bounds = d
+                .vprofile
+                .as_ref()
+                .map(|vp| (vp.y_top, vp.y_bot))
+                .or_else(|| d.series.iter().map(|r| r.0).reduce(f32::min).zip(d.series.iter().map(|r| r.1).reduce(f32::max)));
+            match bounds {
+                Some((t, b)) if cursor.0 >= x0 && cursor.0 <= x1 && cursor.1 >= t && cursor.1 <= b => 0.0,
+                Some((t, b)) => distance_to_segment(cursor, (x0, t), (x0, b)).min(distance_to_segment(cursor, (x1, t), (x1, b))),
                 _ => f32::INFINITY,
             }
         }
@@ -1496,6 +1637,131 @@ pub fn distance(d: &Placed<'_>, cursor: (f32, f32), plot: Rect) -> f32 {
         DrawingKind::Cross => (cursor.0 - d.points[0].0).abs().min((cursor.1 - d.points[0].1).abs()),
         DrawingKind::Circle => ((cursor.0 - d.points[0].0).hypot(cursor.1 - d.points[0].1) - CIRCLE_PX).max(0.0),
         _ => distance_to_drawing(kind, &d.points, cursor, &FIB_LEVELS),
+    }
+}
+
+fn fmt_vp_vol(v: f64) -> String {
+    let a = v.abs();
+    let sign = if v < 0.0 { "-" } else { "" };
+    if a >= 1e9 {
+        format!("{sign}{}B", fixed(a / 1e9, 2))
+    } else if a >= 1e6 {
+        format!("{sign}{}M", fixed(a / 1e6, 2))
+    } else if a >= 1e3 {
+        format!("{sign}{}K", fixed(a / 1e3, 1))
+    } else {
+        format!("{sign}{}", fixed(a, if a < 10.0 { 2 } else { 0 }))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_vprofile(frame: &mut Frame, d: &Placed<'_>, a: (f32, f32), b: (f32, f32), vp: &VolumeProfileData, plot: Rect, _theme: &Theme, font: f32, digits: Option<usize>) {
+    let style = &d.shape.style;
+    let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
+    let range_w = (x1 - x0).max(24.0);
+    if style.vp_box.unwrap_or(true) {
+        let box_h = if d.selected { Color::hex(0xcf5b26).with_alpha(215) } else { Color::hex(0xccb638).with_alpha(115) };
+        let dash = if d.selected { Dash::Solid } else { Dash::Dashed };
+        let lw = if d.selected { 1.5 } else { 1.0 };
+        stroke(frame, (x0, vp.y_top), (x1, vp.y_top), lw, box_h, dash);
+        stroke(frame, (x0, vp.y_bot), (x1, vp.y_bot), lw, box_h, dash);
+        let side_c = if d.selected { Color::hex(0xcf5b26).with_alpha(190) } else { Color::hex(0xffffff).with_alpha(36) };
+        stroke(frame, (x0, vp.y_top), (x0, vp.y_bot), lw, side_c, Dash::Solid);
+        stroke(frame, (x1, vp.y_top), (x1, vp.y_bot), lw, side_c, Dash::Solid);
+    }
+
+    let alpha = (style.vp_opacity.unwrap_or(0.88).within(0.2, 1.0) * 255.0).round() as u8;
+    let vp_type = style.vp_type.unwrap_or(VpProfileType::DeltaVol);
+    let show_right = style.vp_right.unwrap_or(false);
+    let vol_max_w = (range_w * (style.vp_width_pct.unwrap_or(35.0) / 100.0)).clamp(28.0, 260.0);
+    let del_max_w = (range_w * (style.vp_delta_width_pct.unwrap_or(22.0) / 100.0)).clamp(20.0, 180.0);
+    // A range that starts (or, set on the right, ends) off screen, as a saved one does once the chart
+    // opens on later bars: its histogram is pinned to the plot's edge, where the range is still seen,
+    // not left out past it with the edge it grows from.
+    let anchor_x = if show_right { x1.min(plot.right()) } else { x0.max(plot.x) };
+    let on_screen = x1 >= plot.x && x0 <= plot.right();
+    let dir = if show_right { -1.0f32 } else { 1.0f32 };
+
+    let va_on = style.vp_va.unwrap_or(true);
+    let poc_hl = style.vp_poc.unwrap_or(true) && style.vp_poc_highlight.unwrap_or(true);
+    let poc_col = style.vp_poc_color.unwrap_or(Color::hex(0xe5484d)).with_alpha(alpha);
+    let va_col = style.vp_va_color.unwrap_or(Color::hex(0xcf5b26)).with_alpha(alpha);
+    let out_col = style.vp_out_color.unwrap_or(Color::hex(0xccb638)).with_alpha(alpha);
+    let dpos_base = style.vp_delta_pos.unwrap_or(Color::hex(0x74ff79));
+    let dneg_base = style.vp_delta_neg.unwrap_or(Color::hex(0x8f4ffe));
+    let dpos_col = dpos_base.with_alpha(alpha);
+    let dneg_col = dneg_base.with_alpha(alpha);
+    let dim_alpha = ((f32::from(alpha) * 0.45).round() as u8).max(30);
+
+    for row in vp.rows.iter().filter(|_| on_screen) {
+        let h_raw = row.bottom - row.top;
+        let h = (h_raw - if h_raw >= 4.5 { 0.5 } else { 0.0 }).max(1.0);
+        let in_va = va_on && row.in_va;
+        let is_poc = poc_hl && row.is_poc;
+
+        if matches!(vp_type, VpProfileType::DeltaVol | VpProfileType::Volume) && vp.max_vol > 0.0 {
+            let w = (row.vol / vp.max_vol) as f32 * vol_max_w;
+            if w >= 0.5 {
+                let c = if is_poc { poc_col } else if in_va { va_col } else { out_col };
+                frame.rect(if dir > 0.0 { anchor_x } else { anchor_x - w }, row.top, w, h, c);
+            }
+        } else if vp_type == VpProfileType::BidAsk && vp.max_vol > 0.0 {
+            let w_buy = (row.buy / vp.max_vol) as f32 * vol_max_w;
+            let w_sell = (row.sell / vp.max_vol) as f32 * vol_max_w;
+            if w_buy >= 0.5 {
+                frame.rect(anchor_x, row.top, w_buy, h, if in_va { dpos_col } else { dpos_base.with_alpha(dim_alpha) });
+            }
+            if w_sell >= 0.5 {
+                frame.rect(anchor_x - w_sell, row.top, w_sell, h, if in_va { dneg_col } else { dneg_base.with_alpha(dim_alpha) });
+            }
+        }
+
+        if matches!(vp_type, VpProfileType::DeltaVol | VpProfileType::Delta) && vp.max_abs_delta > 0.0 {
+            let delta = row.buy - row.sell;
+            let max_w = if vp_type == VpProfileType::Delta { vol_max_w } else { del_max_w };
+            let w = (delta.abs() / vp.max_abs_delta) as f32 * max_w;
+            if w >= 0.5 {
+                let d_dir = if vp_type == VpProfileType::Delta { dir } else { -dir };
+                let c = if delta >= 0.0 { dpos_col } else { dneg_col };
+                frame.rect(if d_dir > 0.0 { anchor_x } else { anchor_x - w }, row.top, w, h, c);
+            }
+        }
+    }
+
+    if style.vp_poc.unwrap_or(true) && style.vp_poc_line.unwrap_or(true) {
+        let c = style.vp_poc_color.unwrap_or(Color::hex(0xe5484d));
+        let x_end = if style.vp_poc_extend.unwrap_or(false) { plot.right() } else { x1 };
+        stroke(frame, (x0, vp.y_poc), (x_end, vp.y_poc), 1.5, c, Dash::Solid);
+        frame.text((x_end - 4.0).min(plot.right() - 4.0), vp.y_poc - 2.0, format!("POC {}", format_price(vp.poc_price, digits)), c, Align::Right, Baseline::Bottom, font, None, Some(plot));
+    }
+
+    if va_on && style.vp_va_line.unwrap_or(true) {
+        let c = style.vp_va_line_color.unwrap_or(Color::hex(0x9f9fa8));
+        let x_end = if style.vp_va_extend.unwrap_or(false) { plot.right() } else { x1 };
+        for (lbl, py, price) in [("VAH", vp.y_vah, vp.vah_price), ("VAL", vp.y_val, vp.val_price)] {
+            stroke(frame, (x0, py), (x_end, py), 1.0, c, Dash::Dashed);
+            frame.text((x_end - 4.0).min(plot.right() - 4.0), py - 2.0, format!("{lbl} {}", format_price(price, digits)), c, Align::Right, Baseline::Bottom, font, None, Some(plot));
+        }
+    }
+
+    if style.vp_vwap.unwrap_or(true) && vp.vwap_pts.len() >= 2 {
+        let c = style.vp_vwap_color.unwrap_or(Color::hex(0x3b82f6));
+        frame.polyline(&vp.vwap_pts, 1.5, c);
+    }
+
+    if style.vp_summary.unwrap_or(true) {
+        let d_pct = if vp.total_vol > 0.0 { vp.net_delta / vp.total_vol * 100.0 } else { 0.0 };
+        let sign = if vp.net_delta >= 0.0 { "+" } else { "" };
+        let txt = format!("Vol {}  ·  Δ {}{} ({}%)  ·  VWAP {}", fmt_vp_vol(vp.total_vol), sign, fmt_vp_vol(vp.net_delta), fixed(d_pct, 1), format_price(vp.vwap, digits));
+        let fg = if vp.net_delta >= 0.0 { dpos_base } else { dneg_base };
+        let bx = x0.max(plot.x + 4.0);
+        let by = (vp.y_bot + 4.0).min(plot.bottom() - 18.0);
+        let bg = Color::hex(0x121216).with_alpha(230);
+        let pill_w = (txt.chars().count() as f32 * (font * 0.62) + 12.0).max(80.0);
+        let pill_h = (font + 7.0).max(16.0);
+        frame.crisp_rect(bx, by, pill_w, pill_h, bg);
+        frame.stroke_rect(bx, by, pill_w, pill_h, 1.0, Color::hex(0xffffff).with_alpha(32));
+        frame.text(bx + 6.0, by + pill_h * 0.5, txt, fg, Align::Left, Baseline::Middle, font, None, Some(plot));
     }
 }
 
@@ -1564,5 +1830,7 @@ mod tests {
         assert_eq!(levels[1], Level { value: 0.5, on: false, color: Some(Color::hex(0x00ff00)), dash: Dash::Dashed });
         assert_eq!(trim_level(0.618), "0.618");
         assert_eq!(trim_level(1.0), "1");
+        let vp = DrawingStyle::from_pairs([("vpType", "bid_ask"), ("vpRows", "100"), ("vpVaPct", "75"), ("vpVaColor", "#cf5b26"), ("vpPocExtend", "1")]);
+        assert_eq!((vp.vp_type, vp.vp_rows, vp.vp_va_pct, vp.vp_va_color, vp.vp_poc_extend), (Some(VpProfileType::BidAsk), Some(100), Some(75.0), Some(Color::hex(0xcf5b26)), Some(true)));
     }
 }

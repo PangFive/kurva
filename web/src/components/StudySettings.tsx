@@ -1,13 +1,12 @@
 /**
- * One indicator's settings, under Inputs, Style and Source tabs, beside the
- * chart rather than over it: every change shows at once. Ok keeps them, Cancel
- * puts the chart back as it was; Defaults starts over, or saves what is set as
- * what the indicator starts with when added. A study's identity is its
+ * One indicator's settings in the reference's dialog: Inputs, Style, Visibility
+ * (and Source, ours), every change shown at once; Restore default starts over,
+ * Remove indicator takes it off the chart, Done closes. Saving what is set as
+ * the indicator's own default stays, under Visibility. A study's identity is its
  * parameters, so a new length swaps it for the study of that length, its style
  * and its place in the legend kept.
  */
 import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js';
-import { Portal } from 'solid-js/web';
 import { studyCatalog } from '../engine/client';
 import type { StudyMeta, StudyParam } from '../engine/protocol';
 import { currentDefault, entries, LAYER_DEFS, NOTES, otherOwners, paramOrder, paramUi, savedDefault, startingStyles, startingValues, studyId, studyNumbers, studyPlots, toHex, withDefault, type NumberInput, type ParamUi, type StudyDefault, type StylePlot } from '../lib/study-schema';
@@ -21,6 +20,9 @@ import { SOURCES, UNWRITTEN } from '../lib/formula-sources';
 import { ColorField } from './ColorField';
 import { NumField } from './NumField';
 import { tl, tlf } from '../lib/i18n';
+import { IndicatorDialog, Row, VisibilitySection } from './IndicatorDialog';
+import { HeatmapSettings } from './HeatmapSettings';
+import { hiddenMask, withHiddenMask } from '../lib/study-visibility';
 
 const WIDTHS = [1, 1.5, 2, 3, 4];
 const PATTERNS = [
@@ -32,7 +34,7 @@ const DIALOG_WIDTH = 390;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 const theme = (name: string) => doc.theme[name] ?? CHART_THEME.find((t) => t.name === name)?.value ?? '#000000';
 
-export function StudySettings(props: { panel: ChartPanelState; target: string; meta(id: string): StudyMeta | undefined; anchor: HTMLElement; onClose(): void }) {
+export function StudySettings(props: { panel: ChartPanelState; slotId?: string; target: string; meta(id: string): StudyMeta | undefined; anchor: HTMLElement; onClose(): void; onRemove?(id: string): void }) {
   const originalStyles = untrack(() => props.panel.studyStyles ?? {});
   const kind = props.target.split(':')[0]!;
   const layer = LAYER_DEFS.find((l) => l.id === kind);
@@ -66,6 +68,31 @@ export function StudySettings(props: { panel: ChartPanelState; target: string; m
     const next = values();
     next[i] = param.step >= 1 ? Math.round(value) : Math.round(value * 100) / 100;
     const id = studyId({ kind, params: def()?.params ?? [] }, next);
+    if (id === current()) {
+      setProblem(null);
+    } else if (splitList(props.panel.studies).includes(id)) {
+      setProblem('The same one is already on this chart.');
+    } else {
+      setProblem(null);
+      patch(replaceStudy(props.panel, current(), id));
+      setCurrent(id);
+    }
+  };
+
+  const setValuesMany = (pairs: readonly [number, number][]) => {
+    const params = def()?.params ?? [];
+    const next = values();
+    for (const [i, value] of pairs) {
+      const param = params[i];
+      if (!param) continue;
+      const ui = paramUi(kind, param);
+      if (!(value >= param.min && value <= param.max)) {
+        setProblem(`${ui.label} runs from ${param.min} to ${param.max}.`);
+        return;
+      }
+      next[i] = param.step >= 1 ? Math.round(value) : Math.round(value * 100) / 100;
+    }
+    const id = studyId({ kind, params }, next);
     if (id === current()) {
       setProblem(null);
     } else if (splitList(props.panel.studies).includes(id)) {
@@ -130,8 +157,21 @@ export function StudySettings(props: { panel: ChartPanelState; target: string; m
   const plots = createMemo((): readonly StylePlot[] => layer?.plots ?? studyPlots(current(), props.meta(current())?.lines ?? []));
   /** Keyed by plot, not by the row built from each new reading: a row made anew would shut the colour palette open on it. */
   const plotKeys = createMemo(() => plots().map((p) => p.key), undefined, { equals: (a, b) => a.length === b.length && a.every((k, i) => k === b[i]) });
-  const [tab, setTab] = createSignal<'inputs' | 'style' | 'source'>('inputs');
-  const showing = () => (tab() === 'source' && (source() || unwritten()) ? 'source' : tab() === 'inputs' && (hasInputs() || defs.loading) ? 'inputs' : 'style');
+  const [tab, setTab] = createSignal<'inputs' | 'style' | 'visibility' | 'source'>('inputs');
+  const showing = () => (tab() === 'visibility' ? 'visibility' : tab() === 'source' && (source() || unwritten()) ? 'source' : tab() === 'inputs' && (hasInputs() || defs.loading) ? 'inputs' : 'style');
+  /** Drawn or not: off keeps it in the list. */
+  const shown = () => !splitList(props.panel.hidden).includes(current());
+  const setShown = (on: boolean) => {
+    const rest = splitList(props.panel.hidden).filter((id) => id !== current());
+    patch({ hidden: (on ? rest : [...rest, current()]).join(',') });
+  };
+  const sections = () => [
+    ...(hasInputs() || defs.loading ? [{ id: 'inputs', label: 'Inputs' }] : []),
+    { id: 'style', label: 'Style' },
+    { id: 'visibility', label: 'Visibility' },
+    ...(source() || unwritten() ? [{ id: 'source', label: 'Source' }] : []),
+  ];
+  const place = () => ((props.meta(current())?.group ?? 'price') === 'price' ? 'Main chart' : 'Sub-pane');
   const openSource = () => {
     const text = source();
     if (!text) return;
@@ -171,7 +211,7 @@ export function StudySettings(props: { panel: ChartPanelState; target: string; m
       e.stopPropagation();
       if (e.key === 'Escape') {
         if (menu()) setMenu(false);
-        else cancel();
+        else props.onClose();
       }
       else if (e.key === 'Enter' && e.target instanceof HTMLInputElement) props.onClose();
     };
@@ -378,109 +418,99 @@ export function StudySettings(props: { panel: ChartPanelState; target: string; m
   };
 
   return (
-    <Portal>
-      <div
-        ref={box}
-        class="dsettings study-settings"
-        tabIndex={-1}
-        style={{ left: `${at().left}px`, top: `${at().top}px`, 'max-height': `calc(100dvh - ${at().top + 8}px)` }}
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          if (!(e.target as Element).closest('.dmenu-at')) setMenu(false);
-        }}
-        onWheel={(e) => e.stopPropagation()}
-      >
-        <header onPointerDown={startDrag}>
-          <span class="title">{about()?.name ?? ''}</span>
-          <span class="spacer" />
-          <button class="x" data-tip="Cancel (esc)" aria-label={tl('Cancel')} onClick={cancel}>
-            ✕
+    <IndicatorDialog
+      title={about()?.name ?? ''}
+      place={place()}
+      sections={sections()}
+      section={showing()}
+      onSection={(id) => setTab(id as 'inputs' | 'style' | 'visibility' | 'source')}
+      shown={shown()}
+      onShown={setShown}
+      onRestore={() => reset(false)}
+      onRemove={props.onRemove ? () => props.onRemove!(current()) : undefined}
+      onDone={() => props.onClose()}
+    >
+      <div ref={box} class="isd-content" tabIndex={-1}>
+        <Show when={showing() === 'visibility'}>
+          <VisibilitySection
+            shown={shown()}
+            onShown={setShown}
+            hidden={hiddenMask(props.panel.studyStyles, current())}
+            onHidden={(mask) => patch({ studyStyles: withHiddenMask(props.panel.studyStyles, current(), mask) })}
+          >
+            <Show when={!layer}>
+              <h4>{tl('Defaults')}</h4>
+              <Row label="Save as default" hint="Added to a chart from now on, it starts with these inputs and styles">
+                <button class="dbtn" onClick={saveAsDefault}>
+                  {tl('Save')}
+                </button>
+              </Row>
+              <Show when={saved()}>
+                <Row label="Forget the saved default" hint="Its usual inputs and colours again">
+                  <button class="dbtn" onClick={forget}>
+                    {tl('Forget')}
+                  </button>
+                </Row>
+              </Show>
+            </Show>
+          </VisibilitySection>
+        </Show>
+        <Show when={showing() === 'source' && !source()}>
+          <p class="dnote">{tl('This one is not written in Frost Script.')} {unwritten()}</p>
+        </Show>
+        <Show when={showing() === 'source' && source()}>
+          <p class="dnote">
+            {(() => {
+              const by = formula && !isOurs(kind) ? formulaOf(kind)?.by : undefined;
+              return by ? `@${by}'s script from the Community, as it is written. Read it before you trade on it; open a copy to make one of your own.` : formula && !isOurs(kind) ? 'Your script, as it is written.' : 'How MyTerminal works it out, written in Frost Script with its usual settings. Open a copy to make a script of your own.';
+            })()}
+          </p>
+          <Show when={formula ? formulaOf(kind)?.about : undefined}>{(a) => <p class="fx-described">{a()}</p>}</Show>
+          <pre class="fx-source">{source()}</pre>
+          <button class="dbtn" onClick={openSource}>
+            {formula && !formulaOf(kind)?.by ? tl('Edit the script') : tl('Open a copy in Frost Script')}
           </button>
-        </header>
-        <nav class="dtabs">
-          <Show when={hasInputs()}>
-            <button classList={{ on: showing() === 'inputs' }} onClick={() => setTab('inputs')}>
-              {tl('Inputs')}
-            </button>
-          </Show>
-          <button classList={{ on: showing() === 'style' }} onClick={() => setTab('style')}>
-            {tl('Style')}
-          </button>
-          <Show when={source() || unwritten()}>
-            <button classList={{ on: showing() === 'source' }} onClick={() => setTab('source')}>
-              {tl('Source')}
-            </button>
-          </Show>
-        </nav>
-        <div class="dbody">
-          <Show when={showing() === 'source' && !source()}>
-            <p class="dnote">{tl('This one is not written in Frost Script.')} {unwritten()}</p>
-          </Show>
-          <Show when={showing() === 'source' && source()}>
-            <p class="dnote">
-              {(() => {
-                const by = formula && !isOurs(kind) ? formulaOf(kind)?.by : undefined;
-                return by ? `@${by}'s script from the Community, as it is written. Read it before you trade on it; open a copy to make one of your own.` : formula && !isOurs(kind) ? 'Your script, as it is written.' : 'How tradoor works it out, written in Frost Script with its usual settings. Open a copy to make a script of your own.';
-              })()}
-            </p>
-            <Show when={formula ? formulaOf(kind)?.about : undefined}>{(a) => <p class="fx-described">{a()}</p>}</Show>
-            <pre class="fx-source">{source()}</pre>
-            <button class="dbtn" onClick={openSource}>
-              {formula && !formulaOf(kind)?.by ? tl('Edit the script') : tl('Open a copy in Frost Script')}
-            </button>
-          </Show>
-          <Show when={showing() !== 'source'}>
+        </Show>
+        <Show when={showing() === 'inputs'}>
           <Show
-            when={showing() === 'inputs'}
+            when={(kind === 'bookheat' || kind === 'liqheat') && def()}
             fallback={
               <>
-                <For each={plotKeys()} fallback={<p class="dnote">{tl('Nothing to style while it draws nothing.')}</p>}>
-                  {(key) => <Plot plotKey={key} />}
-                </For>
+                <div class="dsettings-rows">
+                  <For each={paramOrder(kind, def()?.params.length ?? 0)}>{(i) => <Param param={def()!.params[i]!} index={i} />}</For>
+                  <For each={numbers()}>{(input) => <Num input={input} />}</For>
+                </div>
+                <p class="dnote">{NOTES[kind] ?? about()?.about}</p>
               </>
             }
           >
-            <For each={paramOrder(kind, def()?.params.length ?? 0)}>{(i) => <Param param={def()!.params[i]!} index={i} />}</For>
-            <For each={numbers()}>{(input) => <Num input={input} />}</For>
-            <p class="dnote">{NOTES[kind] ?? about()?.about}</p>
+            {(d) => (
+              <HeatmapSettings
+                kind={kind as 'bookheat' | 'liqheat'}
+                panelId={props.slotId ?? props.panel.id}
+                params={d().params}
+                values={values()}
+                onSet={(idx, v) => {
+                  const param = d().params[idx]!;
+                  setValue(idx, param, paramUi(kind, param), v);
+                }}
+                onSetMany={setValuesMany}
+              />
+            )}
           </Show>
-          </Show>
-          <Show when={problem()}>
-            <p class="dnote warn">▲ {problem()}</p>
-          </Show>
-        </div>
-        <footer>
-          <div class="dmenu-at">
-            <button class="dbtn" aria-haspopup="menu" aria-expanded={menu()} onClick={() => setMenu(!menu())}>
-              {tl('Defaults')} ▾
-            </button>
-            <Show when={menu()}>
-              <div class="menu dmenu" role="menu">
-                <button role="menuitem" data-tip={saved() ? 'Back to the inputs and styles saved as its default' : 'Its usual inputs and colours'} onClick={() => reset(false)}>
-                  {tl('Reset settings')}
-                </button>
-                <Show when={!layer}>
-                  <button role="menuitem" data-tip="Added to a chart from now on, it starts with these inputs and styles" onClick={saveAsDefault}>
-                    {tl('Save as default')}
-                  </button>
-                </Show>
-                <Show when={saved()}>
-                  <button role="menuitem" data-tip="Forgets the saved default: its usual inputs and colours again" onClick={forget}>
-                    {tl('Back to tradoor’s defaults')}
-                  </button>
-                </Show>
-              </div>
-            </Show>
+        </Show>
+        <Show when={showing() === 'style'}>
+          <div class="dsettings-rows">
+            <For each={plotKeys()} fallback={<p class="dnote">{tl('Nothing to style while it draws nothing.')}</p>}>
+              {(key) => <Plot plotKey={key} />}
+            </For>
           </div>
-          <span class="spacer" />
-          <button class="dbtn" onClick={cancel}>
-            {tl('Cancel')}
-          </button>
-          <button class="dbtn primary" onClick={() => props.onClose()}>
-            {tl('Ok')}
-          </button>
-        </footer>
+        </Show>
+        <Show when={problem()}>
+          <p class="dnote warn">▲ {problem()}</p>
+        </Show>
       </div>
-    </Portal>
+    </IndicatorDialog>
   );
+
 }

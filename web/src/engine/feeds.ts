@@ -1,0 +1,345 @@
+/**
+ * CoinGlass Legend & Options GEX feeds for a chart slot: reads the active
+ * studies string, pulls normalized payloads from the local server's native Rust
+ * endpoints (`/api/feeds/*` and `/api/gex`), and hands them to the WASM engine.
+ */
+import { coinOf } from './open-interest';
+import { activeGexSources, decodeGexSource, GEX_ASSETS } from '../lib/gex-settings';
+
+export interface EngineTargets {
+  /** `fallback` names the stand-in the server used when the main source had nothing; empty otherwise. */
+  set_external_series(kind: string, time: Float64Array, primary: Float64Array, secondary: Float64Array, fallback: string): void;
+  set_liq_heatmap(times: Float64Array, prices: Float64Array, step: number, cells: Float64Array): void;
+  /** `symbol` is the market, whose coin sets the floor under its walls. */
+  set_book_heatmap(step: number, cols: Float64Array, symbol: string): void;
+  set_gex(raw: string): void;
+}
+
+const KLINE_MAP: Record<string, string> = {
+  funding: 'funding',
+  liq: 'liq',
+  taker: 'taker_val',
+  ls: 'ls_ratio',
+  fng: 'fear_greed',
+  premium: 'cb_premium',
+  futspot: 'fut_spot_ratio',
+  futcvd: 'agg_fut_cvd',
+  spotcvd: 'agg_spot_cvd',
+  obdepth: 'ob_depth',
+  obdepthdelta: 'ob_depth_delta',
+  obdepthratio: 'ob_depth_ratio',
+  takerqty: 'taker_qty',
+  takercount: 'taker_count',
+  aggfuttaker: 'agg_fut_taker',
+  aggspottaker: 'agg_spot_taker',
+  aggfutvol: 'agg_fut_vol',
+  aggspotvol: 'agg_spot_vol',
+  aggspotdepth: 'agg_spot_depth',
+  aggspotdepthdelta: 'agg_spot_depth_delta',
+  aggspotdepthratio: 'agg_spot_depth_ratio',
+  aggfutdepth: 'agg_fut_depth',
+  aggfutdepthdelta: 'agg_fut_depth_delta',
+  aggfutdepthratio: 'agg_fut_depth_ratio',
+  whale1: 'whale_1',
+  whale2: 'whale_2',
+  whale3: 'whale_3',
+  whale4: 'whale_4',
+  oidelta: 'oi_delta',
+  oium: 'oi_um',
+  oicm: 'oi_cm',
+  oiagg: 'oi_agg',
+  cmebtcoi: 'cme_btc_oi',
+  cmeethoi: 'cme_eth_oi',
+  oimc: 'oi_mc_ratio',
+  pfr: 'pfr',
+  avgfr: 'avg_fr',
+  lsacc: 'ls_acc',
+  lstoppos: 'ls_top_pos',
+  lstopacc: 'ls_top_acc',
+  netlong: 'net_long',
+  netshort: 'net_short',
+  liqcoin: 'liq_coin',
+  liqum: 'liq_um',
+  liqcm: 'liq_cm',
+  indexprice: 'index_price',
+  basis: 'basis',
+  marketcap: 'market_cap',
+  premiumidx: 'premium_idx',
+  marginrate: 'margin_rate',
+  grayscaleoi: 'grayscale_oi',
+};
+
+const REFRESH_MS = 30_000;
+
+/** Columns in a page of the liquidity heatmap, as the reference asks for them. */
+const BOOK_PAGE = 300;
+/** How near the oldest column held the chart's left edge may come before the page before it is asked for. */
+const BOOK_REACH = 30;
+
+/** The liquidity heatmap as loaded so far: its columns by time, each `[price, value, …]`. */
+interface BookPages {
+  key: string;
+  sym: string;
+  url: string;
+  step: number;
+  cols: Map<number, Float64Array>;
+  oldest: number;
+  interval: number;
+  loading: boolean;
+  done: boolean;
+}
+
+function symbolFromMarket(market: string): string {
+  const idx = market.indexOf(':');
+  return (idx >= 0 ? market.slice(idx + 1) : market).toUpperCase();
+}
+
+function parseStudyTokens(studies: string): { kind: string; params: number[] }[] {
+  const out: { kind: string; params: number[] }[] = [];
+  for (const tok of studies.split(',')) {
+    const t = tok.trim();
+    if (!t) continue;
+    const [kind, ...rest] = t.split(':');
+    if (!kind) continue;
+    out.push({ kind, params: rest.map((s) => Number(s)) });
+  }
+  return out;
+}
+
+export class StudyFeeds {
+  private key = '';
+  private timer: ReturnType<typeof setInterval> | undefined;
+  private ac: AbortController | null = null;
+  private req = 0;
+  private book: BookPages | null = null;
+  /** The chart's left edge as last told, ms. */
+  private leftEdge = Infinity;
+
+  constructor(
+    private readonly getEngine: () => EngineTargets | null,
+    private readonly onData?: () => void,
+  ) {}
+
+  follow(market: string, timeframe: string, studies: string): void {
+    const tokens = parseStudyTokens(studies);
+    const active = tokens.filter(
+      (t) => t.kind in KLINE_MAP || t.kind === 'liqheat' || t.kind === 'bookheat' || t.kind === 'gex',
+    );
+    if (!market || !timeframe || active.length === 0) {
+      this.stop();
+      return;
+    }
+    const sym = symbolFromMarket(market);
+    const sig = `${sym}|${timeframe}|${active.map((t) => `${t.kind}:${t.params.join(':')}`).join(',')}`;
+    if (sig === this.key) return;
+    this.stop();
+    this.key = sig;
+    const load = () => void this.fetchAll(sym, timeframe, active, sig);
+    load();
+    this.timer = setInterval(load, REFRESH_MS);
+  }
+
+  /**
+   * The chart's left edge moved to `ms`: within a few columns of the oldest
+   * heatmap column held, the page before it is loaded, as the reference does
+   * while the chart is scrolled back.
+   */
+  visibleFrom(ms: number): void {
+    this.leftEdge = ms;
+    const book = this.book;
+    if (!book || book.loading || book.done || !Number.isFinite(book.oldest) || book.interval <= 0) return;
+    if (ms > book.oldest + BOOK_REACH * book.interval) return;
+    book.loading = true;
+    void this.bookPage(book, book.oldest - 1).finally(() => {
+      book.loading = false;
+      // Zoomed far out at once, the edge may still be past what one page brought: the next.
+      if (this.book === book && !book.done) this.visibleFrom(this.leftEdge);
+    });
+  }
+
+  /** One page of the heatmap, merged into what is held and the whole handed to the engine. */
+  private async bookPage(book: BookPages, end?: number, signal?: AbortSignal): Promise<void> {
+    try {
+      const r = await fetch(end === undefined ? book.url : `${book.url}&end=${Math.floor(end)}`, { signal });
+      if (!r.ok || !(r.headers.get('content-type') ?? '').includes('application/octet-stream')) return;
+      const buf = await r.arrayBuffer();
+      if (this.book !== book || buf.byteLength < 8 || buf.byteLength % 8 !== 0) return;
+      const all = new Float64Array(buf);
+      if ((all[0] ?? 0) > 0) book.step = all[0]!;
+      const before = book.oldest;
+      let i = 1;
+      while (i + 1 < all.length) {
+        const t = all[i]!;
+        const n = Math.max(0, all[i + 1]!);
+        if (t > 0 && n > 0) {
+          book.cols.set(t, all.slice(i + 2, i + 2 + n * 2));
+          if (t < book.oldest) book.oldest = t;
+        }
+        i += 2 + n * 2;
+      }
+      // An older page with nothing older in it: the feed holds no more.
+      if (end !== undefined && !(book.oldest < before)) book.done = true;
+      this.pushBook(book);
+    } catch {
+      // A refresh will come.
+    }
+  }
+
+  /** Everything held, oldest first, to the engine. */
+  private pushBook(book: BookPages): void {
+    const engine = this.getEngine();
+    if (!engine || this.book !== book || book.cols.size === 0) return;
+    const times = [...book.cols.keys()].sort((a, b) => a - b);
+    let gap = Infinity;
+    for (let k = 1; k < times.length; k++) gap = Math.min(gap, times[k]! - times[k - 1]!);
+    book.interval = Number.isFinite(gap) ? gap : 0;
+    let len = 0;
+    for (const t of times) len += 2 + book.cols.get(t)!.length;
+    const flat = new Float64Array(len);
+    let p = 0;
+    for (const t of times) {
+      const levels = book.cols.get(t)!;
+      flat[p++] = t;
+      flat[p++] = levels.length / 2;
+      flat.set(levels, p);
+      p += levels.length;
+    }
+    engine.set_book_heatmap(book.step, flat, book.sym);
+    this.onData?.();
+  }
+
+  stop(): void {
+    this.key = '';
+    this.book = null;
+    clearInterval(this.timer);
+    this.timer = undefined;
+    this.ac?.abort();
+    this.ac = null;
+  }
+
+  private async fetchAll(
+    sym: string,
+    timeframe: string,
+    active: { kind: string; params: number[] }[],
+    sig: string,
+  ): Promise<void> {
+    this.ac?.abort();
+    const ac = new AbortController();
+    this.ac = ac;
+    const seq = ++this.req;
+    const ok = () => seq === this.req && sig === this.key && !ac.signal.aborted;
+
+    const jobs: Promise<void>[] = [];
+    for (const s of active) {
+      const klineKind = KLINE_MAP[s.kind];
+      if (klineKind) {
+        jobs.push(
+          fetch(`/api/feeds/kline?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(timeframe)}&kind=${encodeURIComponent(klineKind)}`, {
+            signal: ac.signal,
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((j: { time?: number[]; primary?: number[]; secondary?: number[]; fallback?: unknown } | null) => {
+              const engine = this.getEngine();
+              if (!engine || !ok() || !j || !Array.isArray(j.time) || !Array.isArray(j.primary)) return;
+              engine.set_external_series(
+                s.kind,
+                Float64Array.from(j.time),
+                Float64Array.from(j.primary),
+                Float64Array.from(j.secondary ?? []),
+                typeof j.fallback === 'string' ? j.fallback : '',
+              );
+              this.onData?.();
+            })
+            .catch(() => {}),
+        );
+      } else if (s.kind === 'liqheat') {
+        const model = Math.min(3, Math.max(1, Math.round(s.params[4] ?? 1) || 1));
+        jobs.push(
+          fetch(`/api/feeds/liq-heatmap?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(timeframe)}&model=${model}`, {
+            signal: ac.signal,
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((j: { times?: number[]; prices?: number[]; step?: number; cells?: [number, number, number][] } | null) => {
+              const engine = this.getEngine();
+              if (!engine || !ok() || !j || !Array.isArray(j.times) || !Array.isArray(j.prices) || !Array.isArray(j.cells)) return;
+              const flat = new Float64Array(j.cells.length * 3);
+              for (let i = 0; i < j.cells.length; i++) {
+                const c = j.cells[i]!;
+                flat[i * 3] = c[0];
+                flat[i * 3 + 1] = c[1];
+                flat[i * 3 + 2] = c[2];
+              }
+              engine.set_liq_heatmap(Float64Array.from(j.times), Float64Array.from(j.prices), j.step ?? 1, flat);
+              this.onData?.();
+            })
+            .catch(() => {}),
+        );
+      } else if (s.kind === 'bookheat') {
+        const mode = Math.round(s.params[8] ?? 0) === 1 ? 'agg' : 'single';
+        const unit = Math.round(s.params[9] ?? 0) === 0 ? 'usd' : 'coin';
+        // As raw float64s, a page of 300 columns: the newest again each refresh,
+        // older pages as the chart is scrolled back (visibleFrom).
+        const url = `/api/feeds/liquidity-heatmap?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(timeframe)}&limit=${BOOK_PAGE}&unit=${unit}&mode=${mode}&format=bin`;
+        if (!this.book || this.book.key !== sig || this.book.url !== url) {
+          this.book = { key: sig, sym, url, step: 0, cols: new Map(), oldest: Infinity, interval: 0, loading: false, done: false };
+        }
+        jobs.push(this.bookPage(this.book, undefined, ac.signal));
+      } else if (s.kind === 'gex') {
+        const srcCode = Math.round(s.params[0] ?? 3);
+        const activeSrcs = activeGexSources(decodeGexSource(srcCode));
+        const engine = this.getEngine();
+        if (activeSrcs.length === 0) {
+          engine?.set_gex('');
+          continue;
+        }
+        const calls = Math.min(5, Math.max(1, Math.round(s.params[1] ?? 2)));
+        const puts = Math.min(5, Math.max(1, Math.round(s.params[2] ?? 3)));
+        const assetIdx = Math.round(s.params[6] ?? 0);
+        const fixedAsset = assetIdx >= 1 && assetIdx <= GEX_ASSETS.length ? GEX_ASSETS[assetIdx - 1]! : null;
+        const assetName = fixedAsset ?? coinOf(sym).toUpperCase();
+        const scale = assetName === 'PUMP1K' ? 1000 : 1;
+        const apiAsset = assetName === 'PUMP1K' ? 'pump' : assetName === 'XBT' ? 'btc' : assetName.replace(/^1000/, '').toLowerCase();
+
+        const srcMeta: Record<'derive' | 'deribit' | 'combined', { api: string; tag: string; style: number }> = {
+          derive: { api: 'derive', tag: 'Derive', style: 2 },
+          deribit: { api: 'deribit', tag: 'Deribit', style: 1 },
+          combined: { api: 'derive,deribit', tag: 'Gabungan', style: 0 },
+        };
+
+        jobs.push(
+          Promise.all(
+            activeSrcs.map((srcKey) =>
+              fetch(`/api/gex?asset=${encodeURIComponent(apiAsset)}&sources=${encodeURIComponent(srcMeta[srcKey].api)}&callCount=${calls}&putCount=${puts}&scale=${scale}`, {
+                signal: ac.signal,
+              })
+                .then((r) => (r.ok ? r.json() : null))
+                .then((j: { spot?: number | null; levels?: { kind: string; rank: number; price: number }[] } | null) => ({
+                  meta: srcMeta[srcKey],
+                  data: j,
+                }))
+                .catch(() => ({ meta: srcMeta[srcKey], data: null })),
+            ),
+          ).then((results) => {
+            const eng = this.getEngine();
+            if (!eng || !ok()) return;
+            let spot: number | null = null;
+            const rows: string[] = [];
+            for (const { meta, data } of results) {
+              if (!data || !Array.isArray(data.levels)) continue;
+              if (spot === null && typeof data.spot === 'number' && Number.isFinite(data.spot)) {
+                spot = data.spot;
+              }
+              for (const l of data.levels) {
+                rows.push(`${l.kind},${l.rank},${l.price},${meta.tag},${meta.style}`);
+              }
+            }
+            const prefix = spot !== null ? `spot=${spot}|` : '';
+            eng.set_gex(`${prefix}${rows.join(';')}`);
+            this.onData?.();
+          }),
+        );
+      }
+    }
+    await Promise.all(jobs);
+  }
+}

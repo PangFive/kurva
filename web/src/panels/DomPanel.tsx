@@ -28,6 +28,7 @@ import type { DomTrade } from './DomTrade';
 import { message } from './TapePanel';
 import { tl } from '../lib/i18n';
 import { tradeOn } from '../trade/present';
+import { setWallPickReq, wallFeed } from '../app/ui';
 
 const ROW = 16;
 const HEAD = 18;
@@ -233,7 +234,7 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
     const both = tallies();
     colors ??= palette(host);
     const c = colors;
-    ctx.fillStyle = c.surface;
+    ctx.fillStyle = c.domSurface;
     ctx.fillRect(0, 0, w, h);
     ctx.textBaseline = 'middle';
 
@@ -328,12 +329,31 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
     const bidRow = top - down(bb);
     const askRow = top - up(ba);
 
+    // Cumulative depth across the visible ladder (ask top-outwards from askRow, bid bottom-outwards from bidRow).
+    const cumAsks = new Float64Array(rows);
+    const cumBids = new Float64Array(rows);
+    for (let r = Math.min(rows - 1, askRow), acc = 0; r >= 0; r--) {
+      acc += asks[r]!;
+      cumAsks[r] = acc;
+    }
+    for (let r = Math.max(0, bidRow), acc = 0; r < rows; r++) {
+      acc += bids[r]!;
+      cumBids[r] = acc;
+    }
+    const cumMax = Math.max(1e-12, most(cumAsks, cumBids));
+
     const bar = (col: { x: number; w: number }, y: number, share: number, color: string, alpha: number, fromRight: boolean) => {
       const bw = Math.max(1, Math.min(1, share) * (col.w - 2));
       ctx.globalAlpha = alpha;
       ctx.fillStyle = color;
       ctx.fillRect(fromRight ? col.x + col.w - 1 - bw : col.x + 1, y + 1, bw, ROW - 2);
       ctx.globalAlpha = 1;
+    };
+    const barEdge = (col: { x: number; w: number }, y: number, share: number, color: string, fromRight: boolean) => {
+      const bw = Math.max(1, Math.min(1, share) * (col.w - 2));
+      ctx.fillStyle = color;
+      const ex = fromRight ? col.x + col.w - 1 - bw : col.x + 1 + bw - 1.5;
+      ctx.fillRect(ex, y + 1, 1.5, ROW - 2);
     };
     const text = (s: string, col: { x: number; w: number }, y: number, align: CanvasTextAlign, color: string, strong: boolean, alpha = 1) => {
       ctx.font = `${strong ? '700 ' : ''}11px ${c.font}`;
@@ -347,15 +367,13 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
     for (let r = 0; r < rows; r++) {
       const y = HEAD + r * ROW;
       const price = (top - r) * step;
-      // The spread: rows between the best bid and the best ask, shaded.
+      // The spread: rows between the best bid and the best ask, shaded in CoinGlass slate.
       if (r > askRow && r < bidRow) {
-        ctx.globalAlpha = 0.04;
-        ctx.fillStyle = c.text;
+        ctx.fillStyle = c.domSpread;
         ctx.fillRect(0, y, w, ROW);
-        ctx.globalAlpha = 1;
       }
       if (r === hover) {
-        ctx.globalAlpha = 0.07;
+        ctx.globalAlpha = 0.08;
         ctx.fillStyle = c.text;
         ctx.fillRect(0, y, w, ROW);
         ctx.globalAlpha = 1;
@@ -366,43 +384,55 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
             const total = profBought[r]! + profSold[r]!;
             if (total <= 0) break;
             const share = total / profileMax;
-            bar(col, y, (share * profSold[r]!) / total, c.bear, 0.45, false);
-            bar({ x: col.x + (share * profSold[r]! * (col.w - 2)) / total, w: col.w }, y, (share * profBought[r]!) / total, c.bull, 0.45, false);
+            bar(col, y, (share * profSold[r]!) / total, c.ask, 0.5, false);
+            bar({ x: col.x + (share * profSold[r]! * (col.w - 2)) / total, w: col.w }, y, (share * profBought[r]!) / total, c.bid, 0.5, false);
             if (share >= 0.999) text(compact(total), col, y, 'right', c.text, true);
             break;
           }
           case 'bids':
+            if (r >= bidRow) {
+              ctx.fillStyle = c.bidTint;
+              ctx.fillRect(col.x + 1, y + 1, col.w - 2, ROW - 2);
+              if (cumBids[r]! > 0) bar(col, y, cumBids[r]! / cumMax, c.bidCum, 0.65, true);
+            }
             if (bids[r]! > 0) {
               const share = bids[r]! / bookMax;
-              bar(col, y, share, c.bull, 0.2, true);
-              text(compact(bids[r]!), col, y, 'right', c.text, share >= 0.5, share >= 0.5 ? 1 : 0.8);
+              bar(col, y, share, c.bidFill, 0.85, true);
+              barEdge(col, y, share, c.bid, true);
+              text(compact(bids[r]!), col, y, 'right', c.text, share >= 0.5, share >= 0.5 ? 1 : 0.92);
             }
             break;
           case 'asks':
+            if (r <= askRow) {
+              ctx.fillStyle = c.askTint;
+              ctx.fillRect(col.x + 1, y + 1, col.w - 2, ROW - 2);
+              if (cumAsks[r]! > 0) bar(col, y, cumAsks[r]! / cumMax, c.askCum, 0.65, false);
+            }
             if (asks[r]! > 0) {
               const share = asks[r]! / bookMax;
-              bar(col, y, share, c.bear, 0.2, false);
-              text(compact(asks[r]!), col, y, 'left', c.text, share >= 0.5, share >= 0.5 ? 1 : 0.8);
+              bar(col, y, share, c.askFill, 0.85, false);
+              barEdge(col, y, share, c.ask, false);
+              text(compact(asks[r]!), col, y, 'left', c.text, share >= 0.5, share >= 0.5 ? 1 : 0.92);
             }
             break;
           case 'sold':
             if (sold[r]! > 0) {
               const share = sold[r]! / tradeMax;
-              bar(col, y, share, c.bear, 0.35, true);
-              text(compact(sold[r]!), col, y, 'right', c.bear, share >= 0.5);
+              bar(col, y, share, c.askFill, 0.55, true);
+              text(compact(sold[r]!), col, y, 'right', c.ask, share >= 0.5);
             }
             break;
           case 'bought':
             if (bought[r]! > 0) {
               const share = bought[r]! / tradeMax;
-              bar(col, y, share, c.bull, 0.35, false);
-              text(compact(bought[r]!), col, y, 'left', c.bull, share >= 0.5);
+              bar(col, y, share, c.bidFill, 0.55, false);
+              text(compact(bought[r]!), col, y, 'left', c.bid, share >= 0.5);
             }
             break;
           case 'pulls': {
             const v = pulls[r]!;
             if (Math.abs(v) < bookMax * 1e-4) break;
-            const color = v < 0 ? c.warn : c.bull;
+            const color = v < 0 ? c.ask : c.bid;
             ctx.globalAlpha = 0.25 * Math.min(1, Math.abs(v) / pullMax);
             ctx.fillStyle = color;
             ctx.fillRect(col.x + 1, y + 1, col.w - 2, ROW - 2);
@@ -413,13 +443,13 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
           case 'price': {
             const isLast = r === lastRow;
             if (isLast) {
-              ctx.fillStyle = lastBuy ? c.bull : c.bear;
-              ctx.globalAlpha = 0.9;
+              ctx.fillStyle = lastBuy ? c.bid : c.ask;
+              ctx.globalAlpha = 0.95;
               ctx.fillRect(col.x + 1, y, col.w - 2, ROW);
               ctx.globalAlpha = 1;
             }
-            const side = r >= bidRow ? c.bull : r <= askRow ? c.bear : c.text;
-            text(formatPrice(price, decimals), col, y, 'center', isLast ? c.surface : side, isLast, isLast ? 1 : 0.85);
+            const side = r >= bidRow ? c.bid : r <= askRow ? c.ask : c.text;
+            text(formatPrice(price, decimals), col, y, 'center', isLast ? c.domSurface : side, isLast, isLast ? 1 : 0.95);
             break;
           }
         }
@@ -444,7 +474,7 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
         const y = HEAD + r * ROW;
         ctx.fillStyle = c.primary;
         ctx.fillRect(tx, y + 2, tw, ROW - 4);
-        ctx.fillStyle = c.surface;
+        ctx.fillStyle = c.domSurface;
         ctx.textAlign = 'left';
         ctx.fillText(label, tx + 4, y + ROW / 2 + 0.5);
       }
@@ -453,8 +483,8 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
       if (p && priceCol) {
         const marks: [number | null, string, string][] = [
           [p.entry, p.side === 'long' ? 'L' : 'S', c.primary],
-          [p.tp, 'TP', c.bull],
-          [p.sl, 'SL', c.bear],
+          [p.tp, 'TP', c.bid],
+          [p.sl, 'SL', c.ask],
         ];
         for (const [v, label, color] of marks) {
           if (v === null) continue;
@@ -475,9 +505,9 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
     // The best bid and ask: a line under the one and over the other.
     ctx.fillStyle = c.border;
     for (const col of cols) if (col.key !== 'profile') ctx.fillRect(col.x + col.w - 1, HEAD, 1, h - HEAD);
-    ctx.fillStyle = c.bull;
+    ctx.fillStyle = c.bid;
     if (bidRow >= 0 && bidRow < rows) ctx.fillRect(0, HEAD + bidRow * ROW, w, 1);
-    ctx.fillStyle = c.bear;
+    ctx.fillStyle = c.ask;
     if (askRow >= 0 && askRow < rows) ctx.fillRect(0, HEAD + (askRow + 1) * ROW - 1, w, 1);
 
     // The totals go with the profile: what traded since it was last cleared.
@@ -553,8 +583,186 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
     return ROW_TICKS.map((m) => ({ value: m, label: tick > 0 ? formatPrice(m * tick, stepDecimals(m * tick)) : `${m} tick${m === 1 ? '' : 's'}` }));
   };
 
+  type DomTab = 'book' | 'walls' | 'events';
+  interface WallRow {
+    price: number;
+    side: 'bid' | 'ask';
+    usd: number;
+    pct: number;
+    since: number;
+  }
+  interface WallEvent {
+    at: number;
+    kind: 'Placed' | 'Pulled';
+    side: 'bid' | 'ask';
+    price: number;
+    usd: number;
+  }
+  const [domTab, setDomTab] = createSignal<DomTab>('book');
+  const [wallRows, setWallRows] = createSignal<WallRow[]>([]);
+  const [wallEvents, setWallEvents] = createSignal<WallEvent[]>([]);
+  const [wallThreshold, setWallThreshold] = createSignal(1_500_000);
+  const seenWalls = new Map<string, { since: number; side: 'bid' | 'ask'; price: number; usd: number }>();
+
+  const wallBaseUsd = (sym: string) => {
+    const s = sym.toUpperCase();
+    if (s.startsWith('BTC')) return 1_500_000;
+    if (s.startsWith('ETH')) return 400_000;
+    if (s.startsWith('SOL')) return 100_000;
+    return 50_000;
+  };
+  const fmtAge = (sinceMs: number, nowMs = Date.now()) => {
+    const s = Math.max(1, Math.floor((nowMs - sinceMs) / 1000));
+    if (s >= 86400) return `${(s / 86400).toFixed(1)}d`;
+    if (s >= 3600) return `${(s / 3600).toFixed(1)}h`;
+    if (s >= 60) return `${Math.floor(s / 60)}m`;
+    return `${s}s`;
+  };
+  const fmtWallUsd = (v: number) => (v >= 1e9 ? `${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `${(v / 1e6).toFixed(2)}M` : v >= 1e3 ? `${(v / 1e3).toFixed(0)}K` : v.toFixed(0));
+  const activeWalls = () => {
+    const wf = wallFeed();
+    if (wf && wf.walls.length > 0) {
+      const mid = wf.mid > 0 ? wf.mid : 1;
+      const nowMs = wf.now > 0 ? wf.now : Date.now();
+      return {
+        threshold: wf.threshold,
+        nowMs,
+        selected: wf.selected,
+        rows: wf.walls.map((w) => ({
+          price: w.price,
+          side: w.side,
+          usd: w.usd,
+          pct: ((w.price - mid) / mid) * 100,
+          since: w.since,
+        })),
+      };
+    }
+    return {
+      threshold: wallThreshold(),
+      nowMs: Date.now(),
+      selected: null as { price: number; side: 'bid' | 'ask' } | null,
+      rows: wallRows(),
+    };
+  };
+  const isWallSelected = (w: { price: number; side: 'bid' | 'ask' }) => {
+    const sel = activeWalls().selected;
+    return sel !== null && sel.side === w.side && Math.abs(sel.price - w.price) < 1;
+  };
+
+  onMount(() => {
+    const timer = setInterval(() => {
+      const f = flow();
+      if (!f || !f.book.synced) return;
+      const bb = bestBid(f.book.bids);
+      const ba = bestAsk(f.book.asks);
+      const mid = Number.isFinite(f.prints.last) ? f.prints.last : (bb + ba) / 2;
+      if (!(mid > 0)) return;
+      const thr = wallBaseUsd(symbolOf(market()));
+      setWallThreshold(thr);
+      const lo = mid * 0.97;
+      const hi = mid * 1.03;
+      const now = Date.now();
+      const next: WallRow[] = [];
+      const activeKeys = new Set<string>();
+      const scanSide = (levels: Iterable<[number, number]>, side: 'bid' | 'ask') => {
+        for (const [p, q] of levels) {
+          if (p < lo || p > hi) continue;
+          const usd = p * q;
+          if (usd < thr) continue;
+          const rp = Math.round(p);
+          const key = `${side}:${rp}`;
+          activeKeys.add(key);
+          let entry = seenWalls.get(key);
+          if (!entry) {
+            entry = { since: now, side, price: rp, usd };
+            seenWalls.set(key, entry);
+            setWallEvents((ev) => [{ at: now, kind: 'Placed' as const, side, price: rp, usd }, ...ev].slice(0, 60));
+          } else {
+            entry.usd = usd;
+          }
+          next.push({ price: rp, side, usd, pct: ((rp - mid) / mid) * 100, since: entry.since });
+        }
+      };
+      scanSide(f.book.bids, 'bid');
+      scanSide(f.book.asks, 'ask');
+      for (const [k, old] of [...seenWalls.entries()]) {
+        if (!activeKeys.has(k)) {
+          seenWalls.delete(k);
+          setWallEvents((ev) => [{ at: now, kind: 'Pulled' as const, side: old.side, price: old.price, usd: old.usd }, ...ev].slice(0, 60));
+        }
+      }
+      next.sort((a, b) => b.usd - a.usd);
+      setWallRows(next.slice(0, 30));
+    }, 1000);
+    onCleanup(() => clearInterval(timer));
+  });
+
   return (
     <div class="panelcol flowpanel dom">
+      <div class="dom-tabs">
+        <button type="button" classList={{ active: domTab() === 'book' }} onClick={() => { setDomTab('book'); queueMicrotask(() => view.redraw()); }}>Book</button>
+        <button type="button" classList={{ active: domTab() === 'walls' }} onClick={() => setDomTab('walls')}>Walls</button>
+        <button type="button" classList={{ active: domTab() === 'events' }} onClick={() => setDomTab('events')}>Wall events</button>
+      </div>
+      <Show when={domTab() === 'walls'}>
+        <div class="dom-walls-wrap">
+          <div class="dom-walls-summary">
+            {activeWalls().rows.length} walls within ±3% of the price: {activeWalls().rows.filter((r) => r.side === 'bid').length} bid, {activeWalls().rows.filter((r) => r.side === 'ask').length} ask. Threshold {fmtWallUsd(activeWalls().threshold)}
+          </div>
+          <div class="dom-walls-head">
+            <span>Price</span>
+            <span>Side</span>
+            <span class="r">Size</span>
+            <span class="r">From pr…</span>
+            <span class="r">Up for</span>
+          </div>
+          <div class="dom-walls-body">
+            <For each={activeWalls().rows} fallback={<div class="dom-walls-empty">Scanning order book walls…</div>}>
+              {(w) => (
+                <div
+                  class="dom-walls-row"
+                  classList={{ sel: isWallSelected(w) }}
+                  onClick={() => setWallPickReq({ price: w.price, side: w.side, seq: Date.now() })}
+                  style={{ cursor: 'pointer' }}
+                >
+                  <span class="num">{w.price.toLocaleString()}</span>
+                  <span>
+                    <em class={`wall-pill ${w.side}`}>{w.side === 'bid' ? 'Bid wall' : 'Ask wall'}</em>
+                  </span>
+                  <span class="r num">{fmtWallUsd(w.usd)}</span>
+                  <span class="r num">{w.pct >= 0 ? `+${w.pct.toFixed(2)}%` : `${w.pct.toFixed(2)}%`}</span>
+                  <span class="r num">{fmtAge(w.since, activeWalls().nowMs)}</span>
+                </div>
+              )}
+            </For>
+          </div>
+        </div>
+      </Show>
+      <Show when={domTab() === 'events'}>
+        <div class="dom-walls-wrap">
+          <div class="dom-walls-head ev">
+            <span>Time</span>
+            <span>Event</span>
+            <span>Side</span>
+            <span class="r">Price</span>
+            <span class="r">Size</span>
+          </div>
+          <div class="dom-walls-body">
+            <For each={wallEvents()} fallback={<div class="dom-walls-empty">Waiting for wall events…</div>}>
+              {(ev) => (
+                <div class="dom-walls-row ev">
+                  <span class="num dim">{new Date(ev.at).toTimeString().slice(0, 8)}</span>
+                  <span>{ev.kind}</span>
+                  <span><em class={`wall-pill ${ev.side}`}>{ev.side === 'bid' ? 'Bid wall' : 'Ask wall'}</em></span>
+                  <span class="r num">{ev.price.toLocaleString()}</span>
+                  <span class="r num">{fmtWallUsd(ev.usd)}</span>
+                </div>
+              )}
+            </For>
+          </div>
+        </div>
+      </Show>
+      <div style={{ display: domTab() === 'book' ? 'contents' : 'none' }}>
       <div class="toolbar">
         {/* Training picks the coin with its chart. */}
         <Show when={!props.trade} fallback={<span class="dom-coin">{symbolOf(market())}</span>}>
@@ -567,14 +775,14 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
         </Show>
         <span class="spacer" />
         <Show when={STATE_LABEL[state()]}>{(label) => <span class={`conn ${state()}`}>{label()}</span>}</Show>
-        <select data-tip="Price a row spans" onChange={(e) => patch({ ticks: Number(e.currentTarget.value) })}>
+        <select data-tip="Merge book levels by a multiple of the tick" onChange={(e) => patch({ ticks: Number(e.currentTarget.value) })}>
           <option value={0} selected={props.panel.ticks === 0}>
-            {tl('Auto')}
+            {tl('Merge Auto')}
           </option>
           <For each={rowChoices()}>
             {(c) => (
               <option value={c.value} selected={props.panel.ticks === c.value}>
-                {tl(c.label)}
+                Merge {tl(c.label)}
               </option>
             )}
           </For>
@@ -725,6 +933,7 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
           </div>
         )}
       </Show>
+      </div>
     </div>
   );
 }

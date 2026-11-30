@@ -9,6 +9,7 @@ export type Overlay =
   | { kind: 'symbol'; panelId: string | null; initial: string; /** Where in a watchlist to add it. */ at?: number; /** The exchange the search opens on: a trading account's. */ exchange?: string }
   | { kind: 'indicators'; panelId: string }
   | { kind: 'tpoSettings'; panelId: string }
+  | { kind: 'footprintSettings'; panelId: string }
   | { kind: 'palette' }
   | { kind: 'settings' }
   | { kind: 'help' }
@@ -20,6 +21,17 @@ export const closeOverlay = (): void => void setOverlay(null);
 
 /** The study or layer whose settings are open, on which chart. They stay beside the chart rather than over it, so a change is seen as it lands. */
 export const [studyEditing, setStudyEditing] = createSignal<{ panelId: string; id: string } | null>(null);
+
+export interface WallFeedState {
+  panelId: string;
+  threshold: number;
+  mid: number;
+  now: number;
+  walls: { price: number; side: 'bid' | 'ask'; usd: number; since: number }[];
+  selected: { price: number; side: 'bid' | 'ask' } | null;
+}
+export const [wallFeed, setWallFeed] = createSignal<WallFeedState | null>(null);
+export const [wallPickReq, setWallPickReq] = createSignal<{ price: number; side: 'bid' | 'ask'; seq: number } | null>(null);
 
 /** What the keyboard and the command palette can ask of a mounted chart. */
 export interface ChartController {
@@ -73,8 +85,8 @@ if (typeof document !== 'undefined') {
   document.addEventListener('keydown', (e) => e.key === 'Escape' && pricePick() && setPricePick(null));
 }
 
-/** The section Settings opens on: the last one, or the one asked for (a Trade panel asks for trading). */
-export const [settingsSection, setSettingsSection] = createSignal('account');
+/** The section Settings opens on: Appearance by default (or account/trading when asked). */
+export const [settingsSection, setSettingsSection] = createSignal('appearance');
 
 /** The chart whose layers panel is open, by id. */
 export const [layersOpen, setLayersOpen] = createSignal<string | null>(null);
@@ -156,7 +168,7 @@ export function setMagnet(mode: MagnetMode): void {
   writePref('magnet', mode);
 }
 /** A mouse wheel's notch zooms in one step (the default), or glides out over a few frames. One setting for every chart, in this browser. */
-export const [smoothZoom, setSmoothZoomSignal] = createSignal(readPref('smoothZoom') === '1');
+export const [smoothZoom, setSmoothZoomSignal] = createSignal(readPref('smoothZoom') !== '0');
 export function setSmoothZoom(on: boolean): void {
   setSmoothZoomSignal(on);
   writePref('smoothZoom', on ? '1' : '0');

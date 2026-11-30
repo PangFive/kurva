@@ -98,6 +98,7 @@ const PATHS = {
   camera: 'M3 8h3.5L8 5.5h8L17.5 8H21v11H3zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z',
   info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v6M12 7.5v.5',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
+  gamma: 'M4 6l5.5 10L16 6M9.5 16l-2.5 5M18 12h4',
   pencil: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
   undo: 'M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
   redo: 'M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13',
@@ -119,6 +120,8 @@ const PATHS = {
   footprint: 'M3 4h18v16H3zM12 4v16M3 9h18M3 14h18',
   tpo: 'M4 4h3M4 8h8M4 12h14M4 16h9M4 20h4',
   check: 'M5 12l4.5 4.5L19 7',
+  list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
+  levels: 'M3 5h18M3 9.5h13M3 14.5h16M3 19h10',
   /** GitHub's mark, drawn filled (`fill`, no stroke). */
 } as const;
 

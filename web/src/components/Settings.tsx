@@ -613,7 +613,7 @@ function ThemesSection() {
       </div>
       <div class="set-actions">
         <button class="btn" onClick={() => pick(THEMES[0]!)}>
-          {tl('Back to tradoor dark')}
+          {tl('Back to MyTerminal dark')}
         </button>
       </div>
     </>
@@ -714,13 +714,464 @@ function OwnerRows() {
   );
 }
 
-const SECTIONS: { id: string; label: string; icon: IconName }[] = [
+const BOOL_ON = (key: string, def = true) => (doc.theme[key] === undefined ? def : doc.theme[key] === '1');
+const setBool = (key: string, on: boolean, def = true) => setThemeValue(key, on === def ? null : on ? '1' : '0');
+
+function AppearanceSection() {
+  const current = () => themeOf(doc.theme);
+  const pick = (t: ThemePreset) => update((d) => void (d.theme = withTheme(d.theme, t)));
+  const modes: { label: string; id: string }[] = [
+    { label: 'Dark', id: 'tradoor-dark' },
+    { label: 'Grey', id: 'matte-grey' },
+    { label: 'Light', id: 'matte-light' },
+    { label: 'Beige', id: 'matte-beige' },
+  ];
+  const randomTheme = () => {
+    const idx = Math.floor(Math.random() * THEMES.length);
+    pick(THEMES[idx]!);
+  };
+  return (
+    <>
+      <h2>{tl('Appearance')}</h2>
+      <div class="set-card">
+        <Row label="Mode">
+          <div class="set-inline">
+            <For each={modes}>
+              {(m) => {
+                const preset = THEMES.find((t) => t.id === m.id);
+                return (
+                  <button class="btn" classList={{ primary: current() === m.id }} onClick={() => preset && pick(preset)}>
+                    {tl(m.label)}
+                  </button>
+                );
+              }}
+            </For>
+          </div>
+        </Row>
+        <Row label="Color theme">
+          <div class="set-inline">
+            <select
+              class="box wide"
+              value={current() ?? ''}
+              onChange={(e) => {
+                const t = THEMES.find((x) => x.id === e.currentTarget.value);
+                if (t) pick(t);
+              }}
+            >
+              <For each={THEMES}>
+                {(t) => (
+                  <option value={t.id} selected={current() === t.id}>
+                    {t.name}
+                  </option>
+                )}
+              </For>
+            </select>
+            <button class="btn" onClick={randomTheme}>
+              {tl('Random')}
+            </button>
+          </div>
+        </Row>
+        <Row label="Up / down colors">
+          <div class="set-inline">
+            <button
+              class="btn"
+              classList={{ primary: (doc.theme.bull ?? '#00ff0a') !== '#e5484d' }}
+              onClick={() => {
+                setThemeValue('bull', null);
+                setThemeValue('bear', null);
+              }}
+            >
+              {tl('Green up red down')}
+            </button>
+            <button
+              class="btn"
+              classList={{ primary: doc.theme.bull === '#e5484d' }}
+              onClick={() => {
+                setThemeValue('bull', '#e5484d');
+                setThemeValue('bear', '#22b07d');
+              }}
+            >
+              {tl('Red up green down')}
+            </button>
+          </div>
+        </Row>
+        <Row label="Live data">
+          <select
+            class="box wide"
+            value={doc.theme['live.effect'] ?? 'full'}
+            onChange={(e) => setThemeValue('live.effect', e.currentTarget.value === 'full' ? null : e.currentTarget.value)}
+          >
+            <option value="full">{tl('Full')}</option>
+            <option value="color">{tl('Colour only')}</option>
+            <option value="off">{tl('Off')}</option>
+          </select>
+        </Row>
+        <LanguageRow />
+      </div>
+      <div class="themes" style={{ 'margin-top': '10px' }}>
+        <For each={THEMES}>
+          {(t) => (
+            <button class="theme-card" classList={{ on: current() === t.id }} aria-pressed={current() === t.id} onClick={() => pick(t)}>
+              <ThemePreview theme={t} />
+              <span class="theme-name">{t.name}</span>
+              <span class="theme-note">{tl(t.note)}</span>
+            </button>
+          )}
+        </For>
+      </div>
+    </>
+  );
+}
+
+function TextSection() {
+  const uiPx = () => Math.round(Number(doc.theme[TEXT_SCALE.name] ?? TEXT_SCALE.value) * 15);
+  return (
+    <>
+      <h2>{tl('Text')}</h2>
+      <div class="set-card">
+        <Row label="Chart text size" tip="Axes, price labels, crosshair labels (Auto = 12)">
+          <div class="set-inline">
+            <input
+              type="number"
+              class="box num"
+              min={8}
+              max={20}
+              value={doc.theme[FONT_PX.name] ?? FONT_PX.value}
+              onChange={(e) => {
+                const px = Number(e.currentTarget.value);
+                setThemeValue(FONT_PX.name, px >= 8 && px <= 20 && String(px) !== FONT_PX.value ? String(px) : null);
+              }}
+            />
+            <button class="btn" onClick={() => setThemeValue(FONT_PX.name, null)}>
+              {tl('Auto')}
+            </button>
+          </div>
+        </Row>
+        <Row label="Interface text size" tip="Menu, panel, dialog (Auto = 15)">
+          <div class="set-inline">
+            <input
+              type="number"
+              class="box num"
+              min={11}
+              max={20}
+              value={uiPx()}
+              onChange={(e) => {
+                const px = Math.min(20, Math.max(11, Number(e.currentTarget.value) || 15));
+                const scale = +(px / 15).toFixed(3);
+                setThemeValue(TEXT_SCALE.name, px === 15 ? null : String(scale));
+              }}
+            />
+            <button class="btn" onClick={() => setThemeValue(TEXT_SCALE.name, null)}>
+              {tl('Auto')}
+            </button>
+          </div>
+        </Row>
+        <Row label="Bold">
+          <label class="set-check">
+            <input type="checkbox" checked={doc.theme[FONT_BOLD.name] === '1'} onChange={(e) => setThemeValue(FONT_BOLD.name, e.currentTarget.checked ? '1' : null)} />
+            <span>{tl('Bold text on page and charts')}</span>
+          </label>
+        </Row>
+        <Row label="Text color">
+          <Swatch name="text" label="Axis labels and titles" fallback="#a3a3ad" />
+        </Row>
+      </div>
+    </>
+  );
+}
+
+function CandlesSection() {
+  return (
+    <>
+      <h2>{tl('Candles')}</h2>
+      <div class="set-card">
+        <CandleColours />
+        <Row label="Candles in front of indicators" tip="Not applied while a heatmap layer is active">
+          <label class="set-check">
+            <input type="checkbox" checked={BOOL_ON('candles.front', true)} onChange={(e) => setBool('candles.front', e.currentTarget.checked, true)} />
+            <span>{tl('Draw candles above indicators')}</span>
+          </label>
+        </Row>
+        <Row label="Last price line">
+          <label class="set-check">
+            <input type="checkbox" checked={BOOL_ON('price.lastLine', true)} onChange={(e) => setBool('price.lastLine', e.currentTarget.checked, true)} />
+            <span>{tl('Show horizontal last price line')}</span>
+          </label>
+        </Row>
+      </div>
+    </>
+  );
+}
+
+function CanvasSection() {
+  return (
+    <>
+      <h2>{tl('Canvas')}</h2>
+      <div class="set-card">
+        <Row label="Background style">
+          <select
+            class="box wide"
+            value={doc.theme['canvas.bgStyle'] ?? 'solid'}
+            onChange={(e) => setThemeValue('canvas.bgStyle', e.currentTarget.value === 'solid' ? null : e.currentTarget.value)}
+          >
+            <option value="solid">{tl('Solid')}</option>
+            <option value="gradient">{tl('Gradient')}</option>
+          </select>
+        </Row>
+        <Row label="Background color">
+          <Swatch name="background" label="Chart canvas" fallback="#0e0e10" />
+        </Row>
+        <Row label="Grid lines">
+          <div class="set-inline">
+            <GridColour />
+            <label class="set-check">
+              <input type="checkbox" checked={BOOL_ON('grid.vert', true)} onChange={(e) => setBool('grid.vert', e.currentTarget.checked, true)} />
+              <span>{tl('Vertical')}</span>
+            </label>
+            <label class="set-check">
+              <input type="checkbox" checked={BOOL_ON('grid.horiz', true)} onChange={(e) => setBool('grid.horiz', e.currentTarget.checked, true)} />
+              <span>{tl('Horizontal')}</span>
+            </label>
+          </div>
+        </Row>
+        <Row label="Watermark">
+          <select
+            class="box wide"
+            value={doc.theme['canvas.watermark'] ?? 'symbol'}
+            onChange={(e) => setThemeValue('canvas.watermark', e.currentTarget.value === 'symbol' ? null : e.currentTarget.value)}
+          >
+            <option value="symbol">{tl('Symbol name')}</option>
+            <option value="none">{tl('None')}</option>
+          </select>
+        </Row>
+        <Row label="Margins" tip="Top %, Bottom %, Right (bars)">
+          <div class="set-inline">
+            <span class="dim">{tl('Top %')}</span>
+            <input type="number" class="box num" style={{ width: '56px' }} min={0} max={40} value={doc.theme['margin.top'] ?? '10'} onChange={(e) => setThemeValue('margin.top', e.currentTarget.value === '10' ? null : e.currentTarget.value)} />
+            <span class="dim">{tl('Bottom %')}</span>
+            <input type="number" class="box num" style={{ width: '56px' }} min={0} max={40} value={doc.theme['margin.bottom'] ?? '8'} onChange={(e) => setThemeValue('margin.bottom', e.currentTarget.value === '8' ? null : e.currentTarget.value)} />
+            <span class="dim">{tl('Right')}</span>
+            <input type="number" class="box num" style={{ width: '56px' }} min={0} max={100} value={doc.theme['margin.right'] ?? '10'} onChange={(e) => setThemeValue('margin.right', e.currentTarget.value === '10' ? null : e.currentTarget.value)} />
+          </div>
+        </Row>
+      </div>
+    </>
+  );
+}
+
+function AxesSection() {
+  return (
+    <>
+      <h2>{tl('Axes')}</h2>
+      <div class="set-card">
+        <Row label="Axis line color">
+          <Swatch name="border" label="Axes and borders" fallback="#27272e" />
+        </Row>
+        <Row label="Price axis border">
+          <label class="set-check">
+            <input type="checkbox" checked={BOOL_ON('axes.priceBorder', true)} onChange={(e) => setBool('axes.priceBorder', e.currentTarget.checked, true)} />
+            <span>{tl('Show price axis border')}</span>
+          </label>
+        </Row>
+        <Row label="Last price label">
+          <select
+            class="box wide"
+            value={doc.theme['axes.lastLabelText'] ?? 'auto'}
+            onChange={(e) => setThemeValue('axes.lastLabelText', e.currentTarget.value === 'auto' ? null : e.currentTarget.value)}
+          >
+            <option value="auto">{tl('Label text: Auto')}</option>
+            <option value="white">{tl('Label text: White')}</option>
+            <option value="black">{tl('Label text: Black')}</option>
+          </select>
+        </Row>
+        <Row label="High and low price labels">
+          <label class="set-check">
+            <input type="checkbox" checked={BOOL_ON('axes.highLow', false)} onChange={(e) => setBool('axes.highLow', e.currentTarget.checked, false)} />
+            <span>{tl('Show visible high/low price badges')}</span>
+          </label>
+        </Row>
+        <Row label="Bar countdown">
+          <label class="set-check">
+            <input type="checkbox" checked={BOOL_ON('axes.countdown', true)} onChange={(e) => setBool('axes.countdown', e.currentTarget.checked, true)} />
+            <span>{tl('Show countdown to bar close')}</span>
+          </label>
+        </Row>
+        <Row label="Time zone">
+          <select class="box wide" onChange={(e) => setThemeValue(TIME_ZONE_KEY, e.currentTarget.value === LOCAL_ZONE ? null : e.currentTarget.value)}>
+            <For each={zoneChoices()}>
+              {(z) => (
+                <option value={z.value} selected={timeZone() === z.value}>
+                  {tl(z.label)}
+                </option>
+              )}
+            </For>
+          </select>
+        </Row>
+      </div>
+    </>
+  );
+}
+
+function CrosshairSection() {
+  return (
+    <>
+      <h2>{tl('Crosshair')}</h2>
+      <div class="set-card">
+        <Row label="Line style">
+          <select
+            class="box wide"
+            value={doc.theme['crosshair.style'] ?? 'dashed'}
+            onChange={(e) => setThemeValue('crosshair.style', e.currentTarget.value === 'dashed' ? null : e.currentTarget.value)}
+          >
+            <option value="dashed">{tl('Dashed')}</option>
+            <option value="dotted">{tl('Dotted')}</option>
+            <option value="solid">{tl('Solid')}</option>
+          </select>
+        </Row>
+        <Row label="Color">
+          <Swatch name="crosshair" label="Crosshair lines" fallback="#84848d" />
+        </Row>
+        <Row label="Axis labels">
+          <label class="set-check">
+            <input type="checkbox" checked={BOOL_ON('crosshair.labels', true)} onChange={(e) => setBool('crosshair.labels', e.currentTarget.checked, true)} />
+            <span>{tl('Show price and time axis labels')}</span>
+          </label>
+        </Row>
+        <Row label="Show day of week">
+          <label class="set-check">
+            <input type="checkbox" checked={BOOL_ON('crosshair.dow', false)} onChange={(e) => setBool('crosshair.dow', e.currentTarget.checked, false)} />
+            <span>{tl('Include weekday on crosshair time')}</span>
+          </label>
+        </Row>
+      </div>
+    </>
+  );
+}
+
+function LegendSection() {
+  return (
+    <>
+      <h2>{tl('Legend')}</h2>
+      <div class="set-card">
+        <Row label="Symbol">
+          <div class="set-inline">
+            <label class="set-check">
+              <input type="checkbox" checked={BOOL_ON('legend.sym', true)} onChange={(e) => setBool('legend.sym', e.currentTarget.checked, true)} />
+              <span>{tl('Symbol name')}</span>
+            </label>
+            <label class="set-check">
+              <input type="checkbox" checked={BOOL_ON('legend.ivEx', true)} onChange={(e) => setBool('legend.ivEx', e.currentTarget.checked, true)} />
+              <span>{tl('Interval and exchange')}</span>
+            </label>
+          </div>
+        </Row>
+        <Row label="Bar values">
+          <div class="set-inline">
+            <label class="set-check">
+              <input type="checkbox" checked={BOOL_ON('legend.ohlc', true)} onChange={(e) => setBool('legend.ohlc', e.currentTarget.checked, true)} />
+              <span>{tl('OHLC')}</span>
+            </label>
+            <label class="set-check">
+              <input type="checkbox" checked={BOOL_ON('legend.chg', true)} onChange={(e) => setBool('legend.chg', e.currentTarget.checked, true)} />
+              <span>{tl('Change %')}</span>
+            </label>
+          </div>
+        </Row>
+        <Row label="Indicators">
+          <div class="set-inline">
+            <label class="set-check">
+              <input type="checkbox" checked={BOOL_ON('legend.indNames', true)} onChange={(e) => setBool('legend.indNames', e.currentTarget.checked, true)} />
+              <span>{tl('Indicator names')}</span>
+            </label>
+            <label class="set-check">
+              <input type="checkbox" checked={BOOL_ON('legend.pairTag', true)} onChange={(e) => setBool('legend.pairTag', e.currentTarget.checked, true)} />
+              <span>{tl('Pair tag when synced')}</span>
+            </label>
+            <label class="set-check">
+              <input type="checkbox" checked={BOOL_ON('legend.indValues', true)} onChange={(e) => setBool('legend.indValues', e.currentTarget.checked, true)} />
+              <span>{tl('Indicator values')}</span>
+            </label>
+          </div>
+        </Row>
+        <Row label="Legend background">
+          <label class="set-check">
+            <input type="checkbox" checked={BOOL_ON('legend.bg', false)} onChange={(e) => setBool('legend.bg', e.currentTarget.checked, false)} />
+            <span>{tl('Show translucent legend backdrop')}</span>
+          </label>
+        </Row>
+      </div>
+    </>
+  );
+}
+
+function DataSection(props: { onClose(): void }) {
+  return (
+    <>
+      <h2>{tl('Data & cache')}</h2>
+      <div class="set-card">
+        <Row label="Chart sync status">
+          <span class="dim">{tl('Last data · History filled · Live stream active')}</span>
+        </Row>
+        <Row label="Actions">
+          <div class="set-inline">
+            <button class="btn" onClick={() => window.location.reload()}>
+              {tl('Resync this chart')}
+            </button>
+            <button class="btn" onClick={() => window.location.reload()}>
+              {tl('Rebuild chart resources')}
+            </button>
+          </div>
+        </Row>
+        <Row label="Mouse wheel zoom">
+          <select class="box wide" onChange={(e) => setSmoothZoom(e.currentTarget.value === 'smooth')}>
+            <option value="step" selected={!smoothZoom()}>
+              {tl('In steps (default)')}
+            </option>
+            <option value="smooth" selected={smoothZoom()}>
+              {tl('Smooth')}
+            </option>
+          </select>
+        </Row>
+        <Row label="Account & layouts">
+          <div class="set-inline">
+            <button class="btn" onClick={() => setSection('account')}>
+              {tl('Account')}
+            </button>
+            <button class="btn" onClick={() => setSection('layouts')}>
+              {tl('Layouts')}
+            </button>
+            <button
+              class="btn danger"
+              onClick={() => {
+                if (!confirm('Replace this workspace with the default layout?')) return;
+                resetWorkspace();
+                props.onClose();
+              }}
+            >
+              {tl('Reset workspace')}
+            </button>
+          </div>
+        </Row>
+      </div>
+      <BrowserFootprints />
+    </>
+  );
+}
+
+const CHART_SECTIONS: { id: string; label: string; icon: IconName; keywords: string }[] = [
+  { id: 'appearance', label: 'Appearance', icon: 'droplet', keywords: 'mode dark grey light beige color theme random up down live data language' },
+  { id: 'text', label: 'Text', icon: 'command', keywords: 'font size chart text interface bold color' },
+  { id: 'candles', label: 'Candles', icon: 'layers', keywords: 'body border wick color front indicators last price line' },
+  { id: 'canvas', label: 'Canvas', icon: 'layout', keywords: 'background solid gradient grid vertical horizontal watermark margins top bottom right' },
+  { id: 'axes', label: 'Axes', icon: 'settings', keywords: 'axis line border last price label high low countdown time zone' },
+  { id: 'crosshair', label: 'Crosshair', icon: 'search', keywords: 'line style dashed dotted solid color axis labels day of week' },
+  { id: 'legend', label: 'Legend', icon: 'list', keywords: 'symbol interval exchange ohlc change indicators pair tag values background' },
+  { id: 'data', label: 'Data & cache', icon: 'command', keywords: 'sync resync rebuild memory cache heatmap storage footprints reset' },
+];
+const ACCOUNT_SECTIONS: { id: string; label: string; icon: IconName }[] = [
   { id: 'account', label: 'Account', icon: 'user' },
   { id: 'telegram', label: 'Telegram', icon: 'send' },
-  // Signed in with Telegram only: an account to keep the trading accounts with.
   { id: 'trading', label: 'Trading accounts', icon: 'layers' },
-  { id: 'general', label: 'General', icon: 'settings' },
-  { id: 'themes', label: 'Themes', icon: 'droplet' },
   { id: 'layouts', label: 'Layouts', icon: 'layout' },
   { id: 'advanced', label: 'Advanced', icon: 'command' },
 ];
@@ -733,6 +1184,29 @@ const TradingSettings = lazy(() => import('../trade/TradingSettings'));
 const tradingOpen = () => import.meta.env.DEV || !!session();
 
 export function Settings(props: { onClose(): void }) {
+  const [query, setQuery] = createSignal('');
+  const isAccountMode = () => ACCOUNT_SECTIONS.some((s) => s.id === section());
+  const visibleChartSections = () => {
+    const q = query().trim().toLowerCase();
+    if (!q) return CHART_SECTIONS;
+    return CHART_SECTIONS.filter((s) => s.label.toLowerCase().includes(q) || s.keywords.includes(q));
+  };
+  const resetAllChartSettings = () => {
+    update((d) => {
+      const base = withTheme(d.theme, THEMES[0]!);
+      for (const k of Object.keys(base)) {
+        if (k.startsWith('live.') || k.startsWith('candles.') || k.startsWith('price.') || k.startsWith('canvas.') || k.startsWith('grid.') || k.startsWith('margin.') || k.startsWith('axes.') || k.startsWith('crosshair.') || k.startsWith('legend.')) {
+          delete base[k];
+        }
+      }
+      delete base[FONT_PX.name];
+      delete base[TEXT_SCALE.name];
+      delete base[FONT_BOLD.name];
+      delete base.grid;
+      delete base.gridColor;
+      d.theme = base;
+    });
+  };
   return (
     <div class="backdrop" onPointerDown={() => props.onClose()}>
       <div
@@ -747,49 +1221,94 @@ export function Settings(props: { onClose(): void }) {
         }}
       >
         <header>
-          <span class="title caps">{tl('Settings')}</span>
+          <span class="title caps">{tl(isAccountMode() ? 'Account & workspace' : 'Chart settings')}</span>
+          <Show when={!isAccountMode()}>
+            <span class="dim" style={{ 'margin-left': '8px', 'font-size': '11px' }}>
+              {tl('Applies to all charts')}
+            </span>
+          </Show>
           <span class="spacer" />
+          <Show when={!isAccountMode()}>
+            <input
+              class="box"
+              style={{ width: '170px', 'margin-right': '8px' }}
+              placeholder={tl('Search settings')}
+              value={query()}
+              onInput={(e) => {
+                setQuery(e.currentTarget.value);
+                const first = visibleChartSections()[0];
+                if (first && !visibleChartSections().some((s) => s.id === section())) setSection(first.id);
+              }}
+            />
+          </Show>
           <button class="x" onClick={() => props.onClose()}>
             {tl('esc ✕')}
           </button>
         </header>
         <div class="set">
           <nav class="set-nav">
-            <For each={SECTIONS.filter((s) => s.id !== 'trading' || tradingOpen())}>
-              {(s) => (
-                <button classList={{ on: section() === s.id }} onClick={() => setSection(s.id)}>
-                  <Icon name={s.icon} size={14} />
-                  <span>{tl(s.label)}</span>
-                </button>
-              )}
-            </For>
+            <Show
+              when={!isAccountMode()}
+              fallback={
+                <>
+                  <button onClick={() => setSection('appearance')}>
+                    <span>← {tl('Chart settings')}</span>
+                  </button>
+                  <For each={ACCOUNT_SECTIONS.filter((s) => s.id !== 'trading' || tradingOpen())}>
+                    {(s) => (
+                      <button classList={{ on: section() === s.id }} onClick={() => setSection(s.id)}>
+                        <Icon name={s.icon} size={14} />
+                        <span>{tl(s.label)}</span>
+                      </button>
+                    )}
+                  </For>
+                </>
+              }
+            >
+              <For each={visibleChartSections()}>
+                {(s) => (
+                  <button classList={{ on: section() === s.id }} onClick={() => setSection(s.id)}>
+                    <Icon name={s.icon} size={14} />
+                    <span>{tl(s.label)}</span>
+                  </button>
+                )}
+              </For>
+            </Show>
           </nav>
           <div class="set-body">
-            <Show when={section() === 'account'}>
-              <AccountSection />
-            </Show>
-            <Show when={section() === 'telegram'}>
-              <TelegramSection />
-            </Show>
+            <Show when={section() === 'appearance'}><AppearanceSection /></Show>
+            <Show when={section() === 'text'}><TextSection /></Show>
+            <Show when={section() === 'candles'}><CandlesSection /></Show>
+            <Show when={section() === 'canvas'}><CanvasSection /></Show>
+            <Show when={section() === 'axes'}><AxesSection /></Show>
+            <Show when={section() === 'crosshair'}><CrosshairSection /></Show>
+            <Show when={section() === 'legend'}><LegendSection /></Show>
+            <Show when={section() === 'data'}><DataSection onClose={props.onClose} /></Show>
+            <Show when={section() === 'account'}><AccountSection /></Show>
+            <Show when={section() === 'telegram'}><TelegramSection /></Show>
             <Show when={section() === 'trading'}>
               <Show when={tradingOpen()} fallback={<p class="dim">{tl('Sign in with Telegram (Account, above) to add trading accounts.')}</p>}>
                 <TradingSettings />
               </Show>
             </Show>
-            <Show when={section() === 'general'}>
-              <GeneralSection />
-            </Show>
-            <Show when={section() === 'themes'}>
-              <ThemesSection />
-            </Show>
-            <Show when={section() === 'layouts'}>
-              <LayoutsSection />
-            </Show>
-            <Show when={section() === 'advanced'}>
-              <AdvancedSection onClose={props.onClose} />
-            </Show>
+            <Show when={section() === 'layouts'}><LayoutsSection /></Show>
+            <Show when={section() === 'advanced'}><AdvancedSection onClose={props.onClose} /></Show>
           </div>
         </div>
+        <footer>
+          <Show when={!isAccountMode()}>
+            <button class="btn" onClick={resetAllChartSettings}>
+              {tl('Reset all')}
+            </button>
+            <span class="spacer" />
+            <span class="dim" style={{ 'margin-right': '10px', 'font-size': '11px' }}>
+              {tl('Changes apply at once')}
+            </span>
+          </Show>
+          <button class="btn primary" onClick={() => props.onClose()}>
+            {tl('Done')}
+          </button>
+        </footer>
       </div>
     </div>
   );

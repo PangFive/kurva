@@ -3,9 +3,9 @@
 //! where it does not (iOS before 17, WebKit without a GPU). The 2D path is
 //! slower but draws the same frame, so a chart opens everywhere.
 
-use tradoor_render::Frame;
+use tradoor_render::{Frame, ImageCmd};
 use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{OffscreenCanvas, WebGl2RenderingContext as GL, WebGlBuffer, WebGlProgram, WebGlShader, WebGlUniformLocation, WebGlVertexArrayObject, WebglLoseContext};
+use web_sys::{OffscreenCanvas, WebGl2RenderingContext as GL, WebGlBuffer, WebGlProgram, WebGlShader, WebGlTexture, WebGlUniformLocation, WebGlVertexArrayObject, WebglLoseContext};
 
 const VERTEX: &str = "#version 300 es
 layout(location = 0) in vec2 a_pos;
@@ -24,6 +24,97 @@ in vec4 v_color;
 out vec4 color;
 void main() { color = v_color; }";
 
+/// A picture as one rectangle: its corners from the vertex number, its pixels
+/// from a texture, each pixel as it is (nearest, no smoothing).
+const IMAGE_VERTEX: &str = "#version 300 es
+uniform vec2 u_size;
+uniform vec4 u_rect;
+out vec2 v_uv;
+void main() {
+  vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+  v_uv = corner;
+  vec2 clip = (u_rect.xy + corner * u_rect.zw) / u_size * 2.0 - 1.0;
+  gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
+}";
+
+const IMAGE_FRAGMENT: &str = "#version 300 es
+precision highp float;
+uniform highp sampler2D u_image;
+in vec2 v_uv;
+out vec4 color;
+void main() { color = texture(u_image, v_uv); }";
+
+/// The picture program, a vertex array with nothing in it (the corners come
+/// from the vertex number), and its uniforms.
+struct Pictures {
+    program: WebGlProgram,
+    vao: WebGlVertexArrayObject,
+    u_size: Option<WebGlUniformLocation>,
+    u_rect: Option<WebGlUniformLocation>,
+    u_image: Option<WebGlUniformLocation>,
+    /// One texture a picture in the frame, with the key and size it was last filled for.
+    textures: Vec<(WebGlTexture, u64, u32, u32)>,
+}
+
+fn pictures(gl: &GL) -> Result<Pictures, JsValue> {
+    let program = gl.create_program().ok_or("could not create a program")?;
+    gl.attach_shader(&program, &compile(gl, GL::VERTEX_SHADER, IMAGE_VERTEX)?);
+    gl.attach_shader(&program, &compile(gl, GL::FRAGMENT_SHADER, IMAGE_FRAGMENT)?);
+    gl.link_program(&program);
+    if gl.get_program_parameter(&program, GL::LINK_STATUS).as_bool() != Some(true) {
+        return Err(JsValue::from_str(&gl.get_program_info_log(&program).unwrap_or_default()));
+    }
+    let vao = gl.create_vertex_array().ok_or("could not create a vertex array")?;
+    Ok(Pictures {
+        u_size: gl.get_uniform_location(&program, "u_size"),
+        u_rect: gl.get_uniform_location(&program, "u_rect"),
+        u_image: gl.get_uniform_location(&program, "u_image"),
+        program,
+        vao,
+        textures: Vec::new(),
+    })
+}
+
+impl Pictures {
+    /// The frame's picture number `index` drawn: its pixels uploaded only when
+    /// they are not the ones its texture already holds.
+    fn draw(&mut self, gl: &GL, frame: &Frame, index: usize, image: &ImageCmd) {
+        while self.textures.len() <= index {
+            let Some(texture) = gl.create_texture() else { return };
+            gl.bind_texture(GL::TEXTURE_2D, Some(&texture));
+            gl.tex_parameteri(GL::TEXTURE_2D, GL::TEXTURE_MIN_FILTER, GL::NEAREST as i32);
+            gl.tex_parameteri(GL::TEXTURE_2D, GL::TEXTURE_MAG_FILTER, GL::NEAREST as i32);
+            gl.tex_parameteri(GL::TEXTURE_2D, GL::TEXTURE_WRAP_S, GL::CLAMP_TO_EDGE as i32);
+            gl.tex_parameteri(GL::TEXTURE_2D, GL::TEXTURE_WRAP_T, GL::CLAMP_TO_EDGE as i32);
+            self.textures.push((texture, 0, 0, 0));
+        }
+        let (texture, key, width, height) = &mut self.textures[index];
+        gl.active_texture(GL::TEXTURE0);
+        gl.bind_texture(GL::TEXTURE_2D, Some(texture));
+        if *key != image.key || *width != image.width || *height != image.height {
+            let (w, h) = (image.width as i32, image.height as i32);
+            let pixels = bytes(image);
+            gl.pixel_storei(GL::UNPACK_ALIGNMENT, 1);
+            let done = if *width == image.width && *height == image.height {
+                gl.tex_sub_image_2d_with_i32_and_i32_and_u32_and_type_and_opt_u8_array(GL::TEXTURE_2D, 0, 0, 0, w, h, GL::RGBA, GL::UNSIGNED_BYTE, Some(pixels))
+            } else {
+                gl.tex_image_2d_with_i32_and_i32_and_i32_and_format_and_type_and_opt_u8_array(GL::TEXTURE_2D, 0, GL::RGBA8 as i32, w, h, 0, GL::RGBA, GL::UNSIGNED_BYTE, Some(pixels))
+            };
+            if done.is_err() {
+                *key = 0;
+                return;
+            }
+            (*key, *width, *height) = (image.key, image.width, image.height);
+        }
+        gl.use_program(Some(&self.program));
+        gl.bind_vertex_array(Some(&self.vao));
+        gl.uniform2f(self.u_size.as_ref(), frame.width, frame.height);
+        gl.uniform4f(self.u_rect.as_ref(), image.x, image.y, image.w, image.h);
+        gl.uniform1i(self.u_image.as_ref(), 0);
+        gl.draw_arrays(GL::TRIANGLE_STRIP, 0, 4);
+    }
+}
+
 pub struct Gl {
     canvas: OffscreenCanvas,
     gl: GL,
@@ -33,6 +124,7 @@ pub struct Gl {
     colors: WebGlBuffer,
     u_size: Option<WebGlUniformLocation>,
     capacity: usize,
+    pictures: Pictures,
 }
 
 /// A browser allows a page about sixteen live WebGL contexts and quietly kills the
@@ -95,7 +187,8 @@ impl Gl {
         }
         let gl: GL = canvas.get_context_with_context_options("webgl2", &options)?.ok_or("WebGL2 is not available in this browser")?.dyn_into()?;
         let (program, vao, positions, colors, u_size) = parts(&gl)?;
-        Ok(Self { canvas, gl, program, vao, positions, colors, u_size, capacity: 0 })
+        let pictures = pictures(&gl)?;
+        Ok(Self { canvas, gl, program, vao, positions, colors, u_size, capacity: 0, pictures })
     }
 
     /// The context back after the browser took it — iOS takes a page's when it
@@ -103,6 +196,7 @@ impl Gl {
     /// it is all made again, and the next frame fills the buffers anew.
     pub fn restore(&mut self) -> Result<(), JsValue> {
         (self.program, self.vao, self.positions, self.colors, self.u_size) = parts(&self.gl)?;
+        self.pictures = pictures(&self.gl)?;
         self.capacity = 0;
         Ok(())
     }
@@ -126,7 +220,7 @@ impl Gl {
         gl.clear_color(f32::from(bg.r) / 255.0, f32::from(bg.g) / 255.0, f32::from(bg.b) / 255.0, 1.0);
         gl.clear(GL::COLOR_BUFFER_BIT);
         let vertices = frame.vertex_count();
-        if vertices == 0 {
+        if vertices == 0 && frame.images.is_empty() {
             return;
         }
 
@@ -154,7 +248,7 @@ impl Gl {
         }
         gl.uniform2f(self.u_size.as_ref(), frame.width, frame.height);
 
-        for batch in frame.batches.iter().filter(|b| b.count > 0) {
+        for batch in frame.batches.iter().filter(|b| b.count > 0 || b.image.is_some()) {
             match batch.clip {
                 Some(c) => {
                     gl.enable(GL::SCISSOR_TEST);
@@ -164,7 +258,14 @@ impl Gl {
                 }
                 None => gl.disable(GL::SCISSOR_TEST),
             }
-            gl.draw_arrays(GL::TRIANGLES, batch.first as i32, batch.count as i32);
+            if let Some((index, image)) = batch.image.and_then(|i| frame.images.get(i as usize).map(|img| (i as usize, img))) {
+                self.pictures.draw(gl, frame, index, image);
+                gl.use_program(Some(&self.program));
+                gl.bind_vertex_array(Some(&self.vao));
+            }
+            if batch.count > 0 {
+                gl.draw_arrays(GL::TRIANGLES, batch.first as i32, batch.count as i32);
+            }
         }
     }
 }
@@ -202,12 +303,15 @@ impl Flat {
 /// A frame's triangles filled on a 2D canvas as it stands, over what it holds.
 pub fn fill_triangles(ctx: &web_sys::OffscreenCanvasRenderingContext2d, frame: &Frame) {
     let (p, c) = (&frame.positions, &frame.colors);
-    for batch in frame.batches.iter().filter(|b| b.count > 0) {
+    for batch in frame.batches.iter().filter(|b| b.count > 0 || b.image.is_some()) {
         ctx.save();
         if let Some(clip) = batch.clip {
             ctx.begin_path();
             ctx.rect(f64::from(clip.x), f64::from(clip.y), f64::from(clip.w), f64::from(clip.h));
             ctx.clip();
+        }
+        if let Some(image) = batch.image.and_then(|i| frame.images.get(i as usize)) {
+            put_picture(ctx, image);
         }
         let (first, last) = (batch.first as usize, (batch.first + batch.count) as usize);
         let mut run: Option<&[u8]> = None;
@@ -242,6 +346,28 @@ pub fn fill_triangles(ctx: &web_sys::OffscreenCanvasRenderingContext2d, frame: &
         }
         ctx.restore();
     }
+}
+
+/// A picture's pixels as the bytes they are in memory, R, G, B, A each.
+fn bytes(image: &ImageCmd) -> &[u8] {
+    let words = &image.pixels[..image.width as usize * image.height as usize];
+    // SAFETY: a u32 is four bytes with no padding, and bytes need no alignment.
+    unsafe { std::slice::from_raw_parts(words.as_ptr().cast::<u8>(), words.len() * 4) }
+}
+
+/// A picture on a 2D canvas: its pixels put on a canvas of their size, that
+/// canvas drawn into place, each pixel square.
+fn put_picture(ctx: &web_sys::OffscreenCanvasRenderingContext2d, image: &ImageCmd) {
+    let pixels = bytes(image);
+    let Ok(data) = web_sys::ImageData::new_with_u8_clamped_array_and_sh(wasm_bindgen::Clamped(pixels), image.width, image.height) else { return };
+    let Ok(own) = OffscreenCanvas::new(image.width, image.height) else { return };
+    let Some(own_ctx) = own.get_context("2d").ok().flatten().and_then(|c| c.dyn_into::<web_sys::OffscreenCanvasRenderingContext2d>().ok()) else { return };
+    if own_ctx.put_image_data(&data, 0.0, 0.0).is_err() {
+        return;
+    }
+    ctx.set_image_smoothing_enabled(false);
+    let _ = ctx.draw_image_with_offscreen_canvas_and_dw_and_dh(&own, f64::from(image.x), f64::from(image.y), f64::from(image.w), f64::from(image.h));
+    ctx.set_image_smoothing_enabled(true);
 }
 
 /// Whichever layer the browser allows.

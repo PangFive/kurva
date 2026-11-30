@@ -16,6 +16,7 @@ pub mod moon;
 pub mod pivots;
 pub mod profile;
 pub mod series;
+pub mod session_tpo;
 pub mod tpo;
 pub mod volatility;
 

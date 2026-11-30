@@ -58,26 +58,104 @@ export const LAYOUTS: readonly LayoutPreset[] = [
     },
   },
   {
+    id: 'liquidation-hunt',
+    name: 'Liquidation hunt',
+    note: 'Liquidation heatmap (Model 1) behind candles, Liquidations, Open Interest, Funding Rate, and Market Watchlist',
+    build: () => {
+      const green = { market: DEFAULT_MARKET, timeframe: '1h' };
+      const at = { link: 'green' as const, ...green };
+      const chart: ChartPanelState = {
+        ...bareChart(at),
+        studies: 'liqheat:1:100:0:1:1,liq,oi,funding',
+        hidden: 'ribbon,ema200',
+        paneWeights: 'price:3,fd1:1,oi:1,fd0:1',
+        legendShut: false,
+      };
+      const watchlist = newPanel('watchlist', at);
+      const liquidations = newPanel('liquidations', at);
+      const gex = newPanel('gex', at);
+      return {
+        root: split('row', [0.78, 0.22], [tabsFor(chart), tabsFor(watchlist, liquidations, gex)]),
+        panels: byId(chart, watchlist, liquidations, gex),
+        links: links(green),
+        sync: { symbol: true, interval: false, crosshair: true, time: true },
+      };
+    },
+  },
+  {
     id: 'order-flow',
     name: 'Order flow',
-    note: 'A five-minute footprint beside its TPO profile, with net flow and liquidations under them',
+    note: 'Resting liquidity heatmap and footprint signals behind candles, Taker Buy/Sell Value, Futures CVD, and DOM',
     build: () => {
-      const green = { market: DEFAULT_MARKET, timeframe: '5m' };
+      const green = { market: DEFAULT_MARKET, timeframe: '1h' };
       const at = { link: 'green' as const, ...green };
-      const footprint: ChartPanelState = { ...bareChart(at), footprint: true, hidden: 'ribbon,ema200,liquidations' };
-      const tpo = { ...(newPanel('tpo', { link: null, market: DEFAULT_MARKET, timeframe: '30m' }) as ChartPanelState), legendShut: true };
+      const footprint: ChartPanelState = {
+        ...bareChart(at),
+        footprint: true,
+        footprintMode: 'prof',
+        footprintSignals: true,
+        footprintNakedPoc: true,
+        studies: 'bookheat:0:100:0:1:1:3:38:0:0:0:1,taker,futcvd',
+        hidden: 'ribbon,ema200,liquidations',
+        paneWeights: 'price:3,fd2:1,fd7:1',
+      };
+      const dom = newPanel('dom', at);
       const flow = newPanel('flow', at);
       const liquidations = newPanel('liquidations', at);
       const watchlist = newPanel('watchlist', at);
-      const values = newPanel('values', at);
-      const signals = newPanel('signals', at);
-      const alerts = newPanel('alerts', at);
       return {
-        root: split('row', [0.8, 0.2], [
-          split('column', [0.7, 0.3], [split('row', [0.64, 0.36], [tabsFor(footprint), tabsFor(tpo)]), split('row', [0.5, 0.5], [tabsFor(flow), tabsFor(liquidations)])]),
-          tabsFor(watchlist, values, signals, alerts),
+        root: split('row', [0.74, 0.26], [
+          split('column', [0.74, 0.26], [tabsFor(footprint), split('row', [0.5, 0.5], [tabsFor(flow), tabsFor(liquidations)])]),
+          tabsFor(dom, watchlist),
         ]),
-        panels: byId(footprint, tpo, flow, liquidations, watchlist, values, signals, alerts),
+        panels: byId(footprint, dom, flow, liquidations, watchlist),
+        links: links(green),
+        sync: { symbol: true, interval: false, crosshair: true, time: true },
+      };
+    },
+  },
+  {
+    id: 'derivatives-sentiment',
+    name: 'Derivatives sentiment',
+    note: 'Aggregated OI, Funding Rate, Long/Short Ratio, Crypto Fear & Greed, and GEX Key Levels',
+    build: () => {
+      const green = { market: DEFAULT_MARKET, timeframe: '4h' };
+      const at = { link: 'green' as const, ...green };
+      const chart: ChartPanelState = {
+        ...bareChart(at),
+        studies: 'oi,funding,ls,fng,gex:0:2:3',
+        hidden: 'ribbon,ema200',
+        paneWeights: 'price:3,oi:1,fd0:1,fd3:1,fd4:1',
+      };
+      const gex = newPanel('gex', at);
+      const liquidations = newPanel('liquidations', at);
+      const watchlist = newPanel('watchlist', at);
+      return {
+        root: split('row', [0.78, 0.22], [tabsFor(chart), split('column', [0.5, 0.5], [tabsFor(gex, watchlist), tabsFor(liquidations)])]),
+        panels: byId(chart, gex, liquidations, watchlist),
+        links: links(green),
+        sync: { symbol: true, interval: false, crosshair: true, time: true },
+      };
+    },
+  },
+  {
+    id: 'spot-vs-futures',
+    name: 'Spot vs futures',
+    note: 'Aggregated Futures CVD, Aggregated Spot CVD, Futures/Spot Volume Ratio, and Coinbase Premium Index',
+    build: () => {
+      const green = { market: DEFAULT_MARKET, timeframe: '1h' };
+      const at = { link: 'green' as const, ...green };
+      const chart: ChartPanelState = {
+        ...bareChart(at),
+        studies: 'futcvd,spotcvd,futspot,premium',
+        hidden: 'ribbon,ema200',
+        paneWeights: 'price:3,fd7:1,fd8:1,fd6:1,fd5:1',
+      };
+      const flow = newPanel('flow', at);
+      const watchlist = newPanel('watchlist', at);
+      return {
+        root: split('row', [0.78, 0.22], [tabsFor(chart), split('column', [0.5, 0.5], [tabsFor(watchlist), tabsFor(flow)])]),
+        panels: byId(chart, flow, watchlist),
         links: links(green),
         sync: { symbol: true, interval: false, crosshair: true, time: true },
       };

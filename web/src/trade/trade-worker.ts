@@ -11,6 +11,7 @@
  * changes, leverage. There is no request that hands it something to sign, and
  * no venue code here builds a transfer or a withdrawal.
  */
+import '../lib/net-proxy';
 import { API } from './hyperliquid';
 import { Runner } from './algos';
 import * as keys from './keystore';

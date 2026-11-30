@@ -217,7 +217,7 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
             <Icon name="more" size={14} stroke={3} />
           </button>
           <Show when={menu()}>
-            <div class="menu" style={{ right: '0', top: '24px' }} onPointerDown={(e) => e.stopPropagation()}>
+            <div class="menu" style={{ right: '0', top: 'calc(100% + 4px)' }} onPointerDown={(e) => e.stopPropagation()}>
               <button disabled={!stopped()} onClick={restartTriggered}>
                 {tl('Restart all triggered')}
               </button>

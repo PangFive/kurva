@@ -34,6 +34,94 @@ pub enum StudyKind {
     Flow,
     /// One of the reader's own formulas (crates/frost-script): its lines come worked out, from the page.
     Formula,
+    /// CoinGlass funding rate, in percent, a pane of its own.
+    Funding,
+    /// CoinGlass liquidations per bar: shorts up, longs down.
+    Liq,
+    /// CoinGlass taker buy less sell value, in dollars.
+    Taker,
+    /// CoinGlass aggregated long/short account ratio.
+    LongShort,
+    /// The crypto fear and greed index, 0 to 100.
+    FearGreed,
+    /// Coinbase premium index: Coinbase spot against Binance.
+    Premium,
+    /// Futures against spot volume, as a ratio.
+    FutSpot,
+    /// Aggregated futures CVD across venues, in coins.
+    FutCvd,
+    /// Aggregated spot CVD across venues, in coins.
+    SpotCvd,
+    /// Order book bid & ask depth within 1% of mid price.
+    ObDepth,
+    /// Order book bid minus ask depth within 1% of mid price.
+    ObDepthDelta,
+    /// Order book bid to ask depth ratio within 1%.
+    ObDepthRatio,
+    /// Active taker buy minus sell quantity in coins.
+    TakerQty,
+    /// Active taker buy minus sell trade count.
+    TakerCount,
+    /// Aggregated futures taker buy minus sell USD volume.
+    AggFutTaker,
+    /// Aggregated spot taker buy minus sell USD volume.
+    AggSpotTaker,
+    /// Aggregated futures total USD volume.
+    AggFutVol,
+    /// Aggregated spot total USD volume.
+    AggSpotVol,
+    /// Aggregated spot resting bid & ask depth within 1%.
+    AggSpotDepth,
+    /// Aggregated spot bid minus ask depth within 1%.
+    AggSpotDepthDelta,
+    /// Aggregated spot bid to ask depth ratio within 1%.
+    AggSpotDepthRatio,
+    /// Aggregated futures resting bid & ask depth within 1%.
+    AggFutDepth,
+    /// Aggregated futures bid minus ask depth within 1%.
+    AggFutDepthDelta,
+    /// Aggregated futures bid to ask depth ratio within 1%.
+    AggFutDepthRatio,
+    /// Whale activity index tier 1.
+    Whale1,
+    /// Whale activity index tier 2.
+    Whale2,
+    /// Whale activity index tier 3.
+    Whale3,
+    /// Whale activity index tier 4.
+    Whale4,
+    OiDelta,
+    OiUm,
+    OiCm,
+    OiAgg,
+    CmeBtcOi,
+    CmeEthOi,
+    OiMc,
+    Pfr,
+    AvgFr,
+    LsAcc,
+    LsTopPos,
+    LsTopAcc,
+    NetLong,
+    NetShort,
+    LiqCoin,
+    LiqUm,
+    LiqCm,
+    IndexPrice,
+    Basis,
+    MarketCap,
+    PremiumIdx,
+    MarginRate,
+    GrayscaleOi,
+    /// CoinGlass liquidation heatmap behind the candles: its cells come from the page.
+    LiqHeat,
+    /// Resting order book liquidity heatmap behind the candles.
+    BookHeat,
+    /// Options gamma exposure walls and flip, from the page.
+    Gex,
+    /// One TPO block profile per session (a UTC day, week or month) over the candles, with the session's
+    /// volume or delta profile beside it. Worked out of the bars (and the footprint, where the chart holds one).
+    SessionTpo,
 }
 
 impl StudyKind {
@@ -61,8 +149,138 @@ impl StudyKind {
             Self::OpenInterest => "oi",
             Self::Flow => "flow",
             Self::Formula => "formula",
+            Self::Funding => "funding",
+            Self::Liq => "liq",
+            Self::Taker => "taker",
+            Self::LongShort => "ls",
+            Self::FearGreed => "fng",
+            Self::Premium => "premium",
+            Self::FutSpot => "futspot",
+            Self::FutCvd => "futcvd",
+            Self::SpotCvd => "spotcvd",
+            Self::ObDepth => "obdepth",
+            Self::ObDepthDelta => "obdepthdelta",
+            Self::ObDepthRatio => "obdepthratio",
+            Self::TakerQty => "takerqty",
+            Self::TakerCount => "takercount",
+            Self::AggFutTaker => "aggfuttaker",
+            Self::AggSpotTaker => "aggspottaker",
+            Self::AggFutVol => "aggfutvol",
+            Self::AggSpotVol => "aggspotvol",
+            Self::AggSpotDepth => "aggspotdepth",
+            Self::AggSpotDepthDelta => "aggspotdepthdelta",
+            Self::AggSpotDepthRatio => "aggspotdepthratio",
+            Self::AggFutDepth => "aggfutdepth",
+            Self::AggFutDepthDelta => "aggfutdepthdelta",
+            Self::AggFutDepthRatio => "aggfutdepthratio",
+            Self::Whale1 => "whale1",
+            Self::Whale2 => "whale2",
+            Self::Whale3 => "whale3",
+            Self::Whale4 => "whale4",
+            Self::OiDelta => "oidelta",
+            Self::OiUm => "oium",
+            Self::OiCm => "oicm",
+            Self::OiAgg => "oiagg",
+            Self::CmeBtcOi => "cmebtcoi",
+            Self::CmeEthOi => "cmeethoi",
+            Self::OiMc => "oimc",
+            Self::Pfr => "pfr",
+            Self::AvgFr => "avgfr",
+            Self::LsAcc => "lsacc",
+            Self::LsTopPos => "lstoppos",
+            Self::LsTopAcc => "lstopacc",
+            Self::NetLong => "netlong",
+            Self::NetShort => "netshort",
+            Self::LiqCoin => "liqcoin",
+            Self::LiqUm => "liqum",
+            Self::LiqCm => "liqcm",
+            Self::IndexPrice => "indexprice",
+            Self::Basis => "basis",
+            Self::MarketCap => "marketcap",
+            Self::PremiumIdx => "premiumidx",
+            Self::MarginRate => "marginrate",
+            Self::GrayscaleOi => "grayscaleoi",
+            Self::LiqHeat => "liqheat",
+            Self::BookHeat => "bookheat",
+            Self::Gex => "gex",
+            Self::SessionTpo => "sessiontpo",
         }
     }
+
+    /// What a CoinGlass study asks the server's `/api/feeds/kline` for, as `kind`.
+    pub fn feed_kind(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Funding => "funding",
+            Self::Liq => "liq",
+            Self::Taker => "taker_val",
+            Self::LongShort => "ls_ratio",
+            Self::FearGreed => "fear_greed",
+            Self::Premium => "cb_premium",
+            Self::FutSpot => "fut_spot_ratio",
+            Self::FutCvd => "agg_fut_cvd",
+            Self::SpotCvd => "agg_spot_cvd",
+            Self::ObDepth => "ob_depth",
+            Self::ObDepthDelta => "ob_depth_delta",
+            Self::ObDepthRatio => "ob_depth_ratio",
+            Self::TakerQty => "taker_qty",
+            Self::TakerCount => "taker_count",
+            Self::AggFutTaker => "agg_fut_taker",
+            Self::AggSpotTaker => "agg_spot_taker",
+            Self::AggFutVol => "agg_fut_vol",
+            Self::AggSpotVol => "agg_spot_vol",
+            Self::AggSpotDepth => "agg_spot_depth",
+            Self::AggSpotDepthDelta => "agg_spot_depth_delta",
+            Self::AggSpotDepthRatio => "agg_spot_depth_ratio",
+            Self::AggFutDepth => "agg_fut_depth",
+            Self::AggFutDepthDelta => "agg_fut_depth_delta",
+            Self::AggFutDepthRatio => "agg_fut_depth_ratio",
+            Self::Whale1 => "whale_1",
+            Self::Whale2 => "whale_2",
+            Self::Whale3 => "whale_3",
+            Self::Whale4 => "whale_4",
+            Self::OiDelta => "oi_delta",
+            Self::OiUm => "oi_um",
+            Self::OiCm => "oi_cm",
+            Self::OiAgg => "oi_agg",
+            Self::CmeBtcOi => "cme_btc_oi",
+            Self::CmeEthOi => "cme_eth_oi",
+            Self::OiMc => "oi_mc_ratio",
+            Self::Pfr => "pfr",
+            Self::AvgFr => "avg_fr",
+            Self::LsAcc => "ls_acc",
+            Self::LsTopPos => "ls_top_pos",
+            Self::LsTopAcc => "ls_top_acc",
+            Self::NetLong => "net_long",
+            Self::NetShort => "net_short",
+            Self::LiqCoin => "liq_coin",
+            Self::LiqUm => "liq_um",
+            Self::LiqCm => "liq_cm",
+            Self::IndexPrice => "index_price",
+            Self::Basis => "basis",
+            Self::MarketCap => "market_cap",
+            Self::PremiumIdx => "premium_idx",
+            Self::MarginRate => "margin_rate",
+            Self::GrayscaleOi => "grayscale_oi",
+            _ => return None,
+        })
+    }
+
+    /// Drawn from what the page hands the chart, not worked out of the bars.
+    pub fn is_overlay_feed(self) -> bool {
+        matches!(self, Self::LiqHeat | Self::BookHeat | Self::Gex)
+    }
+}
+
+/// A series the server fetched from CoinGlass, oldest first: what a CoinGlass study folds into the bars.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExternalFeed {
+    pub kind: StudyKind,
+    pub time: Vec<i64>,
+    pub primary: Vec<f64>,
+    pub secondary: Vec<f64>,
+    /// Where the series came from when the main source had nothing, as the legend says it;
+    /// empty for the main source.
+    pub fallback: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -83,7 +301,19 @@ pub enum Group {
     Volume,
     /// A formula's own pane: one each, by its place among the chart's formulas.
     Formula(u8),
+    /// A CoinGlass series' own pane, by its place in `FEED_PANES`.
+    Feed(u8),
 }
+
+/// The panes CoinGlass studies draw in, by name.
+pub const FEED_PANES: [&str; 51] = [
+    "fd0", "fd1", "fd2", "fd3", "fd4", "fd5", "fd6", "fd7", "fd8", "fd9",
+    "fd10", "fd11", "fd12", "fd13", "fd14", "fd15", "fd16", "fd17", "fd18", "fd19",
+    "fd20", "fd21", "fd22", "fd23", "fd24", "fd25", "fd26", "fd27", "fd28", "fd29",
+    "fd30", "fd31", "fd32", "fd33", "fd34", "fd35", "fd36", "fd37", "fd38", "fd39",
+    "fd40", "fd41", "fd42", "fd43", "fd44", "fd45", "fd46", "fd47", "fd48", "fd49",
+    "fd50",
+];
 
 /// The panes formulas draw in, by name, and their lines', fills' and marks' keys.
 pub const FORMULA_PANES: [&str; 8] = ["fx0", "fx1", "fx2", "fx3", "fx4", "fx5", "fx6", "fx7"];
@@ -104,6 +334,7 @@ impl Group {
             Self::Cvd => "cvd",
             Self::Volume => "vol",
             Self::Formula(n) => FORMULA_PANES[usize::from(n) % FORMULA_PANES.len()],
+            Self::Feed(n) => FEED_PANES[usize::from(n) % FEED_PANES.len()],
         }
     }
 }
@@ -159,7 +390,7 @@ pub const FORMULA_COLORS: [(&str, &str, &str); 12] = [
     ("gray", "#787b86", "#787b8626"),
 ];
 
-pub static STUDIES: [StudyDefinition; 21] = [
+pub static STUDIES: [StudyDefinition; 76] = [
     StudyDefinition { kind: StudyKind::Ema, short: "EMA", group: Group::Price, params: &[p("length", 50, 2, 1000)] },
     StudyDefinition { kind: StudyKind::Sma, short: "SMA", group: Group::Price, params: &[p("length", 50, 2, 1000)] },
     StudyDefinition { kind: StudyKind::Bb, short: "BB", group: Group::Price, params: &[p("length", 20, 2, 1000), x("mult", 2.0, 0.1)] },
@@ -194,6 +425,64 @@ pub static STUDIES: [StudyDefinition; 21] = [
     StudyDefinition { kind: StudyKind::Atr, short: "ATR", group: Group::Atr, params: &[p("length", 14, 2, 1000)] },
     // `venues` is a bit per venue in the server's order; `measure` 0 coins, 1 dollars; `view` 0 candles, 1 line.
     StudyDefinition { kind: StudyKind::OpenInterest, short: "Aggregated OI", group: Group::Oi, params: &[p("venues", OI_ALL_VENUES, 1, OI_ALL_VENUES), p("measure", 0, 0, 1), p("view", 0, 0, 1)] },
+    // CoinGlass Legend's series, each in a pane of its own, fetched by the server.
+    StudyDefinition { kind: StudyKind::Funding, short: "Funding Rate", group: Group::Feed(0), params: &[] },
+    StudyDefinition { kind: StudyKind::Liq, short: "Liquidations", group: Group::Feed(1), params: &[] },
+    StudyDefinition { kind: StudyKind::Taker, short: "Taker Buy/Sell Value", group: Group::Feed(2), params: &[] },
+    StudyDefinition { kind: StudyKind::LongShort, short: "Long/Short Ratio", group: Group::Feed(3), params: &[] },
+    StudyDefinition { kind: StudyKind::FearGreed, short: "Fear & Greed", group: Group::Feed(4), params: &[] },
+    StudyDefinition { kind: StudyKind::Premium, short: "Coinbase Premium", group: Group::Feed(5), params: &[] },
+    StudyDefinition { kind: StudyKind::FutSpot, short: "Futures/Spot Volume", group: Group::Feed(6), params: &[] },
+    StudyDefinition { kind: StudyKind::FutCvd, short: "Futures CVD", group: Group::Feed(7), params: &[] },
+    StudyDefinition { kind: StudyKind::SpotCvd, short: "Spot CVD", group: Group::Feed(8), params: &[] },
+    StudyDefinition { kind: StudyKind::ObDepth, short: "Order Book Depth (1%)", group: Group::Feed(9), params: &[] },
+    StudyDefinition { kind: StudyKind::ObDepthDelta, short: "Order Book Depth Delta", group: Group::Feed(10), params: &[] },
+    StudyDefinition { kind: StudyKind::ObDepthRatio, short: "Order Book Depth Ratio", group: Group::Feed(11), params: &[] },
+    StudyDefinition { kind: StudyKind::TakerQty, short: "Active Buy/Sell Volume", group: Group::Feed(12), params: &[] },
+    StudyDefinition { kind: StudyKind::TakerCount, short: "Active Buy/Sell Trades", group: Group::Feed(13), params: &[] },
+    StudyDefinition { kind: StudyKind::AggFutTaker, short: "Aggregated Futures Taker Delta", group: Group::Feed(14), params: &[] },
+    StudyDefinition { kind: StudyKind::AggSpotTaker, short: "Aggregated Spot Taker Delta", group: Group::Feed(15), params: &[] },
+    StudyDefinition { kind: StudyKind::AggFutVol, short: "Aggregated Futures Volume", group: Group::Feed(16), params: &[] },
+    StudyDefinition { kind: StudyKind::AggSpotVol, short: "Aggregated Spot Volume", group: Group::Feed(17), params: &[] },
+    StudyDefinition { kind: StudyKind::AggSpotDepth, short: "Aggregated Spot Bid & Ask", group: Group::Feed(18), params: &[] },
+    StudyDefinition { kind: StudyKind::AggSpotDepthDelta, short: "Aggregated Spot Depth Delta", group: Group::Feed(19), params: &[] },
+    StudyDefinition { kind: StudyKind::AggSpotDepthRatio, short: "Aggregated Spot Depth Ratio", group: Group::Feed(20), params: &[] },
+    StudyDefinition { kind: StudyKind::AggFutDepth, short: "Aggregated Futures Bid & Ask", group: Group::Feed(21), params: &[] },
+    StudyDefinition { kind: StudyKind::AggFutDepthDelta, short: "Aggregated Futures Depth Delta", group: Group::Feed(22), params: &[] },
+    StudyDefinition { kind: StudyKind::AggFutDepthRatio, short: "Aggregated Futures Depth Ratio", group: Group::Feed(23), params: &[] },
+    StudyDefinition { kind: StudyKind::Whale1, short: "Whale Activity 1", group: Group::Feed(24), params: &[] },
+    StudyDefinition { kind: StudyKind::Whale2, short: "Whale Activity 2", group: Group::Feed(25), params: &[] },
+    StudyDefinition { kind: StudyKind::Whale3, short: "Whale Activity 3", group: Group::Feed(26), params: &[] },
+    StudyDefinition { kind: StudyKind::Whale4, short: "Whale Activity 4", group: Group::Feed(27), params: &[] },
+    StudyDefinition { kind: StudyKind::OiDelta, short: "Open Interest Delta", group: Group::Feed(28), params: &[] },
+    StudyDefinition { kind: StudyKind::OiUm, short: "USDT-M Aggregated OI", group: Group::Feed(29), params: &[] },
+    StudyDefinition { kind: StudyKind::OiCm, short: "Coin-M Aggregated OI", group: Group::Feed(30), params: &[] },
+    StudyDefinition { kind: StudyKind::OiAgg, short: "Coin Aggregated OI", group: Group::Feed(31), params: &[] },
+    StudyDefinition { kind: StudyKind::CmeBtcOi, short: "CME BTC Futures OI", group: Group::Feed(32), params: &[] },
+    StudyDefinition { kind: StudyKind::CmeEthOi, short: "CME ETH Futures OI", group: Group::Feed(33), params: &[] },
+    StudyDefinition { kind: StudyKind::OiMc, short: "OI / Market Cap Ratio", group: Group::Feed(34), params: &[] },
+    StudyDefinition { kind: StudyKind::Pfr, short: "Predicted Funding Rate", group: Group::Feed(35), params: &[] },
+    StudyDefinition { kind: StudyKind::AvgFr, short: "OI-Weighted Funding Rate", group: Group::Feed(36), params: &[] },
+    StudyDefinition { kind: StudyKind::LsAcc, short: "Long/Short Account Ratio", group: Group::Feed(37), params: &[] },
+    StudyDefinition { kind: StudyKind::LsTopPos, short: "Top Trader Position Ratio", group: Group::Feed(38), params: &[] },
+    StudyDefinition { kind: StudyKind::LsTopAcc, short: "Top Trader Account Ratio", group: Group::Feed(39), params: &[] },
+    StudyDefinition { kind: StudyKind::NetLong, short: "Net Long Positions", group: Group::Feed(40), params: &[] },
+    StudyDefinition { kind: StudyKind::NetShort, short: "Net Short Positions", group: Group::Feed(41), params: &[] },
+    StudyDefinition { kind: StudyKind::LiqCoin, short: "Coin Liquidations", group: Group::Feed(42), params: &[] },
+    StudyDefinition { kind: StudyKind::LiqUm, short: "USDT-M Aggregated Liquidations", group: Group::Feed(43), params: &[] },
+    StudyDefinition { kind: StudyKind::LiqCm, short: "Coin-M Aggregated Liquidations", group: Group::Feed(44), params: &[] },
+    StudyDefinition { kind: StudyKind::IndexPrice, short: "Index Price", group: Group::Feed(45), params: &[] },
+    StudyDefinition { kind: StudyKind::Basis, short: "Basis", group: Group::Feed(46), params: &[] },
+    StudyDefinition { kind: StudyKind::MarketCap, short: "Market Cap", group: Group::Feed(47), params: &[] },
+    StudyDefinition { kind: StudyKind::PremiumIdx, short: "Premium Index", group: Group::Feed(48), params: &[] },
+    StudyDefinition { kind: StudyKind::MarginRate, short: "Borrow Yearly Interest Rate", group: Group::Feed(49), params: &[] },
+    StudyDefinition { kind: StudyKind::GrayscaleOi, short: "Grayscale Holdings", group: Group::Feed(50), params: &[] },
+    // `palette` 0..11 (Aurora..Ink); `opacity` and `threshold` in percent; `profile` right edge; `model` 1..3.
+    StudyDefinition { kind: StudyKind::LiqHeat, short: "Liquidation Heatmap", group: Group::Price, params: &[p("palette", 1, 0, 16), p("opacity", 85, 10, 100), StudyParam { name: "threshold", default: 0.0, min: 0.0, max: 90.0, step: 0.01 }, p("profile", 1, 0, 1), p("model", 1, 1, 3), StudyParam { name: "ceiling", default: 70.0, min: 1.0, max: 100.0, step: 0.01 }, p("lens", 0, 0, 4), p("show", 0, 0, 2), p("keyLevels", 0, 0, 1), p("screenRange", 0, 0, 1), p("cellValues", 1, 0, 1), p("magnifier", 1, 0, 1), p("magnifierSize", 1, 0, 3), p("values", 0, 0, 1)] },
+    StudyDefinition { kind: StudyKind::BookHeat, short: "Liquidity Heatmap", group: Group::Price, params: &[p("palette", 0, 0, 18), p("opacity", 100, 10, 100), StudyParam { name: "threshold", default: 0.0, min: 0.0, max: 90.0, step: 0.01 }, p("profile", 1, 0, 1), p("walls", 1, 0, 1), p("wallRange", 3, 1, 10), StudyParam { name: "ceiling", default: 38.0, min: 1.0, max: 100.0, step: 0.01 }, p("show", 0, 0, 2), p("exchanges", 0, 0, 1), p("unit", 0, 0, 1), p("screenRange", 1, 0, 1), p("style3d", 0, 0, 1), p("cellValues", 1, 0, 1), p("magnifier", 1, 0, 1), p("magnifierSize", 1, 0, 3), p("values", 0, 0, 1)] },
+    // `source` 0 Derive and Deribit, 1 Derive, 2 Deribit; how many call and put walls.
+    StudyDefinition { kind: StudyKind::Gex, short: "GEX Levels", group: Group::Price, params: &[p("source", 3, 0, 7), p("calls", 2, 1, 5), p("puts", 3, 1, 5), p("show", 7, 0, 7), p("label", 0, 0, 1), p("width", 1, 1, 4), p("asset", 0, 0, 12), p("maxDist", 0, 0, 100)] },
+    StudyDefinition { kind: StudyKind::SessionTpo, short: "Session TPO", group: Group::Price, params: &[p("period", 0, 0, 2), p("sessions", 10, 1, 60), p("rowTicks", 0, 0, 1_000_000), p("rowsTarget", 100, 20, 400), p("valueArea", 70, 30, 95), p("block", 0, 0, 6), p("blockColour", 0, 0, 1), p("lines", 1, 0, 1), p("reach", 0, 0, 2), p("side", 2, 0, 2), p("source", 0, 0, 1), p("sideWidth", 18, 3, 80), p("sideLines", 1, 0, 1), p("sideReach", 0, 0, 1), p("labels", 1, 0, 1), p("gap", 1, 0, 1), p("opacity", 100, 10, 100), p("tooltip", 1, 0, 1)] },
 ];
 
 /// One bit per open interest venue, in the server's order.
@@ -201,8 +490,54 @@ pub const OI_VENUES: [&str; 8] = ["binance-usdt", "bybit-usdt", "okx-usdt", "der
 pub const OI_ALL_VENUES: u32 = (1 << OI_VENUES.len()) - 1;
 
 pub fn definition(kind: &str) -> Option<&'static StudyDefinition> {
+    let kind = legacy_id(kind).unwrap_or(kind);
     STUDIES.iter().find(|d| d.kind.as_str() == kind)
 }
+/// Ids the feed studies had before they were renamed: a chart saved with one reads it as the new id.
+const LEGACY_IDS: [(&str, &str); 30] = [
+    ("cgaggspotdepthdelta", "aggspotdepthdelta"),
+    ("cgaggspotdepthratio", "aggspotdepthratio"),
+    ("cgaggfutdepthdelta", "aggfutdepthdelta"),
+    ("cgaggfutdepthratio", "aggfutdepthratio"),
+    ("cgaggspotdepth", "aggspotdepth"),
+    ("cgaggspottaker", "aggspottaker"),
+    ("cgobdepthdelta", "obdepthdelta"),
+    ("cgobdepthratio", "obdepthratio"),
+    ("cgaggfutdepth", "aggfutdepth"),
+    ("cgaggfuttaker", "aggfuttaker"),
+    ("cgaggspotvol", "aggspotvol"),
+    ("cgtakercount", "takercount"),
+    ("cgaggfutvol", "aggfutvol"),
+    ("cgbookheat", "bookheat"),
+    ("cgtakerqty", "takerqty"),
+    ("cgfunding", "funding"),
+    ("cgfutspot", "futspot"),
+    ("cgliqheat", "liqheat"),
+    ("cgobdepth", "obdepth"),
+    ("cgpremium", "premium"),
+    ("cgspotcvd", "spotcvd"),
+    ("cgfutcvd", "futcvd"),
+    ("cgwhale1", "whale1"),
+    ("cgwhale2", "whale2"),
+    ("cgwhale3", "whale3"),
+    ("cgwhale4", "whale4"),
+    ("cgtaker", "taker"),
+    ("cgfng", "fng"),
+    ("cgliq", "liq"),
+    ("cgls", "ls"),
+];
+
+/// The id a study has now, for one saved under an earlier name.
+pub fn legacy_id(id: &str) -> Option<&'static str> {
+    LEGACY_IDS.iter().find(|(old, _)| *old == id).map(|(_, new)| *new)
+}
+
+/// The place of a feed pane among `FEED_PANES`, by its name (`fd3`, or `cg3` as an earlier chart saved it).
+pub fn feed_pane_index(name: &str) -> Option<usize> {
+    let n: usize = name.strip_prefix("fd").or_else(|| name.strip_prefix("cg"))?.parse().ok()?;
+    (n < FEED_PANES.len()).then_some(n)
+}
+
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct StudySpec {
@@ -264,6 +599,9 @@ impl StudySpec {
         }
         if self.kind == StudyKind::VisibleProfile {
             return format!("{short} {}", self.param(0));
+        }
+        if self.kind.is_overlay_feed() {
+            return short.to_string();
         }
         if self.kind == StudyKind::Vwap {
             let mut label = format!("{short} ");
@@ -408,6 +746,8 @@ pub struct StudyInputs<'a> {
     /// Hourly and daily bars back to the start of last month and last year, for VWAP levels.
     pub hourly: &'a [Candle],
     pub daily: &'a [Candle],
+    /// CoinGlass series the page handed in, one per study kind.
+    pub external: &'a [ExternalFeed],
 }
 
 /// A level that holds for a bounded stretch of time — last week's open is a fact
@@ -627,7 +967,21 @@ pub fn compute_study_with(spec: &StudySpec, candles: &[Candle], inputs: &StudyIn
         // Its marks are minutes the server measured, not anything the candles
         // hold: the chart draws them from what the page sent, and the study
         // being here is what says to draw them at all.
-        StudyKind::Flow | StudyKind::Formula => {}
+        StudyKind::Flow | StudyKind::Formula | StudyKind::LiqHeat | StudyKind::BookHeat | StudyKind::Gex | StudyKind::SessionTpo => {}
+        StudyKind::Funding | StudyKind::Liq | StudyKind::Taker | StudyKind::LongShort | StudyKind::FearGreed | StudyKind::Premium | StudyKind::FutSpot | StudyKind::FutCvd | StudyKind::SpotCvd
+        | StudyKind::ObDepth | StudyKind::ObDepthDelta | StudyKind::ObDepthRatio
+        | StudyKind::TakerQty | StudyKind::TakerCount
+        | StudyKind::AggFutTaker | StudyKind::AggSpotTaker | StudyKind::AggFutVol | StudyKind::AggSpotVol
+        | StudyKind::AggSpotDepth | StudyKind::AggSpotDepthDelta | StudyKind::AggSpotDepthRatio
+        | StudyKind::AggFutDepth | StudyKind::AggFutDepthDelta | StudyKind::AggFutDepthRatio
+        | StudyKind::Whale1 | StudyKind::Whale2 | StudyKind::Whale3 | StudyKind::Whale4
+        | StudyKind::OiDelta | StudyKind::OiUm | StudyKind::OiCm | StudyKind::OiAgg | StudyKind::CmeBtcOi | StudyKind::CmeEthOi | StudyKind::OiMc
+        | StudyKind::Pfr | StudyKind::AvgFr
+        | StudyKind::LsAcc | StudyKind::LsTopPos | StudyKind::LsTopAcc | StudyKind::NetLong | StudyKind::NetShort
+        | StudyKind::LiqCoin | StudyKind::LiqUm | StudyKind::LiqCm
+        | StudyKind::IndexPrice | StudyKind::Basis | StudyKind::MarketCap | StudyKind::PremiumIdx | StudyKind::MarginRate | StudyKind::GrayscaleOi => {
+            (study.lines, study.stats) = feed_series(def.kind, candles, inputs);
+        }
         StudyKind::Atr => study.lines.push(StudyLine::line("atr", label, indicators::atr(candles, param(0)))),
         StudyKind::KeyLevels => (study.lines, study.segments) = key_levels(candles, inputs.days),
         StudyKind::Avwap => study.lines = anchored_vwap(candles),
@@ -654,6 +1008,134 @@ pub fn compute_study_with(spec: &StudySpec, candles: &[Candle], inputs: &StudyIn
 }
 
 const OI_COLOR: &str = "#f0b90b";
+/// The feed studies' up and down, the order book's emerald and burnt orange.
+const FEED_UP: u32 = 0x00c805d9;
+const FEED_DOWN: u32 = 0xfa5000d9;
+const FEED_LINE: &str = "#e9b949";
+
+/// A feed folded into the bars: each bar the samples that start inside it,
+/// summed where `sum` (a flow), else the last of them, carried on where none
+/// does (a level). Bars before the first sample have none.
+pub fn fold_feed(candles: &[Candle], feed: Option<&ExternalFeed>, sum: bool) -> (Series, Series) {
+    let n = candles.len();
+    let Some(feed) = feed else { return (vec![None; n], vec![None; n]) };
+    let len = feed.time.len().min(feed.primary.len());
+    let second = |j: usize| feed.secondary.get(j).copied().unwrap_or(0.0);
+    let step = bar_length(candles).unwrap_or(HOUR);
+    let (mut a, mut b) = (Vec::with_capacity(n), Vec::with_capacity(n));
+    let mut j = 0usize;
+    let mut last: Option<(f64, f64)> = None;
+    for (i, c) in candles.iter().enumerate() {
+        let open = c.open_time;
+        let end = candles.get(i + 1).map_or(open + step, |d| d.open_time);
+        while j < len && feed.time[j] < open {
+            last = Some((feed.primary[j], second(j)));
+            j += 1;
+        }
+        let mut acc: Option<(f64, f64)> = None;
+        while j < len && feed.time[j] < end {
+            let v = (feed.primary[j], second(j));
+            if v.0.is_finite() && v.1.is_finite() {
+                acc = Some(match acc {
+                    Some(p) if sum => (p.0 + v.0, p.1 + v.1),
+                    _ => v,
+                });
+            }
+            j += 1;
+        }
+        let got = if sum { acc } else { acc.or(last) };
+        if acc.is_some() {
+            last = acc;
+        }
+        a.push(got.map(|g| g.0));
+        b.push(got.map(|g| g.1));
+    }
+    (a, b)
+}
+
+/// Up in the order book's green, down in its orange, bar by bar.
+fn signed_colours(values: &Series) -> Vec<u32> {
+    values.iter().map(|v| match v {
+        Some(v) if *v >= 0.0 => FEED_UP,
+        Some(_) => FEED_DOWN,
+        None => 0,
+    }).collect()
+}
+
+fn histogram(key: &'static str, label: &str, values: Series) -> StudyLine {
+    let colours = signed_colours(&values);
+    StudyLine { kind: LineType::Histogram, bar_rgba: Some(colours), ..StudyLine::line(key, label, values) }
+}
+
+/// A CoinGlass series, as Legend draws it: funding, liquidations, taker value
+/// and premium as bars up and down, the ratios and CVDs as a line.
+fn feed_series(kind: StudyKind, candles: &[Candle], inputs: &StudyInputs<'_>) -> (Vec<StudyLine>, Vec<(&'static str, String)>) {
+    let feed = inputs.external.iter().find(|f| f.kind == kind);
+    let sum = matches!(
+        kind,
+        StudyKind::Liq
+            | StudyKind::Taker
+            | StudyKind::TakerQty
+            | StudyKind::TakerCount
+            | StudyKind::AggFutTaker
+            | StudyKind::AggSpotTaker
+            | StudyKind::AggFutVol
+            | StudyKind::AggSpotVol
+    );
+    let (primary, secondary) = fold_feed(candles, feed, sum);
+    let mut stats = Vec::new();
+    match feed {
+        None => stats.push(("Needs", "data from the server's feed".to_string())),
+        Some(f) if f.time.is_empty() => stats.push(("Needs", "the feed returned nothing".to_string())),
+        Some(f) if !f.fallback.is_empty() => stats.push(("Fallback", f.fallback.clone())),
+        Some(_) => {}
+    }
+    let lines = match kind {
+        StudyKind::Funding | StudyKind::Pfr | StudyKind::AvgFr => vec![histogram("funding", "Funding %", primary)],
+        StudyKind::Liq | StudyKind::LiqCoin | StudyKind::LiqUm | StudyKind::LiqCm => {
+            let longs: Series = primary.iter().map(|v| v.map(|v| -v.abs())).collect();
+            let shorts: Series = secondary.iter().map(|v| v.map(f64::abs)).collect();
+            let total: f64 = longs.iter().chain(&shorts).flatten().map(|v| v.abs()).sum();
+            if total > 0.0 {
+                stats.push(("Total", crate::format::plain((total / 1e4).round() / 100.0) + "M"));
+            }
+            vec![histogram("shorts", "Shorts liquidated", shorts), histogram("longs", "Longs liquidated", longs)]
+        }
+        StudyKind::Taker => vec![histogram("net", "Taker buy - sell", primary)],
+        StudyKind::Premium => vec![histogram("premium", "Premium", primary)],
+        StudyKind::LongShort => vec![StudyLine { width: 1.5, ..StudyLine::inked("ratio", "L/S Ratio", primary, FEED_LINE) }],
+        StudyKind::FearGreed => vec![StudyLine { width: 1.5, ..StudyLine::inked("index", "Fear & Greed", primary, FEED_LINE) }],
+        StudyKind::FutSpot => vec![StudyLine { width: 1.5, ..StudyLine::inked("ratio", "Futures/Spot", primary, FEED_LINE) }],
+        StudyKind::FutCvd => vec![StudyLine { width: 1.5, ..StudyLine::inked("cvd", "Futures CVD", primary, "#00c805") }],
+        StudyKind::SpotCvd => vec![StudyLine { width: 1.5, ..StudyLine::inked("cvd", "Spot CVD", primary, FEED_LINE) }],
+        StudyKind::ObDepth | StudyKind::AggSpotDepth | StudyKind::AggFutDepth => vec![
+            StudyLine { width: 1.5, ..StudyLine::inked("bid", "Bid", primary, "#00c805") },
+            StudyLine { width: 1.5, ..StudyLine::inked("ask", "Ask", secondary, "#fa5000") },
+        ],
+        StudyKind::ObDepthDelta
+        | StudyKind::TakerQty
+        | StudyKind::TakerCount
+        | StudyKind::AggFutTaker
+        | StudyKind::AggSpotTaker
+        | StudyKind::AggSpotDepthDelta
+        | StudyKind::AggFutDepthDelta => vec![histogram("net", "Delta", primary)],
+        StudyKind::AggFutVol | StudyKind::AggSpotVol => vec![histogram("total", "Volume", primary)],
+        StudyKind::ObDepthRatio | StudyKind::AggSpotDepthRatio | StudyKind::AggFutDepthRatio => {
+            vec![StudyLine { width: 1.5, ..StudyLine::inked("ratio", "Ratio", primary, FEED_LINE) }]
+        }
+        StudyKind::Whale1 | StudyKind::Whale2 | StudyKind::Whale3 | StudyKind::Whale4 | StudyKind::OiDelta => {
+            vec![histogram("whale", "Value", primary)]
+        }
+        StudyKind::OiUm | StudyKind::OiCm | StudyKind::OiAgg | StudyKind::CmeBtcOi | StudyKind::CmeEthOi
+        | StudyKind::OiMc | StudyKind::LsAcc | StudyKind::LsTopPos | StudyKind::LsTopAcc
+        | StudyKind::NetLong | StudyKind::NetShort | StudyKind::IndexPrice | StudyKind::Basis
+        | StudyKind::MarketCap | StudyKind::PremiumIdx | StudyKind::MarginRate | StudyKind::GrayscaleOi => {
+            vec![StudyLine { width: 1.5, ..StudyLine::inked("val", "Value", primary, FEED_LINE) }]
+        }
+        _ => Vec::new(),
+    };
+    (lines, stats)
+}
 const BAND_FILL: &str = "#2196f31a";
 
 /// How long a bar is: the shortest gap among the first few, so a weekend or a
@@ -1967,5 +2449,71 @@ mod tests {
         assert_eq!(format_duration((2 * DAY + 4 * HOUR) as f64), "2d 4h");
         assert_eq!(format_duration((3 * DAY) as f64), "3d");
         assert_eq!(format_duration((6 * HOUR + 59 * 60_000) as f64), "6h");
+    }
+}
+
+#[cfg(test)]
+mod feed_tests {
+    use super::*;
+
+    fn bars(n: usize) -> Vec<Candle> {
+        (0..n).map(|i| Candle { open_time: i as i64 * HOUR, open: 1.0, high: 1.0, low: 1.0, close: 1.0, volume: 1.0, quote_volume: None, taker_buy: None }).collect()
+    }
+
+    #[test]
+    fn a_level_carries_on_and_a_flow_sums_inside_its_bar() {
+        let feed = ExternalFeed { kind: StudyKind::Liq, time: vec![HOUR, HOUR + 10, 3 * HOUR], primary: vec![1.0, 2.0, 5.0], secondary: vec![0.5, 0.5, 1.0], fallback: String::new() };
+        let (a, b) = fold_feed(&bars(4), Some(&feed), true);
+        assert_eq!(a, vec![None, Some(3.0), None, Some(5.0)]);
+        assert_eq!(b, vec![None, Some(1.0), None, Some(1.0)]);
+        let (a, _) = fold_feed(&bars(4), Some(&feed), false);
+        assert_eq!(a, vec![None, Some(2.0), Some(2.0), Some(5.0)], "a level holds until the next");
+    }
+
+    #[test]
+    fn liquidations_put_longs_below_zero_and_say_when_nothing_came() {
+        let feed = ExternalFeed { kind: StudyKind::Liq, time: vec![0], primary: vec![4.0], secondary: vec![3.0], fallback: String::new() };
+        let spec = StudySpec { kind: StudyKind::Liq, params: vec![] };
+        let inputs = StudyInputs { external: std::slice::from_ref(&feed), ..StudyInputs::default() };
+        let s = compute_study_with(&spec, &bars(2), &inputs);
+        assert_eq!(s.group, Group::Feed(1));
+        assert_eq!(s.lines[0].values[0], Some(3.0));
+        assert_eq!(s.lines[1].values[0], Some(-4.0));
+        let none = compute_study_with(&spec, &bars(2), &StudyInputs::default());
+        assert!(none.stats.iter().any(|(k, _)| *k == "Needs"));
+        assert!(!s.stats.iter().any(|(k, _)| *k == "Fallback"), "the main source's series says nothing about where it came from");
+        // a stand-in is drawn, and the legend says where it came from
+        let funding = ExternalFeed { kind: StudyKind::Funding, time: vec![0], primary: vec![0.01], secondary: vec![], fallback: "Binance funding rate".to_string() };
+        let spec = StudySpec { kind: StudyKind::Funding, params: vec![] };
+        let inputs = StudyInputs { external: std::slice::from_ref(&funding), ..StudyInputs::default() };
+        let stood_in = compute_study_with(&spec, &bars(2), &inputs);
+        assert_eq!(stood_in.stats, vec![("Fallback", "Binance funding rate".to_string())]);
+        assert_eq!(stood_in.lines[0].values[0], Some(0.01));
+        // nothing from either source says so, and draws nothing
+        let empty = ExternalFeed { kind: StudyKind::Funding, time: vec![], primary: vec![], secondary: vec![], fallback: String::new() };
+        let inputs = StudyInputs { external: std::slice::from_ref(&empty), ..StudyInputs::default() };
+        let nothing = compute_study_with(&spec, &bars(2), &inputs);
+        assert_eq!(nothing.stats, vec![("Needs", "the feed returned nothing".to_string())]);
+        assert_eq!(definition("liqheat").map(|d| d.kind), Some(StudyKind::LiqHeat));
+        // a chart saved before the rename still opens: its ids read as the new ones, parameters and all
+        assert_eq!(definition("cgliqheat").map(|d| d.kind), Some(StudyKind::LiqHeat));
+        let saved = parse_studies("cgbookheat:0:80:10:1,cgtaker,cgfutcvd,oi", 10);
+        assert_eq!(saved.iter().map(|s| s.kind).collect::<Vec<_>>(), vec![StudyKind::BookHeat, StudyKind::Taker, StudyKind::FutCvd, StudyKind::OpenInterest]);
+        assert_eq!(feed_pane_index("fd3"), Some(3));
+        assert_eq!(feed_pane_index("cg3"), Some(3), "a pane named as an earlier chart saved it");
+        assert_eq!(feed_pane_index("fd99"), None);
+        for (old, new) in LEGACY_IDS {
+            assert_eq!(definition(old).map(|d| d.kind.as_str()), Some(new), "{old}");
+        }
+        assert_eq!(StudyKind::Funding.feed_kind(), Some("funding"));
+    }
+
+    #[test]
+    fn legacy_gex_study_string_decodes_combined_two_calls_three_puts() {
+        let parsed = parse_studies("gex:0:2:3", 8);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].kind, StudyKind::Gex);
+        assert_eq!(parsed[0].params[0..3], [0.0, 2.0, 3.0]);
+        assert_eq!(crate::gex::decode_gex_sources(parsed[0].params[0] as u32), (false, false, true));
     }
 }

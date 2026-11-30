@@ -1,3 +1,4 @@
+import './lib/net-proxy';
 import { render } from 'solid-js/web';
 import { App } from './app/App';
 import { warmEngine } from './engine/client';

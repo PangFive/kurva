@@ -79,7 +79,21 @@ export function readStyles(raw: unknown): StudyStyles {
 
 /** A study swapped for the same one with other parameters: shown or hidden as it was, and styled. */
 export function replaceStudy(panel: { studies: string; hidden: string; studyStyles?: StudyStyles }, from: string, to: string): { studies: string; hidden: string; studyStyles: StudyStyles } {
-  const swap = (list: string) => list.split(',').map((s) => (s === from ? to : s)).join(',');
+  const kind = from.split(':')[0]!;
+  const swap = (list: string) => {
+    const items = list.split(',');
+    if (items.includes(from)) return items.map((s) => (s === from ? to : s)).join(',');
+    let done = false;
+    return items
+      .map((s) => {
+        if (!done && (s === kind || s.startsWith(`${kind}:`)) && from.startsWith(`${s}:`)) {
+          done = true;
+          return to;
+        }
+        return s;
+      })
+      .join(',');
+  };
   return { studies: swap(panel.studies), hidden: swap(panel.hidden), studyStyles: renameOwner(panel.studyStyles, from, to) };
 }
 

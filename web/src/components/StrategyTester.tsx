@@ -147,7 +147,7 @@ export function StrategyTester(props: TesterProps) {
         <button class="iconbtn" classList={{ on: props.state.draw }} aria-label={props.state.draw ? tl('Hide the trades on the chart') : tl('Show the trades on the chart')} data-tip={props.state.draw ? 'Trades drawn on the chart · click to hide' : 'Trades hidden · click to draw them'} onClick={() => props.onChange({ draw: !props.state.draw })}>
           <Icon name={props.state.draw ? 'eye' : 'eyeOff'} size={13} />
         </button>
-        <button class="iconbtn" classList={{ on: props.state.alerts }} aria-label={tl('Notify on the strategy\'s orders')} data-tip={props.state.alerts ? 'A notice whenever a bar closes with an order, while tradoor is open · click to stop' : 'Tell me when a bar closes with an order, while tradoor is open'} onClick={() => void toggleAlerts(props)}>
+        <button class="iconbtn" classList={{ on: props.state.alerts }} aria-label={tl('Notify on the strategy\'s orders')} data-tip={props.state.alerts ? 'A notice whenever a bar closes with an order, while MyTerminal is open · click to stop' : 'Tell me when a bar closes with an order, while MyTerminal is open'} onClick={() => void toggleAlerts(props)}>
           <Icon name="alarm" size={13} />
         </button>
         <button class="tb bt-live" classList={{ on: liveOpen() }} data-tip="Trade this strategy on an account as its bars close" onClick={() => setLiveOpen(!liveOpen())}>
@@ -234,7 +234,7 @@ async function toggleAlerts(props: TesterProps): Promise<void> {
       // A toast still says it.
     }
   }
-  toast({ tone: 'info', title: on ? 'Strategy notices on' : 'Strategy notices off', body: on ? 'While tradoor is open, a notice each time a bar closes with an entry or an exit.' : 'No more notices from this strategy.' });
+  toast({ tone: 'info', title: on ? 'Strategy notices on' : 'Strategy notices off', body: on ? 'While MyTerminal is open, a notice each time a bar closes with an entry or an exit.' : 'No more notices from this strategy.' });
 }
 
 // ---------------------------------------------------------------- the summary

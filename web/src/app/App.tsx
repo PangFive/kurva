@@ -30,6 +30,7 @@ import { AnnouncementBar } from '../components/AnnouncementBar';
 import { online, tellPresence } from '../lib/presence';
 import { Layout, panelTitle } from '../workspace/Layout';
 import { ChartPanel } from '../panels/ChartPanel';
+import { LAYOUTS, applyLayout } from '../workspace/presets';
 import { addPanel, LINK_COLORS, newPanel, PANEL_TITLE, PANEL_TYPES, removePanel, tabsOf, TPO_SPLITS, type ChartPanelState, type DropZone, type LayoutNode, type Panel, type PanelType, type WatchlistPanelState } from '../workspace/model';
 import {
   detached,
@@ -65,6 +66,7 @@ const Settings = lazy(() => import('../components/Settings').then((m) => ({ defa
 const LayoutPicker = lazy(() => import('../components/LayoutPicker').then((m) => ({ default: m.LayoutPicker })));
 const LayoutsMenu = lazy(() => import('../components/LayoutsMenu').then((m) => ({ default: m.LayoutsMenu })));
 const TpoSettings = lazy(() => import('../components/TpoSettings').then((m) => ({ default: m.TpoSettings })));
+const FootprintSettings = lazy(() => import('../components/FootprintSettings').then((m) => ({ default: m.FootprintSettings })));
 const ReferralDialog = lazy(() => import('../components/Referrals').then((m) => ({ default: m.ReferralDialog })));
 const ReferralCard = lazy(() => import('../components/Referrals').then((m) => ({ default: m.ReferralCard })));
 const Journal = lazy(() => import('../journal/Journal').then((m) => ({ default: m.Journal })));
@@ -124,7 +126,7 @@ function commands(): Command[] {
     { group: 'App', label: 'Settings and colours…', run: () => setOverlay({ kind: 'settings' }) },
     { group: 'App', label: 'Frost Script — write an indicator of your own', run: () => setEditing({ panelId: targetChart()?.id }) },
     { group: 'App', label: 'Keyboard shortcuts', hint: '?', run: () => setOverlay({ kind: 'help' }) },
-    { group: 'App', label: 'Support tradoor', run: () => setOverlay({ kind: 'referrals' }) },
+    { group: 'App', label: 'Support Kurva', run: () => setOverlay({ kind: 'referrals' }) },
     {
       group: 'App',
       label: 'Reset workspace to default',
@@ -307,10 +309,10 @@ function Health() {
   });
   const title = () =>
     ({
-      checking: 'Checking the tradoor server…',
+      checking: 'Checking the MyTerminal server…',
       ok: 'Server and database reachable: drawings and layouts are saved.',
       db: 'The server answers but its database does not: drawings cannot be saved.',
-      down: 'The tradoor server is not reachable. Charts still load from the exchanges; drawings and layout sync are paused.',
+      down: 'The MyTerminal server is not reachable. Charts still load from the exchanges; drawings and layout sync are paused.',
     })[state()];
   return (
     <span class="item" data-tip={title()}>
@@ -369,8 +371,77 @@ const SAVE_TEXT = {
   conflict: 'another tab changed this layout',
 } as const;
 
+/** Live server round-trip latency in ms for the bottom bar. */
+const [latencyMs, setLatencyMs] = createSignal<number | null>(null);
+if (typeof window !== 'undefined') {
+  const ping = () => {
+    const t0 = performance.now();
+    void fetch('/api/health')
+      .then(() => setLatencyMs(Math.max(1, Math.round(performance.now() - t0))))
+      .catch(() => {});
+  };
+  ping();
+  setInterval(ping, 15_000);
+}
+
 /** tradoor messenger, open or not: its panel is loaded the first time it is opened. */
 const [messengerOpen, setMessengerOpen] = createSignal(false);
+
+function RightRail() {
+  const focusOrOpen = (type: PanelType) => {
+    const existing = Object.values(doc.panels).find((p) => p.type === type);
+    if (existing) {
+      update((d) => {
+        const tab = tabsOf(d.root, existing.id);
+        if (tab) tab.active = existing.id;
+      });
+      focusPanel(existing.id);
+      return;
+    }
+    const sideAnchor = Object.values(doc.panels).find((p) => p.type === 'watchlist' || p.type === 'liquidations' || p.type === 'values' || p.type === 'dom');
+    if (sideAnchor) {
+      const panel = newPanel(type, { link: sideAnchor.link, market: marketOf(sideAnchor), timeframe: timeframeOf(sideAnchor) });
+      update((d) => addPanel(d, panel, tabsOf(d.root, sideAnchor.id)?.id ?? null, 'center'));
+      focusPanel(panel.id);
+    } else {
+      addNear(type, 'right');
+    }
+  };
+  const isActiveType = (type: PanelType) => focusedPanel()?.type === type || Object.values(doc.panels).some((p) => p.type === type && tabsOf(doc.root, p.id)?.active === p.id);
+
+  return (
+    <aside class="mx-right-rail" aria-label="Panels">
+      <button class="mx-rr-btn" classList={{ on: isActiveType('watchlist') }} data-tip="Watchlist & symbol details" onClick={() => focusOrOpen('watchlist')}>
+        <Icon name="list" size={16} />
+      </button>
+      <button class="mx-rr-btn" classList={{ on: isActiveType('dom') }} data-tip="Order book (DOM)" onClick={() => focusOrOpen('dom')}>
+        <Icon name="levels" size={16} />
+      </button>
+      <button class="mx-rr-btn" classList={{ on: isActiveType('liquidations') }} data-tip="Trades & liquidations" onClick={() => focusOrOpen('liquidations')}>
+        <Icon name="alarm" size={16} />
+      </button>
+      <button class="mx-rr-btn" classList={{ on: isActiveType('values') }} data-tip="Market values & momentum" onClick={() => focusOrOpen('values')}>
+        <Icon name="indicators" size={16} />
+      </button>
+      <button class="mx-rr-btn" classList={{ on: isActiveType('flow') }} data-tip="Net order flow" onClick={() => focusOrOpen('flow')}>
+        <Icon name="vprofile" size={16} />
+      </button>
+      <button class="mx-rr-btn" classList={{ on: isActiveType('gex') }} data-tip="Options GEX Key Levels" onClick={() => focusOrOpen('gex')}>
+        <Icon name="gamma" size={16} />
+      </button>
+      <span class="spacer" />
+      <button class="mx-rr-btn" data-tip="Layouts & split grids" onClick={() => setOverlay({ kind: 'palette' })}>
+        <Icon name="layout" size={15} />
+      </button>
+      <button class="mx-rr-btn" data-tip="Chart & UI settings" onClick={() => setOverlay({ kind: 'settings' })}>
+        <Icon name="settings" size={16} />
+      </button>
+      <button class="mx-rr-btn" data-tip="Keyboard shortcuts (?)" onClick={() => setOverlay({ kind: 'help' })}>
+        <Icon name="command" size={15} />
+      </button>
+    </aside>
+  );
+}
 
 function StatusBar() {
   return (
@@ -392,11 +463,16 @@ function StatusBar() {
         )}
       </For>
       <span class="spacer" />
+      <Show when={latencyMs() !== null}>
+        <span class="num" style={{ color: 'var(--bull)', 'font-size': '11px', 'margin-right': '8px' }} data-tip="Local server round-trip latency">
+          ● {latencyMs()}ms
+        </span>
+      </Show>
       <span classList={{ warn: saveState() === 'local' || saveState() === 'conflict' }}>{tl(SAVE_TEXT[saveState()])}</span>
       <button
         class="msgr-btn"
         classList={{ on: messengerOpen() }}
-        data-tip="tradoor messenger — talk with everyone here"
+        data-tip="Kurva messenger — talk with everyone here"
         aria-label={tlf('tradoor messenger, {0} online', online())}
         aria-expanded={messengerOpen()}
         onClick={() => setMessengerOpen((v) => !v)}
@@ -446,6 +522,10 @@ function Overlays() {
           case 'tpoSettings': {
             const panel = doc.panels[o.panelId];
             return panel?.type === 'chart' ? <TpoSettings panel={panel} onClose={closeOverlay} /> : null;
+          }
+          case 'footprintSettings': {
+            const panel = doc.panels[o.panelId];
+            return panel?.type === 'chart' ? <FootprintSettings panel={panel} onClose={closeOverlay} /> : null;
           }
           case 'palette':
             return <CommandPalette commands={commands()} onClose={closeOverlay} />;
@@ -540,6 +620,62 @@ export function App() {
     <div class="shell">
       <header class="topbar">
         <Brand />
+        <span class="layout-at">
+          <button
+            class="item icon mx-top-pill"
+            classList={{ on: topMenu() === 'layouts' }}
+            data-tip={tlf('Layouts: recommended, your own, and as a file — {0} in use', doc.name)}
+            aria-label={tl('Layouts')}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => toggle('layouts')}
+          >
+            <Icon name="layout" size={13} />
+            <Icon name="chevron" size={10} />
+          </button>
+          <Show when={topMenu() === 'layouts'}>
+            <LayoutsMenu onClose={() => setTopMenu(null)} />
+          </Show>
+        </span>
+        <button
+          class="mx-ws-add"
+          data-tip="Scroll workspaces left"
+          aria-label="Scroll left"
+          onClick={() => document.querySelector('.mx-ws-tabs')?.scrollBy({ left: -160, behavior: 'smooth' })}
+        >
+          ‹
+        </button>
+        <nav class="mx-ws-tabs" aria-label="Workspaces">
+          <For each={LAYOUTS}>
+            {(preset) => (
+              <button
+                class="mx-ws-tab"
+                classList={{ on: (preset.id === 'classic' && doc.name === 'Default') || doc.name === preset.name }}
+                data-tip={preset.note}
+                onClick={() => update((d) => applyLayout(d, preset))}
+              >
+                {preset.id === 'classic' ? 'Workspace 1' : tl(preset.name)}
+              </button>
+            )}
+          </For>
+        </nav>
+        <button
+          class="mx-ws-add"
+          data-tip="Scroll workspaces right"
+          aria-label="Scroll right"
+          onClick={() => document.querySelector('.mx-ws-tabs')?.scrollBy({ left: 160, behavior: 'smooth' })}
+        >
+          ›
+        </button>
+        <button
+          class="mx-ws-add"
+          data-tip="Save or manage workspace layouts"
+          aria-label={tl('Layouts')}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => toggle('layouts')}
+        >
+          <Icon name="plus" size={13} />
+        </button>
+        <span class="spacer" />
         <button class="item" data-tip="Commands (/ or Ctrl K)" onClick={() => setOverlay({ kind: 'palette' })}>
           <Icon name="command" size={12} /> <span>{tl('Commands')}</span> <kbd>/</kbd>
         </button>
@@ -549,15 +685,6 @@ export function App() {
         <button class="item" classList={{ on: trainingOpen() }} data-tip="Paper trading at live prices" onClick={() => (setJournalOpen(false), setTrainingOpen(!trainingOpen()))}>
           <Icon name="indicators" size={12} /> <span>{tl('Training')}</span>
         </button>
-        <span class="layout-at">
-          <button class="item" classList={{ on: topMenu() === 'layouts' }} data-tip={tlf('Layouts: recommended, your own, and as a file — {0} in use', doc.name)} onPointerDown={(e) => e.stopPropagation()} onClick={() => toggle('layouts')}>
-            <Icon name="layout" size={12} /> <span>{tl('Layouts')}</span>
-          </button>
-          <Show when={topMenu() === 'layouts'}>
-            <LayoutsMenu onClose={() => setTopMenu(null)} />
-          </Show>
-        </span>
-        <span class="spacer" />
         <span class="layout-at end">
           <button class="item icon" classList={{ on: topMenu() === 'grid' }} data-tip="Charts on screen, and what they keep in step" aria-label={tl('Charts on screen')} onPointerDown={(e) => e.stopPropagation()} onClick={() => toggle('grid')}>
             <LayoutIcon />
@@ -585,7 +712,12 @@ export function App() {
         {/* Atop the workspace, inside its row of the shell's grid: shown or not, the rows stay. */}
         <AnnouncementBar />
         <Show when={engineError()}>{(message) => <div class="banner">{tl('▲ Charts cannot be drawn:')} {message()}</div>}</Show>
-        <Layout />
+        <div class="ws-stage">
+          <Layout />
+          <Show when={!mobile()}>
+            <RightRail />
+          </Show>
+        </div>
         {/* Under the journal or training, which cover it the moment their code has arrived. */}
         <Show when={covered()}>
           <p class="opening muted">{tl('Opening…')}</p>

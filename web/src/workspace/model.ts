@@ -7,29 +7,38 @@
  * reconciles, so the tree functions stay plain and testable.
  */
 import { DEFAULT_MARKET, isChartMarket, isMarket } from '../lib/markets';
+import { liftBookOpacity, migrateIds, migrateStyleKeys, resetHeatFloors } from '../lib/legacy-ids';
 import { readStyles, type StudyStyles } from '../lib/study-style';
 import { FLAGS, isSection, SECTION_NAME_MAX, sectionName } from '../lib/watchlist';
 
 const isSectionItem = (v: unknown): v is string => typeof v === 'string' && isSection(v) && v.length > 1 && v.length <= SECTION_NAME_MAX + 1;
 import { FAVORITE_TIMEFRAMES, isTimeframe, TIMEFRAMES, tfLonger, tfMs } from '../lib/timeframes';
 
-/** What a new panel can be. `tpo` is a preset: a chart drawn as TPO profiles. */
-export type PanelType = 'chart' | 'watchlist' | 'tpo' | 'values' | 'liquidations' | 'flow' | 'signals' | 'alerts' | 'dom' | 'tape' | 'econ' | 'trade' | 'positions';
+/** Saved heatmaps are brought to the reference's defaults once for each step up: see heatScale. */
+const HEAT_SCALE = 4;
 
-/** How a footprint level reads, named as every footprint chart names them. */
+/** What a new panel can be. `tpo` is a preset: a chart drawn as TPO profiles. */
+export type PanelType = 'chart' | 'watchlist' | 'tpo' | 'values' | 'liquidations' | 'flow' | 'signals' | 'alerts' | 'dom' | 'tape' | 'econ' | 'trade' | 'positions' | 'gex';
+
+/** How a footprint level reads, named as CoinGlass Legend + MyTerminal name them. */
 export const FOOTPRINT_MODES: readonly { value: string; label: string }[] = [
+  { value: 'ba', label: 'Bid × Ask' },
   { value: 'delta', label: 'Delta' },
-  { value: 'split', label: 'Split' },
-  { value: 'total', label: 'Total' },
+  { value: 'total', label: 'Volume' },
+  { value: 'avg', label: 'Avg size' },
+  { value: 'prof', label: 'Buy/sell profile' },
+  { value: 'dprof', label: 'Delta profile' },
   { value: 'cluster', label: 'Cluster' },
   { value: 'ladder', label: 'Ladder' },
 ];
 
 /** What a footprint column carries besides its cells. */
-export const FOOTPRINT_EXTRAS: readonly { key: 'footprintValueArea' | 'footprintStats' | 'footprintProfile'; label: string; tip: string }[] = [
+export const FOOTPRINT_EXTRAS: readonly { key: 'footprintValueArea' | 'footprintStats' | 'footprintProfile' | 'footprintSignals' | 'footprintNakedPoc'; label: string; tip: string }[] = [
   { key: 'footprintValueArea', label: 'Value area', tip: 'Outline the rows holding 70% of a bar’s volume' },
   { key: 'footprintStats', label: 'Stats', tip: 'A table under the bars: each one’s volume, delta, delta %, and the most and least its delta reached, read at each minute’s close. Drag its top edge to make it taller or shorter' },
   { key: 'footprintProfile', label: 'Profile', tip: 'Every visible bar summed by price, against the right edge' },
+  { key: 'footprintSignals', label: 'Signals', tip: 'Footprint signals: Absorption, Exhaustion, Bar divergence, Trapped traders, and CVD divergence' },
+  { key: 'footprintNakedPoc', label: 'Naked POC', tip: 'Extend unvisited bar points of control to the right' },
 ];
 
 /**
@@ -57,8 +66,8 @@ export function tpoFits(period: string, timeframe: string): boolean {
 export type LinkColor = 'green' | 'blue' | 'red' | 'yellow';
 
 export const LINK_COLORS: readonly LinkColor[] = ['green', 'blue', 'red', 'yellow'];
-export const PANEL_TYPES: readonly PanelType[] = ['chart', 'watchlist', 'tpo', 'values', 'dom', 'tape', 'trade', 'positions', 'liquidations', 'flow', 'signals', 'alerts', 'econ'];
-export const PANEL_TITLE: Record<PanelType, string> = { chart: 'Chart', watchlist: 'Watchlist', tpo: 'TPO', values: 'Values', liquidations: 'Liquidations', flow: 'Flow', signals: 'Signal', alerts: 'Alerts', dom: 'DOM', tape: 'Tape', econ: 'US Economic Calendar', trade: 'Trade · Testnet', positions: 'Positions · Testnet' };
+export const PANEL_TYPES: readonly PanelType[] = ['chart', 'watchlist', 'tpo', 'values', 'dom', 'tape', 'gex', 'trade', 'positions', 'liquidations', 'flow', 'signals', 'alerts', 'econ'];
+export const PANEL_TITLE: Record<PanelType, string> = { chart: 'Chart', watchlist: 'Watchlist', tpo: 'TPO', values: 'Values', liquidations: 'Liquidations', flow: 'Flow', signals: 'Signal', alerts: 'Alerts', dom: 'DOM', tape: 'Tape', gex: 'GEX Levels', econ: 'US Economic Calendar', trade: 'Trade · Testnet', positions: 'Positions · Testnet' };
 
 interface PanelBase {
   id: string;
@@ -99,6 +108,22 @@ export interface ChartPanelState extends PanelBase {
   footprintStatsRow?: number;
   /** Every visible bar summed by price, against the right edge. */
   footprintProfile: boolean;
+  /** CoinGlass Legend footprint signals (Absorption, Exhaustion, Bar-Div, Trapped, Divergence). */
+  footprintSignals?: boolean;
+  /** Unvisited bar POCs extended horizontally. */
+  footprintNakedPoc?: boolean;
+  /** Extended Legend footprint settings string (`unit;shading;rowMerge;...`). */
+  footprintConfig?: string;
+  /** The footprint signals drawn, one bit each: absorption 1, trapped 2, divergence 4, bar divergence 8, exhaustion 16. */
+  footprintSignalKinds?: number;
+  /** The Alt+D detail card, on unless switched off. */
+  footprintCard?: boolean;
+  /** The intervals the footprint is not drawn on, as a mask of the settings' thirteen. */
+  footprintHideOn?: number;
+  /** HEAT_SCALE once the heatmaps are as the Operator set them: floors a share of the
+   *  strongest cell (2), back at 0 after a default of 4 crept in (3), the liquidity
+   *  heatmap opaque as the reference draws it (4). */
+  heatScale?: number;
   /** TPO options changed from MMT's defaults; see lib/tpo-settings. */
   tpoSettings: Record<string, string>;
   /** Profiles expanded, merged and split by hand, `e=t,t;m=t;s=t`; see lib/tpo-edits. */
@@ -206,7 +231,20 @@ export interface PositionsPanelState extends PanelBase {
   type: 'positions';
 }
 
-export type Panel = ChartPanelState | WatchlistPanelState | ValuesPanelState | LiquidationsPanelState | FlowPanelState | SignalsPanelState | AlertsPanelState | DomPanelState | TapePanelState | EconPanelState | TradePanelState | PositionsPanelState;
+export interface GexPanelState extends PanelBase {
+  type: 'gex';
+  asset?: string;
+  sources: string | { derive: boolean; deribit: boolean; combined: boolean };
+  show?: { call: boolean; flip: boolean; put: boolean };
+  callCount: number;
+  putCount: number;
+  labelStyle?: 'full' | 'short';
+  lineWidth?: number;
+  colors?: { call: string; flip: string; put: string };
+  maxDistPct?: number;
+}
+
+export type Panel = ChartPanelState | WatchlistPanelState | ValuesPanelState | LiquidationsPanelState | FlowPanelState | SignalsPanelState | AlertsPanelState | DomPanelState | TapePanelState | GexPanelState | EconPanelState | TradePanelState | PositionsPanelState;
 
 export interface SplitNode {
   kind: 'split';
@@ -264,7 +302,7 @@ export interface WorkspaceDoc {
 
 export type DropZone = 'center' | 'left' | 'right' | 'top' | 'bottom';
 
-export const DEFAULT_STUDIES = 'rsi:14,stochrsi:14:14:3:3';
+export const DEFAULT_STUDIES = '';
 export const DEFAULT_TIMEFRAME = '1h';
 /** The coins, then the market around them: the index perpetuals, the VIX, and the crypto market's own measures. */
 export const DEFAULT_WATCHLIST = [
@@ -294,13 +332,13 @@ export function newPanel(type: PanelType, from?: Partial<Pick<PanelBase, 'link' 
   const base = { id: uid(type), link: from?.link ?? null, market: from?.market ?? DEFAULT_MARKET, timeframe: from?.timeframe ?? DEFAULT_TIMEFRAME };
   switch (type) {
     case 'chart':
-      return { ...base, type, studies: DEFAULT_STUDIES, hidden: '', removed: '', studyStyles: {}, log: false, paneWeights: '', tpo: '', footprint: false, footprintMode: 'delta', footprintUnit: 'coins', footprintTicks: 0, footprintValueArea: true, footprintStats: true, footprintProfile: true, tpoSettings: {}, tpoEdits: '', legendShut: false };
+      return { ...base, type, studies: DEFAULT_STUDIES, hidden: 'ribbon,volume,liquidations', removed: 'ribbon,volume,liquidations', studyStyles: {}, log: false, paneWeights: '', tpo: '', footprint: false, footprintMode: 'ba', footprintUnit: 'coins', footprintTicks: 0, footprintValueArea: false, footprintStats: true, footprintProfile: false, tpoSettings: {}, tpoEdits: '', legendShut: false, heatScale: HEAT_SCALE };
     case 'watchlist':
       return { ...base, type, markets: [...DEFAULT_WATCHLIST], collapsed: [], flags: {} };
     case 'tpo':
       // Profiles read cleanest bare, as MMT draws them: no studies under them,
       // and daily profiles of 30-minute brackets, the usual daily TPO.
-      return { ...base, timeframe: from?.timeframe ?? '30m', id: uid('chart'), type: 'chart', studies: '', hidden: '', removed: '', studyStyles: {}, log: false, paneWeights: '', tpo: '1d', footprint: false, footprintMode: 'delta', footprintUnit: 'coins', footprintTicks: 0, footprintValueArea: true, footprintStats: true, footprintProfile: true, tpoSettings: {}, tpoEdits: '', legendShut: false };
+      return { ...base, timeframe: from?.timeframe ?? '30m', id: uid('chart'), type: 'chart', studies: '', hidden: '', removed: '', studyStyles: {}, log: false, paneWeights: '', tpo: '1d', footprint: false, footprintMode: 'delta', footprintUnit: 'coins', footprintTicks: 0, footprintValueArea: false, footprintStats: true, footprintProfile: false, tpoSettings: {}, tpoEdits: '', legendShut: false, heatScale: HEAT_SCALE };
     case 'values':
       return { ...base, type, basis: 'volume' };
     case 'liquidations':
@@ -315,6 +353,20 @@ export function newPanel(type: PanelType, from?: Partial<Pick<PanelBase, 'link' 
       return { ...base, type, ticks: 0, minUsd: 0, unit: 'usd', hidden: '', resetTrades: 0, resetProfile: 0 };
     case 'tape':
       return { ...base, type, minUsd: 0, unit: 'usd' };
+    case 'gex':
+      return {
+        ...base,
+        type,
+        asset: 'auto',
+        sources: { derive: true, deribit: true, combined: false },
+        show: { call: true, flip: true, put: true },
+        callCount: 2,
+        putCount: 3,
+        labelStyle: 'full',
+        lineWidth: 1,
+        colors: { call: '#f97316', flip: '#14b8a6', put: '#2dd4bf' },
+        maxDistPct: 0,
+      };
     case 'econ':
       return { ...base, type, scope: 'all' };
     case 'trade':
@@ -330,7 +382,7 @@ export function newPanel(type: PanelType, from?: Partial<Pick<PanelBase, 'link' 
  * pane of RSI under it; any of them is a click away in the legend.
  */
 export function bareChart(from?: Partial<Pick<PanelBase, 'link' | 'market' | 'timeframe'>>): ChartPanelState {
-  return { ...(newPanel('chart', from) as ChartPanelState), studies: '', hidden: 'ribbon,ema200,liquidations', legendShut: true };
+  return { ...(newPanel('chart', from) as ChartPanelState), studies: '', hidden: 'ribbon,ema200,volume,liquidations', removed: 'ribbon,volume,liquidations', legendShut: true };
 }
 
 /** A group of tabs, the first of them showing. */
@@ -402,22 +454,30 @@ function readPanel(id: string, raw: unknown): Panel | null {
   p.id = id;
   if (p.type === 'econ') p.scope = raw.scope === 'core' ? 'core' : 'all';
   if (p.type === 'chart') {
-    p.studies = str(raw.studies, p.studies);
-    p.hidden = str(raw.hidden, '');
-    p.removed = str(raw.removed, '');
-    p.studyStyles = readStyles(raw.studyStyles);
+    p.studies = migrateIds(str(raw.studies, p.studies));
+    const scale = typeof raw.heatScale === 'number' ? raw.heatScale : 0;
+    if (scale < 3) p.studies = resetHeatFloors(p.studies);
+    if (scale < 4) p.studies = liftBookOpacity(p.studies);
+    p.heatScale = HEAT_SCALE;
+    if (typeof raw.footprintSignalKinds === 'number' && Number.isFinite(raw.footprintSignalKinds)) p.footprintSignalKinds = raw.footprintSignalKinds & 31;
+    if (typeof raw.footprintCard === 'boolean') p.footprintCard = raw.footprintCard;
+    if (typeof raw.footprintHideOn === 'number' && Number.isFinite(raw.footprintHideOn)) p.footprintHideOn = raw.footprintHideOn & 8191;
+    p.hidden = migrateIds(str(raw.hidden, ''));
+    p.removed = migrateIds(str(raw.removed, ''));
+    p.studyStyles = migrateStyleKeys(readStyles(raw.studyStyles));
     p.log = raw.log === true;
     p.legendShut = raw.legendShut === true;
     p.pctApart = raw.pctApart === true;
     p.line = raw.line === true;
-    p.paneWeights = str(raw.paneWeights, '');
+    p.paneWeights = migrateIds(str(raw.paneWeights, ''));
     // A TPO panel from before TPO was a chart style keeps its weekly split, as
     // does a chart saved while TPO was an on/off switch.
     if (raw.type === 'chart') p.tpo = TPO_SPLITS.some((t) => t.value === raw.tpo) ? (raw.tpo as string) : raw.tpo === true ? '1w' : '';
     if (raw.type === 'chart') {
       p.footprint = raw.footprint === true;
       if (FOOTPRINT_MODES.some((m) => m.value === raw.footprintMode)) p.footprintMode = raw.footprintMode as string;
-      if (raw.footprintUnit === 'usd') p.footprintUnit = 'usd';
+      if (raw.footprintUnit === 'usd' || raw.footprintUnit === 'trades') p.footprintUnit = raw.footprintUnit;
+      if (typeof raw.footprintConfig === 'string' && raw.footprintConfig.length <= 400) p.footprintConfig = raw.footprintConfig;
       const ticks = Number(raw.footprintTicks);
       if (Number.isFinite(ticks) && ticks >= 0 && ticks <= 1_000) p.footprintTicks = Math.round(ticks);
       for (const extra of FOOTPRINT_EXTRAS) {

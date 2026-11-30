@@ -3,7 +3,9 @@
  * canvases. The page sends input and settings; this sends back only what the
  * page shows in the DOM — legend, cursor, events and status.
  */
+import '../lib/net-proxy';
 import init, { ChartEngine, LiveFeedEngine, bar_start, fold_candles, indicator_values, profile_spec, study_catalog, timeframe_info } from '../wasm/pkg/tradoor_wasm.js';
+
 import wasmUrl from '../wasm/pkg/tradoor_wasm_bg.wasm?url';
 import { decimalsOf, MAX_PRICE_DECIMALS } from '../lib/format';
 import { demoHit } from '../lib/demo';
@@ -17,6 +19,8 @@ import type { CallName, Calls, ChartEvent, ChartStatus, DailyBars, FormulaRun, F
 import { followLiquidations } from '../lib/liquidation-feed';
 import { serverTicker } from '../lib/liquidation-venues';
 import { coinOf, oiVenues, OpenInterestFeed } from './open-interest';
+import { StudyFeeds } from './feeds';
+import { FrvpFeed } from '../lib/frvp-feed';
 import { StreamHub, type KlineMsg, type SocketState, type StreamListener, type StreamMsg } from './streams';
 import { onWake } from './reach';
 import { LevelFeed } from './vwap-levels';
@@ -297,6 +301,19 @@ class Slot {
     this.engine.set_open_interest(steps.time, steps.open, steps.high, steps.low, steps.close);
     this.metaDirty = true;
   });
+  private readonly feeds = new StudyFeeds(
+    () => (this.freed ? null : this.engine),
+    () => {
+      this.metaDirty = true;
+    },
+  );
+  private readonly frvp = new FrvpFeed((p) => {
+    if (this.freed) return;
+    this.engine.set_frvp_feed(p.k1Time, p.k1High, p.k1Low, p.k1Close, p.k1Vol, p.k1Buy, p.k5Time, p.k5High, p.k5Low, p.k5Close, p.k5Vol, p.k5Buy, p.flowFlat);
+    this.metaDirty = true;
+  });
+  private frvpMinMs = Infinity;
+  private hasVprofile = false;
   private liquidationOff: (() => void)[] = [];
   /** VWAP levels' own bars, followed for the market while the study is on. */
   private levels: LevelFeed | null = null;
@@ -309,6 +326,7 @@ class Slot {
   private gpuTimer: ReturnType<typeof setTimeout> | undefined;
   /** Gone with the chart: freeing the engine loses its context, and a loss heard then would reach a freed engine. */
   private gpuListening = new AbortController();
+  private lastVisibleFromMs: number | undefined;
 
   constructor(
     readonly id: string,
@@ -385,6 +403,15 @@ class Slot {
 
   markMeta(): void {
     this.metaDirty = true;
+  }
+
+  syncFrvp(minNeedMs: number): void {
+    this.hasVprofile = true;
+    if (Number.isFinite(minNeedMs)) {
+      this.frvpMinMs = Math.min(this.frvpMinMs, minNeedMs);
+    }
+    if (!this.market) return;
+    this.frvp.follow(this.market, Number.isFinite(this.frvpMinMs) ? this.frvpMinMs : Date.now() - 48 * 3_600_000);
   }
 
   /** The size it is drawn at, which a capture draws again larger. */
@@ -602,6 +629,7 @@ class Slot {
       barMs = 0;
     }
     this.openInterest.follow(ref ? coinOf(ref.symbol) : '', barMs, first, ref && barMs > 0 ? oiVenues(this.studies) : null);
+    this.feeds.follow(this.market, this.timeframe, this.studies);
   }
 
   destroy(): void {
@@ -614,6 +642,7 @@ class Slot {
     clearTimeout(this.priceTimer);
     this.watchLiquidations([]);
     this.openInterest.stop();
+    this.feeds.stop();
     this.levels?.stop();
     this.detach();
     this.engine.free();
@@ -766,6 +795,7 @@ class Slot {
       this.reach();
       if (this.replayAt !== null) this.postReplay();
       if (!early) this.startLive(gen, tf);
+      if (this.hasVprofile) this.syncFrvp(this.frvpMinMs);
     } catch (e) {
       if (gen === this.gen) this.fail(message(e), againAt(e));
     }
@@ -1299,6 +1329,17 @@ class Slot {
         this.legendKey = key;
         post({ t: 'legend', id: this.id, value: legend });
       }
+      const all = this.closed.time;
+      if (all.length > 0) {
+        const kStart = Math.max(0, all.length - this.window);
+        const visIdx = Math.max(0, Math.floor(this.engine.visible_from()));
+        const visTime = all[Math.min(all.length - 1, kStart + visIdx)];
+        if (visTime && visTime !== this.lastVisibleFromMs) {
+          this.lastVisibleFromMs = visTime;
+          this.setStatus({ visibleFromMs: visTime });
+          this.feeds.visibleFrom(visTime);
+        }
+      }
       this.flushEvents();
     }
     if (this.metaDirty) {
@@ -1386,6 +1427,48 @@ const calls: Handlers = {
   priceAt: ({ id, y }) => {
     const p = slots.get(id)?.engine.price_at(y);
     return p !== undefined && Number.isFinite(p) ? p : null;
+  },
+  heatmapMatrix: ({ id, x, y }) => {
+    const raw = slots.get(id)?.engine.heatmap_matrix(x, y);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  },
+  heatmapStats: ({ id, layer, screenOnly }) => {
+    const raw = slots.get(id)?.engine.heatmap_stats(layer, screenOnly);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  },
+  bookWalls: ({ id }) => {
+    const raw = slots.get(id)?.engine.book_walls();
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  },
+  selectWall: ({ id, price, side }) => {
+    const slot = slots.get(id);
+    if (!slot) return;
+    slot.engine.select_wall(price, side);
+    slot.frame(performance.now());
+  },
+  footprintDetail: ({ id, x }) => {
+    const raw = slots.get(id)?.engine.footprint_detail(x);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
   },
   values: valuesCall,
   daily: dailyCall,
@@ -1640,13 +1723,24 @@ function handle(msg: ToWorker): void {
       break;
     case 'tool':
       slot.engine.set_tool(msg.value, msg.style);
+      if (msg.value === 'vprofile') {
+        slot.syncFrvp(Infinity);
+      }
       break;
     case 'magnet':
       slot.engine.set_magnet(msg.value);
       break;
-    case 'drawings':
+    case 'drawings': {
       slot.engine.set_drawings(msg.list);
+      const vpTimes = msg.list
+        .filter((d) => d.kind === 'vprofile')
+        .flatMap((d) => d.points.map((p) => p.time))
+        .filter((t) => Number.isFinite(t));
+      if (vpTimes.length > 0) {
+        slot.syncFrvp(Math.min(...vpTimes));
+      }
       break;
+    }
     case 'alerts':
       slot.engine.set_alerts(Float64Array.from(msg.list.flatMap((a) => [a.id, a.price, rgba(a.style?.color), DASHES[a.style?.dash ?? ''] ?? 0, a.style?.width ?? 0])));
       break;
@@ -1657,11 +1751,17 @@ function handle(msg: ToWorker): void {
       slot.engine.set_footprint((slot.fp = f), msg.grid, msg.fitted);
       break;
     }
+    case 'footprintExt':
+      slot.engine.set_footprint_ext(msg.flat, msg.grid, msg.fitted);
+      break;
     case 'footprintShown':
       slot.engine.set_footprint_shown(msg.value);
       break;
     case 'footprintOptions':
       slot.engine.set_footprint_options(msg.value);
+      break;
+    case 'footprintConfig':
+      slot.engine.set_footprint_config(msg.value);
       break;
     case 'flow':
       slot.engine.set_flow(Float64Array.from(msg.marks.flatMap((m) => [m.at, m.price, m.usd])));

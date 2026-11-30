@@ -18,7 +18,8 @@ import { call } from '../engine/client';
 import { dayOf, lastOf, watchDay, type Day } from '../lib/day-feed';
 import { catalog, type Catalog } from '../lib/api';
 import { useDismiss } from '../lib/dismiss';
-import { formatPct, formatPrice, formatVolume, priceDecimals } from '../lib/format';
+import { formatPct, formatPrice, formatTurnover, formatVolume, priceDecimals } from '../lib/format';
+import { formatCountdown, useDerivativesMetrics } from '../lib/derivatives-feed';
 import { Icon } from '../lib/icons';
 import { ExchangeLogo, exchangeOfVenue, kindLabel } from '../lib/exchanges';
 import { parseMarket, symbolOf, venueLabel } from '../lib/markets';
@@ -56,13 +57,136 @@ const GLOW_MS = 600;
 /** How far a press travels before it is a drag rather than a click. */
 const DRAG_PX = 4;
 
+const COIN_COLORS: Record<string, [string, string]> = {
+  BTC: ['#f7931a', '₿'],
+  ETH: ['#627eea', 'Ξ'],
+  SOL: ['#14f195', 'S'],
+  ZEC: ['#ecb244', 'ⓩ'],
+  XRP: ['#3b82f6', '✕'],
+  BNB: ['#f3ba2f', 'B'],
+  DOGE: ['#c2a633', 'Ð'],
+  ADA: ['#2563eb', 'A'],
+  AVAX: ['#e84142', 'A'],
+  SUI: ['#4da2ff', 'S'],
+  HYPE: ['#2dd4bf', 'H'],
+  EVAA: ['#5a45ff', 'E'],
+  LINK: ['#2a5ada', 'L'],
+  LTC: ['#345d9d', 'Ł'],
+  TON: ['#0098ea', 'T'],
+  PEPE: ['#3fa34d', 'P'],
+  ARB: ['#28a0f0', 'A'],
+  OP: ['#ff0420', 'O'],
+};
+
+function baseCoin(item: string): string {
+  const sym = symbolOf(item).toUpperCase().replace(/\.P$/, '');
+  return sym.replace(/(USDT|USDC|USD|BUSD|FDUSD|PERP)$/, '') || sym;
+}
+
+function coinBadge(coin: string): { bg: string; glyph: string } {
+  const hit = COIN_COLORS[coin];
+  if (hit) return { bg: hit[0], glyph: hit[1] };
+  let h = 0;
+  for (let i = 0; i < coin.length; i++) h = (h * 31 + coin.charCodeAt(i)) % 360;
+  return { bg: `hsl(${h} 62% 46%)`, glyph: coin.slice(0, 1) };
+}
+
+function Sparkline(props: { pts: number[]; up: boolean }) {
+  const geom = () => {
+    const arr = props.pts;
+    const W = 58;
+    const H = 22;
+    const padX = 2;
+    const padY = 2.5;
+    if (arr.length < 2) {
+      return { d: `M${padX},${H / 2} L${W - padX},${H / 2}`, baseY: H / 2, ex: W - padX, ey: H / 2 };
+    }
+    const min = Math.min(...arr);
+    const max = Math.max(...arr);
+    const span = Math.max(1e-9, max - min);
+    const yOf = (v: number) => H - padY - ((v - min) / span) * (H - padY * 2);
+    const xOf = (i: number) => padX + (i / (arr.length - 1)) * (W - padX * 2);
+    const d = arr.map((v, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(' ');
+    return {
+      d,
+      baseY: yOf(arr[0]!),
+      ex: xOf(arr.length - 1),
+      ey: yOf(arr[arr.length - 1]!),
+    };
+  };
+  const col = () => (props.up ? 'var(--bull)' : 'var(--bear)');
+  return (
+    <svg class="wl-spark-svg" width="58" height="22" viewBox="0 0 58 22" aria-hidden="true">
+      <line x1="2" y1={geom().baseY} x2="56" y2={geom().baseY} stroke={col()} stroke-opacity="0.35" stroke-dasharray="2 2" stroke-width="1" />
+      <path d={geom().d} fill="none" stroke={col()} stroke-width="1.35" stroke-linejoin="round" stroke-linecap="round" />
+      <circle cx={geom().ex} cy={geom().ey} r="2" fill={col()} />
+    </svg>
+  );
+}
+
+const sparkCache = new Map<string, { at: number; pts: number[] }>();
+const SPARK_TTL_MS = 300_000;
+
+const NON_BINANCE_TICKERS = new Set(['SP500', 'XYZ100', 'VIX', 'TOTAL', 'TOTAL2', 'TOTAL3', 'TOTALES', 'OTHERS', 'BTC.D', 'ETH.D', 'USDT.D', 'OTHERS.D']);
+
+async function fetch24hSparkline(market: string): Promise<number[] | null> {
+  const hit = sparkCache.get(market);
+  if (hit && Date.now() - hit.at < SPARK_TTL_MS) return hit.pts;
+  const rawSym = symbolOf(market).toUpperCase().replace(/\.P$/, '');
+  if (!rawSym || NON_BINANCE_TICKERS.has(rawSym) || NON_BINANCE_TICKERS.has(baseCoin(market)) || rawSym.includes('.')) return null;
+  if (!/(USDT|USDC|BUSD|FDUSD)$/.test(rawSym)) return null;
+  const isSpot = kindLabel(market) === 'SPOT';
+  const url = isSpot
+    ? `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(rawSym)}&interval=1h&limit=25`
+    : `https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(rawSym)}&interval=1h&limit=25`;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const rows = (await res.json()) as unknown[];
+    if (!Array.isArray(rows) || rows.length < 2) return null;
+    const pts = rows
+      .map((r) => (Array.isArray(r) ? Number(r[4]) : NaN))
+      .filter((v) => Number.isFinite(v) && v > 0);
+    if (pts.length < 2) return null;
+    sparkCache.set(market, { at: Date.now(), pts });
+    return pts;
+  } catch {
+    return null;
+  }
+}
+
+function loadStarred(): string[] {
+  try {
+    const raw = localStorage.getItem('kurva.wl.starred');
+    const arr = raw ? JSON.parse(raw) : null;
+    return Array.isArray(arr) ? arr : ['binance-perp:BTCUSDT', 'binance-perp:ETHUSDT', 'binance-perp:SOLUSDT'];
+  } catch {
+    return ['binance-perp:BTCUSDT', 'binance-perp:ETHUSDT', 'binance-perp:SOLUSDT'];
+  }
+}
+
 export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
   const id = props.panel.id;
   const [rows, setRows] = createStore<Record<string, Row>>({});
+  const [sparks, setSparks] = createStore<Record<string, number[]>>({});
   const [products, setProducts] = createSignal<Catalog | null>(null);
   const [menu, setMenu] = createSignal<{ x: number; y: number; item: string | null } | null>(null);
   const [editing, setEditing] = createSignal<string | null>(null);
   const [drag, setDrag] = createSignal<Drag | null>(null);
+  const [tab, setTab] = createSignal<'market' | 'watchlist'>('market');
+  const [query, setQuery] = createSignal('');
+  const [kindFilter, setKindFilter] = createSignal<'all' | 'perp' | 'spot'>('perp');
+  const [exFilter, setExFilter] = createSignal<string>('all');
+  const [starred, setStarred] = createSignal<string[]>(loadStarred());
+  const toggleStar = (item: string) => {
+    setStarred((prev) => {
+      const next = prev.includes(item) ? prev.filter((x) => x !== item) : [...prev, item];
+      try {
+        localStorage.setItem('kurva.wl.starred', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
   let list!: HTMLDivElement;
 
   useDismiss(menu, () => setMenu(null));
@@ -77,13 +201,40 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
   const [folding, setFolding] = createSignal(false);
   const shown = () => visible(items(), folding() ? items().filter(isSection).map(sectionName) : collapsed()).map((i) => items()[i]!);
 
+  const pushSpark = (m: string, day: Day | null, price: number) => {
+    const existing = sparks[m];
+    if (!existing || existing.length < 2) {
+      if (day && day.open > 0) {
+        setSparks(m, [day.open, day.close]);
+      } else if (price > 0) {
+        setSparks(m, [price, price]);
+      }
+      return;
+    }
+    const next = existing.slice();
+    next[next.length - 1] = price;
+    setSparks(m, next);
+  };
+
+  // Seed 24h real hourly sparklines for visible markets.
+  createEffect(() => {
+    for (const m of markets()) {
+      void fetch24hSparkline(m).then((pts) => {
+        if (pts && pts.length >= 2) setSparks(m, pts);
+      });
+    }
+  });
+
   // Seed the price from the catalogue so rows are not blank until the first tick.
   createEffect(() => {
     const c = products();
     if (!c) return;
     for (const m of markets()) {
       const p = c.byMarket.get(m);
-      if (p?.lastPrice != null && !rows[m]) setRows(m, { last: p.lastPrice, day: null, stale: true, move: 0 });
+      if (p?.lastPrice != null && !rows[m]) {
+        setRows(m, { last: p.lastPrice, day: null, stale: true, move: 0 });
+        pushSpark(m, null, p.lastPrice);
+      }
     }
   });
 
@@ -94,6 +245,7 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
     const was = rows[m]?.last;
     const move = was == null || day.close === was ? (rows[m]?.move ?? 0) : day.close > was ? 1 : -1;
     setRows(m, { last: day.close, day, stale: false, move });
+    pushSpark(m, day, day.close);
     if (move === 0 || day.close === was) return;
     clearTimeout(glows.get(m));
     glows.set(m, setTimeout(() => setRows(m, 'move', 0), GLOW_MS));
@@ -143,6 +295,16 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
     const chart = targetChart();
     return chart ? marketOf(chart) : null;
   };
+  const detailMarket = () => current() ?? markets()[0] ?? 'binance-perp:BTCUSDT';
+  const derivs = useDerivativesMetrics(detailMarket);
+  const [detailOpen, setDetailOpen] = createSignal(true);
+  const [cdNow, setCdNow] = createSignal(Date.now());
+  onCleanup(
+    (() => {
+      const t = setInterval(() => setCdNow(Date.now()), 1000);
+      return () => clearInterval(t);
+    })(),
+  );
 
   const open = (market: string) => {
     if (props.panel.link) {
@@ -302,6 +464,46 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
     return i >= start && i < end;
   };
 
+  /** Rolling 24h % change (from 24h-ago hourly open when available, else UTC daily change). */
+  const rowChangePct = (item: string, row: Row | undefined): number | null => {
+    if (!row) return null;
+    const pts = sparks[item];
+    if (pts && pts.length >= 2 && pts[0]! > 0) {
+      return ((row.last - pts[0]!) / pts[0]!) * 100;
+    }
+    return changePct(row);
+  };
+
+  const filteredShown = () => {
+    const q = query().trim().toLowerCase();
+    const kf = kindFilter();
+    const ef = exFilter();
+    const isWl = tab() === 'watchlist';
+    const stars = starred();
+    const base = shown();
+    if (!isWl && !q && kf === 'all' && ef === 'all') return base;
+    return base.filter((item) => {
+      if (isSection(item)) return !isWl && !q && kf === 'all' && ef === 'all';
+      if (isWl && !stars.includes(item)) return false;
+      if (q) {
+        const sym = symbolOf(item).toLowerCase();
+        const coin = baseCoin(item).toLowerCase();
+        const venue = venueLabel(item).toLowerCase();
+        if (!sym.includes(q) && !coin.includes(q) && !venue.includes(q)) return false;
+      }
+      if (kf !== 'all') {
+        const k = kindLabel(item).toLowerCase();
+        if (kf === 'perp' && !k.includes('perp')) return false;
+        if (kf === 'spot' && !k.includes('spot')) return false;
+      }
+      if (ef !== 'all') {
+        const ex = exchangeOfVenue(parseMarket(item)?.venue ?? 'binance');
+        if (ex.id !== ef) return false;
+      }
+      return true;
+    });
+  };
+
   const sectionCount = (item: string) => {
     const i = items().indexOf(item);
     return sectionEnd(items(), i) - i - 1;
@@ -309,31 +511,64 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
 
   return (
     <div class="panelcol wl">
-      <div class="toolbar">
-        <span class="caps" style={{ padding: '0 4px' }}>
-          {tl('Watchlist')}
-        </span>
-        <span class="dim">{markets().length}</span>
-        <span class="spacer" />
-        <button class="iconbtn" data-tip="Add a section" onClick={() => addSection(null)}>
-          <Icon name="section" size={13} />
-        </button>
+      <div class="wl-top">
+        <div class="wl-tabs">
+          <button type="button" class="wl-tab" classList={{ active: tab() === 'market' }} onClick={() => setTab('market')}>
+            {tl('Market')}
+          </button>
+          <button type="button" class="wl-tab" classList={{ active: tab() === 'watchlist' }} onClick={() => setTab('watchlist')}>
+            {tl('Watchlist')}
+          </button>
+        </div>
+        <div class="wl-search-wrap">
+          <input
+            class="wl-search"
+            type="text"
+            value={query()}
+            placeholder="Search pairs, e.g. BTC, SOL"
+            onInput={(e) => setQuery(e.currentTarget.value)}
+            onKeyDown={(e) => e.stopPropagation()}
+          />
+          <Show when={query()}>
+            <button type="button" class="wl-search-x" onClick={() => setQuery('')} aria-label="Clear search">
+              ×
+            </button>
+          </Show>
+        </div>
         <button class="iconbtn" data-tip="Add a market" onClick={() => addSymbol(items().length)}>
           <Icon name="plus" size={13} />
         </button>
       </div>
+      <div class="wl-filters">
+        <button type="button" class="wl-fpill active" onClick={() => setKindFilter('all')}>
+          Crypto
+        </button>
+        <span class="spacer" />
+        <select class="wl-ex-sel" aria-label="Filter exchange" value={exFilter()} onChange={(e) => setExFilter(e.currentTarget.value)}>
+          <option value="all">All exchanges</option>
+          <option value="binance">Binance</option>
+          <option value="bybit">Bybit</option>
+          <option value="okx">OKX</option>
+        </select>
+        <select class="wl-ex-sel" aria-label="Filter product" value={kindFilter()} onChange={(e) => setKindFilter(e.currentTarget.value as 'all' | 'perp' | 'spot')}>
+          <option value="perp">Perpetual</option>
+          <option value="spot">Spot</option>
+          <option value="all">All types</option>
+        </select>
+        <button class="iconbtn" data-tip="Add a section" onClick={() => addSection(null)}>
+          <Icon name="section" size={12} />
+        </button>
+      </div>
       <div class="wl-head">
         <span>{tl('Symbol')}</span>
+        <span class="r spark-h" aria-hidden="true" />
         <span class="r">{tl('Last')}</span>
         <span class="r chg" data-tip="Change since the day's open, 00:00 UTC">
-          {tl('Chg%')}
-        </span>
-        <span class="r vol" data-tip="Volume since 00:00 UTC, in the base coin">
-          {tl('Vol')}
+          24h
         </span>
       </div>
       <div class="scroll wl-list" ref={list} onContextMenu={(e) => openMenu(e, null)}>
-        <For each={shown()}>
+        <For each={filteredShown()}>
           {(item) =>
             isSection(item) ? (
               <div
@@ -387,18 +622,50 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
               >
                 <Show when={flags()[item]}>{(c) => <span class="flag" style={{ background: FLAG_COLORS[c()] }} />}</Show>
                 <span class="sym">
-                  <ExchangeLogo exchange={exchangeOfVenue(parseMarket(item)?.venue ?? 'binance')} size={13} />
-                  <span class="name">{symbolOf(item)}</span>
-                  <span class="kind">{kindLabel(item)}</span>
+                  {(() => {
+                    const coin = baseCoin(item);
+                    const badge = coinBadge(coin);
+                    const ex = exchangeOfVenue(parseMarket(item)?.venue ?? 'binance');
+                    const exName = ex.name;
+                    const kind = kindLabel(item) === 'PERP' ? 'Perpetual' : kindLabel(item) || 'Spot';
+                    return (
+                      <>
+                        <span class="wl-avatar" style={{ background: badge.bg }}>
+                          <span class="wl-avatar-g">{badge.glyph}</span>
+                          <span class="wl-avatar-ex">
+                            <ExchangeLogo exchange={ex} size={10} />
+                          </span>
+                        </span>
+                        <span class="wl-sym-txt">
+                          <span class="wl-l1">
+                            <span class="name">{coin}</span>
+                            <button
+                              type="button"
+                              class="wl-star"
+                              classList={{ on: starred().includes(item) }}
+                              aria-label="Star"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleStar(item);
+                              }}
+                            >
+                              ★
+                            </button>
+                          </span>
+                          <span class="wl-sub">{exName} {kind}</span>
+                        </span>
+                      </>
+                    );
+                  })()}
+                </span>
+                <span class="wl-spark">
+                  <Sparkline pts={sparks[item] ?? []} up={(rowChangePct(item, rows[item]) ?? 0) >= 0} />
                 </span>
                 <span class="num r muted last" classList={{ stale: rows[item]?.stale, up: rows[item]?.move === 1, down: rows[item]?.move === -1 }}>
                   {rows[item] ? formatPrice(rows[item]!.last, digits(item, rows[item]!.last)) : '—'}
                 </span>
-                <span class="num r chg" classList={{ stale: rows[item]?.stale, bull: (changePct(rows[item]) ?? 0) > 0, bear: (changePct(rows[item]) ?? 0) < 0, dim: changePct(rows[item]) === null }}>
-                  {formatPct(changePct(rows[item]))}
-                </span>
-                <span class="num r vol muted" classList={{ stale: rows[item]?.stale }}>
-                  {formatVolume(rows[item]?.day?.volume)}
+                <span class="num r chg" classList={{ stale: rows[item]?.stale, bull: (rowChangePct(item, rows[item]) ?? 0) > 0, bear: (rowChangePct(item, rows[item]) ?? 0) < 0, dim: rowChangePct(item, rows[item]) === null }}>
+                  {formatPct(rowChangePct(item, rows[item]))}
                 </span>
                 <button
                   class="x"
@@ -421,6 +688,95 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
           <div class="wl-drop" style={{ top: `${Math.max(0, drag()!.lineY - 1)}px` }} />
         </Show>
       </div>
+      <Show when={derivs()}>
+        {(d) => {
+          const span = Math.max(1e-9, d().high24h - d().low24h);
+          const posPct = Math.max(0, Math.min(100, ((d().lastPrice - d().low24h) / span) * 100));
+          const dec = digits(detailMarket(), d().lastPrice);
+          return (
+            <div class="mx-detail" classList={{ shut: !detailOpen() }}>
+              <button class="mx-detail-head" onClick={() => setDetailOpen((v) => !v)}>
+                {(() => {
+                  const coin = baseCoin(detailMarket());
+                  const badge = coinBadge(coin);
+                  return (
+                    <span class="wl-avatar sm" style={{ background: badge.bg }}>
+                      <span class="wl-avatar-g">{badge.glyph}</span>
+                    </span>
+                  );
+                })()}
+                <span class="sym-name">{symbolOf(detailMarket())}</span>
+                <span class="num price" classList={{ bull: d().changePct >= 0, bear: d().changePct < 0 }}>{formatPrice(d().lastPrice, dec)}</span>
+                <span class="mx-chg-pill num" classList={{ bull: d().changePct >= 0, bear: d().changePct < 0 }}>
+                  {formatPct(d().changePct)}
+                </span>
+                <span class="spacer" />
+                <span class="chev" classList={{ shut: !detailOpen() }}>
+                  <Icon name="chevron" size={11} />
+                </span>
+              </button>
+              <Show when={detailOpen()}>
+                <div class="mx-detail-body">
+                  <div class="mx-sub-line">
+                    <span>{baseCoin(detailMarket())}</span>
+                    <span>·</span>
+                    <ExchangeLogo exchange={exchangeOfVenue(parseMarket(detailMarket())?.venue ?? 'binance')} size={11} />
+                    <span>{venueLabel(detailMarket())}</span>
+                    <span>·</span>
+                    <span>{kindLabel(detailMarket()) === 'PERP' ? 'Perpetual' : kindLabel(detailMarket()) || 'Spot'}</span>
+                  </div>
+                  <div class="mx-range-wrap">
+                    <div class="mx-range-track">
+                      <div class="mx-range-dot" style={{ left: `${posPct}%` }} />
+                    </div>
+                    <div class="mx-range-nums num">
+                      <span>{formatPrice(d().low24h, dec)}</span>
+                      <span class="dim">24h range</span>
+                      <span>{formatPrice(d().high24h, dec)}</span>
+                    </div>
+                  </div>
+                  <div class="mx-kv num">
+                    <span class="dim">24h turnover</span>
+                    <span>${formatTurnover(d().turnover24hUsd)}</span>
+                  </div>
+                  <div class="mx-kv num">
+                    <span class="dim">Open Interest</span>
+                    <span>${formatTurnover(d().openInterestUsd)}</span>
+                  </div>
+                  <div class="mx-kv num">
+                    <span class="dim">Index Price</span>
+                    <span>{formatPrice(d().indexPrice, dec)}</span>
+                  </div>
+                  <div class="mx-kv num">
+                    <span class="dim">Basis</span>
+                    <span class={d().basisUsd >= 0 ? 'bull' : 'bear'}>
+                      {d().basisUsd >= 0 ? '+' : ''}{d().basisUsd.toFixed(1)} ({d().basisPct >= 0 ? '+' : ''}{d().basisPct.toFixed(2)}%)
+                    </span>
+                  </div>
+                  <div class="mx-kv num">
+                    <span class="dim">Funding · {formatCountdown(d().nextFundingTime, cdNow())}</span>
+                    <span class={d().fundingRate >= 0 ? 'bull' : 'bear'}>
+                      {d().fundingRate >= 0 ? '+' : ''}{(d().fundingRate * 100).toFixed(4)}%
+                    </span>
+                  </div>
+                  <div class="mx-taker">
+                    <div class="dim">24h taker buy / sell</div>
+                    <div class="mx-taker-bar">
+                      <div class="buy" style={{ width: `${d().takerBuyPct}%` }} />
+                      <div class="sell" style={{ width: `${100 - d().takerBuyPct}%` }} />
+                    </div>
+                    <div class="mx-taker-nums num">
+                      <span class="bull">Buy {d().takerBuyPct.toFixed(1)}%</span>
+                      <span class="dim">${formatTurnover(d().takerBuyUsd)} / ${formatTurnover(d().takerSellUsd)}</span>
+                      <span class="bear">{(100 - d().takerBuyPct).toFixed(1)}% Sell</span>
+                    </div>
+                  </div>
+                </div>
+              </Show>
+            </div>
+          );
+        }}
+      </Show>
       <Show when={drag()}>
         {(d) => (
           <div class="wl-ghost" style={{ left: `${d().x + 12}px`, top: `${d().y - 10}px` }}>

@@ -38,7 +38,62 @@ const STUDIES: Record<string, Described> = {
   flow: { name: 'Net Taker Flow Marks', category: 'Flow and positioning', keywords: 'delta orderflow buyers sellers', about: 'Minutes whose net taker flow ran hard one way, marked where they traded, the dot larger the harder it ran. What counts as hard is the size set per market in the Flow panel, and the server keeps two days of them.' },
   volumedelta: { name: 'Volume Delta', category: 'Flow and positioning', keywords: 'cvd cumulative taker buyers sellers orderflow', about: 'What market buyers took less what market sellers did, in coins, bar by bar or added up. Exact where the exchange reports its buyers, as Binance does. Any other bar is estimated from where it closed in its range, and the legend says how many are.' },
   cvd: { name: 'Cumulative Volume Delta', category: 'Flow and positioning', keywords: 'cvd delta cumulative taker buyers sellers orderflow divergence', about: 'What market buyers took less what market sellers did, added up bar by bar in a pane of its own, as a line or as candles of each bar’s move. It can start again from zero each session, week, month, quarter or year, and carry an EMA of itself. Exact where the exchange reports its buyers, as Binance does; elsewhere, and on the forming bar until it closes, each bar is estimated from where it closed in its range, and the legend says which.' },
-  oi: { name: 'Aggregated Open Interest', category: 'Flow and positioning', keywords: 'oi positioning derivatives perpetuals', about: 'Open interest summed across Binance, Bybit, OKX, Deribit and Hyperliquid perpetuals, stablecoin- and coin-margined. Recorded by the tradoor server.' },
+  oi: { name: 'Aggregated Open Interest', category: 'Flow and positioning', keywords: 'oi positioning derivatives perpetuals', about: 'Open interest summed across Binance, Bybit, OKX, Deribit and Hyperliquid perpetuals, stablecoin- and coin-margined. Recorded by the MyTerminal server.' },
+  liqheat: { name: 'Liquidation Heatmap', category: 'Flow and positioning', keywords: 'liq heatmap clusters aurora lava afterglow', about: 'Leveraged liquidation pools predicted across price levels over time, shaded behind candles with dynamic wall filtering and edge density profile.' },
+  bookheat: { name: 'Liquidity Heatmap (Order Book)', category: 'Flow and positioning', keywords: 'resting book orders depth heatmap', about: 'Historical resting order book liquidity walls over time behind candles, with cumulative right-edge profile and Alt+D inspect matrix.' },
+  gex: { name: 'GEX Levels (Gamma Exposure)', category: 'Levels and structure', keywords: 'gex gamma flip call wall put wall derive deribit options', about: 'Options dealer Call Walls, Put Walls and Gamma Flip solved from Derive and Deribit options open interest and gamma.' },
+  sessiontpo: { name: 'Session TPO Profile', category: 'Levels and structure', keywords: 'tpo market profile session day week month value area point of control poc volume profile delta blocks', about: 'A block profile for each session (a UTC day, week or month) from its first bar to the right, with the session volume or delta profile to the left, and the value area and point of control ruled across. The volume side reads the footprint where the chart holds one for the whole session, and is estimated from the bars where it does not.' },
+  funding: { name: 'Funding Rate', category: 'Flow and positioning', keywords: 'funding perpetual', about: 'Historical perpetual funding rate in percent per settlement interval.' },
+  liq: { name: 'Liquidations History', category: 'Flow and positioning', keywords: 'long short liquidations', about: 'Short liquidations above zero and long liquidations below zero, per bar in USD.' },
+  taker: { name: 'Taker Buy/Sell Value', category: 'Flow and positioning', keywords: 'taker flow net delta usd', about: 'Net aggressive taker buy minus sell dollar volume per bar.' },
+  ls: { name: 'Long/Short Ratio', category: 'Flow and positioning', keywords: 'ls ratio sentiment accounts', about: 'Aggregated long/short account ratio across derivatives venues.' },
+  fng: { name: 'Crypto Fear & Greed Index', category: 'Flow and positioning', keywords: 'sentiment fear greed', about: 'Market sentiment index bounded 0–100.' },
+  premium: { name: 'Coinbase Premium Index', category: 'Flow and positioning', keywords: 'coinbase spot premium', about: 'Price spread between Coinbase USD spot and Binance USDT.' },
+  futspot: { name: 'Futures / Spot Volume Ratio', category: 'Flow and positioning', keywords: 'futures spot volume compare', about: 'Ratio of aggregated perpetual futures volume against spot market volume.' },
+  futcvd: { name: 'Aggregated Futures CVD', category: 'Flow and positioning', keywords: 'futures cvd aggregated', about: 'Cumulative volume delta summed across 11 major derivatives exchanges.' },
+  spotcvd: { name: 'Aggregated Spot CVD', category: 'Flow and positioning', keywords: 'spot cvd aggregated coinbase binance okx', about: 'Cumulative volume delta summed across major spot exchanges.' },
+  obdepth: { name: 'Order Book Depth (1%)', category: 'Flow and positioning', keywords: 'order book depth bid ask hundredth liquidity', about: 'Resting bid and ask depth within 1% of mid price.' },
+  obdepthdelta: { name: 'Order Book Depth Delta', category: 'Flow and positioning', keywords: 'order book depth delta imbalance', about: 'Net bid minus ask depth within 1% of mid price.' },
+  obdepthratio: { name: 'Order Book Depth Ratio', category: 'Flow and positioning', keywords: 'order book depth ratio', about: 'Ratio of resting bid depth to ask depth within 1%.' },
+  takerqty: { name: 'Active Buy/Sell Volume', category: 'Flow and positioning', keywords: 'active taker buy sell volume quantity coins', about: 'Net aggressive taker buy minus sell quantity in coins per bar.' },
+  takercount: { name: 'Active Buy/Sell Trades', category: 'Flow and positioning', keywords: 'active taker buy sell trades count', about: 'Net aggressive taker buy minus sell trade count per bar.' },
+  aggfuttaker: { name: 'Aggregated Futures Taker Delta', category: 'Flow and positioning', keywords: 'aggregated futures taker buy sell volume usd', about: 'Net taker buy minus sell USD volume across major futures venues.' },
+  aggspottaker: { name: 'Aggregated Spot Taker Delta', category: 'Flow and positioning', keywords: 'aggregated spot taker buy sell volume usd', about: 'Net taker buy minus sell USD volume across major spot venues.' },
+  aggfutvol: { name: 'Aggregated Futures Volume', category: 'Flow and positioning', keywords: 'aggregated futures volume total usd', about: 'Total taker USD volume across major derivatives venues.' },
+  aggspotvol: { name: 'Aggregated Spot Volume', category: 'Flow and positioning', keywords: 'aggregated spot volume total usd', about: 'Total taker USD volume across major spot venues.' },
+  aggspotdepth: { name: 'Aggregated Spot Bid & Ask', category: 'Flow and positioning', keywords: 'aggregated spot bid ask depth', about: 'Aggregated resting spot bid and ask depth within 1%.' },
+  aggspotdepthdelta: { name: 'Aggregated Spot Depth Delta', category: 'Flow and positioning', keywords: 'aggregated spot depth delta', about: 'Net aggregated spot bid minus ask depth within 1%.' },
+  aggspotdepthratio: { name: 'Aggregated Spot Depth Ratio', category: 'Flow and positioning', keywords: 'aggregated spot depth ratio', about: 'Ratio of aggregated spot bid depth to ask depth.' },
+  aggfutdepth: { name: 'Aggregated Futures Bid & Ask', category: 'Flow and positioning', keywords: 'aggregated futures bid ask depth', about: 'Aggregated resting futures bid and ask depth within 1%.' },
+  aggfutdepthdelta: { name: 'Aggregated Futures Depth Delta', category: 'Flow and positioning', keywords: 'aggregated futures depth delta', about: 'Net aggregated futures bid minus ask depth within 1%.' },
+  aggfutdepthratio: { name: 'Aggregated Futures Depth Ratio', category: 'Flow and positioning', keywords: 'aggregated futures depth ratio', about: 'Ratio of aggregated futures bid depth to ask depth.' },
+  whale1: { name: 'Whale Activity 1', category: 'Flow and positioning', keywords: 'whale index 1 large flow', about: 'Large-account net directional flow index (tier 1).' },
+  whale2: { name: 'Whale Activity 2', category: 'Flow and positioning', keywords: 'whale index 2 large flow', about: 'Large-account net directional flow index (tier 2).' },
+  whale3: { name: 'Whale Activity 3', category: 'Flow and positioning', keywords: 'whale index 3 large flow', about: 'Large-account net directional flow index (tier 3).' },
+  whale4: { name: 'Whale Activity 4', category: 'Flow and positioning', keywords: 'whale index 4 large flow', about: 'Large-account net directional flow index (tier 4).' },
+  oidelta: { name: 'Open Interest Delta', category: 'Flow and positioning', keywords: 'oi delta open interest change', about: 'Net change in open interest per bar.' },
+  oium: { name: 'USDT-M Aggregated OI', category: 'Flow and positioning', keywords: 'usdt open interest aggregated', about: 'Aggregated USDT-margined perpetual open interest.' },
+  oicm: { name: 'Coin-M Aggregated OI', category: 'Flow and positioning', keywords: 'coin open interest aggregated', about: 'Aggregated coin-margined perpetual open interest.' },
+  oiagg: { name: 'Coin Aggregated OI', category: 'Flow and positioning', keywords: 'coin aggregated open interest', about: 'Total coin-denominated aggregated open interest across venues.' },
+  cmebtcoi: { name: 'CME BTC Futures OI', category: 'Flow and positioning', keywords: 'cme btc open interest institutional', about: 'CME Bitcoin futures open interest.' },
+  cmeethoi: { name: 'CME ETH Futures OI', category: 'Flow and positioning', keywords: 'cme eth open interest institutional', about: 'CME Ethereum futures open interest.' },
+  oimc: { name: 'OI / Market Cap Ratio', category: 'Flow and positioning', keywords: 'oi market cap ratio leverage', about: 'Ratio of open interest to coin market capitalization.' },
+  pfr: { name: 'Predicted Funding Rate', category: 'Flow and positioning', keywords: 'predicted funding rate perpetual', about: 'Estimated next settlement perpetual funding rate (%).' },
+  avgfr: { name: 'OI-Weighted Funding Rate', category: 'Flow and positioning', keywords: 'oi weighted funding rate', about: 'Open-interest weighted average funding rate across venues (%).' },
+  lsacc: { name: 'Long/Short Account Ratio', category: 'Flow and positioning', keywords: 'long short account ratio', about: 'Ratio of net long to short trader accounts.' },
+  lstoppos: { name: 'Top Trader Position Ratio', category: 'Flow and positioning', keywords: 'top trader position ratio whales', about: 'Long/short position ratio among top traders.' },
+  lstopacc: { name: 'Top Trader Account Ratio', category: 'Flow and positioning', keywords: 'top trader account ratio whales', about: 'Long/short account ratio among top traders.' },
+  netlong: { name: 'Net Long Positions', category: 'Flow and positioning', keywords: 'net long positions flow', about: 'Cumulative net long positioning delta.' },
+  netshort: { name: 'Net Short Positions', category: 'Flow and positioning', keywords: 'net short positions flow', about: 'Cumulative net short positioning delta.' },
+  liqcoin: { name: 'Coin Liquidations', category: 'Flow and positioning', keywords: 'coin liquidations aggregated', about: 'Aggregated long and short liquidations for the coin.' },
+  liqum: { name: 'USDT-M Aggregated Liquidations', category: 'Flow and positioning', keywords: 'usdt liquidations aggregated', about: 'Aggregated USDT-margined futures liquidations.' },
+  liqcm: { name: 'Coin-M Aggregated Liquidations', category: 'Flow and positioning', keywords: 'coin liquidations aggregated', about: 'Aggregated coin-margined futures liquidations.' },
+  indexprice: { name: 'Index Price', category: 'Flow and positioning', keywords: 'spot index price benchmark', about: 'Composite spot index price across major exchanges.' },
+  basis: { name: 'Basis (Futures - Spot)', category: 'Flow and positioning', keywords: 'basis spread futures spot', about: 'Price spread between perpetual futures and spot index.' },
+  marketcap: { name: 'Market Cap', category: 'Flow and positioning', keywords: 'market cap circulating capitalization', about: 'Historical circulating market capitalization.' },
+  premiumidx: { name: 'Premium Index', category: 'Flow and positioning', keywords: 'premium index perpetual', about: 'Perpetual contract premium index relative to spot.' },
+  marginrate: { name: 'Borrow Yearly Interest Rate', category: 'Flow and positioning', keywords: 'margin borrow interest rate apr', about: 'Annualized margin borrow interest rate (%).' },
+  grayscaleoi: { name: 'Grayscale Holdings', category: 'Flow and positioning', keywords: 'grayscale trust holdings', about: 'Historical Grayscale trust holdings.' },
   sessions: { name: 'Trading Sessions', category: 'Time and cycles', keywords: 'asia london new york ny killzone range', about: 'Each day’s Asia, London and New York sessions boxed from high to low, with London and New York following their summer time. Needs bars of an hour or less.' },
   moon: { name: 'Moon Phases', category: 'Time and cycles', keywords: 'full new lunar', about: 'A disc over the bar a full moon falls in, a ring under the bar a new moon does.' },
 };
@@ -287,10 +342,77 @@ const PARAMS: Record<string, Record<string, ParamUi>> = {
     measure: { label: 'Measure', options: ['Coins', 'USD'] },
     view: { label: 'View', options: ['Candles', 'Line'] },
   },
+  liqheat: {
+    palette: { label: 'Palette', options: ['Aurora', 'Lava', 'Afterglow', 'Classic', 'Cool', 'Flame', 'Grayscale', 'Viridis', 'Deep Blue', 'Ocean', 'Spectrum', 'Ink'] },
+    opacity: { label: 'Opacity (%)' },
+    threshold: { label: 'Hide cells under (% of the strongest)' },
+    profile: { label: 'Edge profile', options: ['Off', 'On'] },
+    model: { label: 'Model', options: ['Model 1', 'Model 2', 'Model 3'] },
+    ceiling: { label: 'Full colour at (% of the strongest)' },
+    lens: { label: 'Lens', options: ['Heat', 'Bands', 'Blocks', 'Walls', 'Levels'] },
+    show: { label: 'Show', options: ['Both', 'Heatmap', 'Liquidation map'] },
+    keyLevels: { label: 'Key levels', toggle: true },
+    screenRange: { label: 'Screen range only', toggle: true },
+    cellValues: { label: 'Cell values', toggle: true },
+    magnifier: { label: 'Magnifier', toggle: true },
+    magnifierSize: { label: 'Magnifier size', options: ['Small', 'Medium', 'Large', 'Extra large'] },
+    values: { label: 'Values', toggle: true },
+  },
+  bookheat: {
+    palette: { label: 'Appearance', options: ['Aurora', 'Lava', 'Afterglow', 'Classic', 'Cool', 'Flame', 'Grayscale', 'Viridis', 'Deep Blue', 'Ocean', 'Spectrum', 'Ink', 'Heat', 'Emerald', 'Orchid', 'Polar', 'Coral', 'Circuit', 'High contrast'] },
+    opacity: { label: 'Opacity (%)' },
+    threshold: { label: 'Threshold (%)' },
+    profile: { label: 'Edge profile', options: ['Off', 'On'] },
+    walls: { label: 'Wall tags', options: ['Off', 'On'] },
+    wallRange: { label: 'Wall range (± % of price)' },
+    ceiling: { label: 'Ceiling (%)' },
+    show: { label: 'Show', options: ['Both', 'Heatmap', 'Profile'] },
+    exchanges: { label: 'Exchanges', options: ['Single', 'Aggregated'] },
+    unit: { label: 'Unit', options: ['USD', 'COIN'] },
+    screenRange: { label: 'Screen range only', toggle: true },
+    style3d: { label: 'Style', options: ['Classic', '3D'] },
+    cellValues: { label: 'Cell values', toggle: true },
+    magnifier: { label: 'Magnifier', toggle: true },
+    magnifierSize: { label: 'Magnifier size', options: ['Small', 'Medium', 'Large', 'Extra large'] },
+    values: { label: 'Values', toggle: true },
+  },
+  sessiontpo: {
+    period: { label: 'Session period', options: ['Day', 'Week', 'Month'] },
+    sessions: { label: 'Sessions shown' },
+    rowTicks: { label: 'Row height (ticks, 0 = automatic)' },
+    rowsTarget: { label: 'Target rows per session (automatic)' },
+    valueArea: { label: 'Value area (%)' },
+    block: { label: 'TPO block', options: ['Chart bar', '1 minute', '5 minutes', '15 minutes', '30 minutes', '1 hour', '4 hours'], hint: 'A block longer than the chart bar needs the bars to divide into it evenly; otherwise the chart bar is used' },
+    blockColour: { label: 'Block colour', options: ['Value area', 'Period gradient'] },
+    lines: { label: 'TPOC / TVAH / TVAL lines', toggle: true },
+    reach: { label: 'Line reach', options: ['To the end of the session', 'Until price returns', 'Blocks only'] },
+    side: { label: 'Side profile', options: ['Off', 'Volume', 'Delta'] },
+    source: { label: 'Side profile source', options: ['Footprint, where it spans the session', 'Estimated from the bars'] },
+    sideWidth: { label: 'Side profile width (% of a session)' },
+    sideLines: { label: 'VPOC / VVAH / VVAL lines', toggle: true },
+    sideReach: { label: 'Extend the side lines to the right', toggle: true },
+    labels: { label: 'Line labels', toggle: true },
+    gap: { label: 'Gap between blocks', toggle: true },
+    opacity: { label: 'Opacity (%)' },
+    tooltip: { label: 'Hover card', toggle: true },
+  },
+  gex: {
+    source: { label: 'Sources', options: ['Gabungan', 'Derive', 'Deribit', 'Derive + Deribit', 'Derive + Gabungan', 'Deribit + Gabungan', 'Semua', 'Mati'] },
+    calls: { label: 'Call walls' },
+    puts: { label: 'Put walls' },
+    show: { label: 'Tampilkan', bits: ['Call Wall', 'GEX Flip', 'Put Wall'] },
+    label: { label: 'Label', options: ['Penuh (Call Wall 1 · Derive)', 'Ringkas (CW1 · DRV)'] },
+    width: { label: 'Tebal garis' },
+    asset: { label: 'Aset', options: ['Otomatis', 'BTC', 'ETH', 'HYPE', 'SOL', 'ZEC', 'AVAX', 'XRP', 'XAUT', 'LIT', 'VVV', 'PUMP1K', 'PUMP'] },
+    maxDist: { label: 'Filter jarak maks (%)' },
+  },
 };
 
 /** The order a study's inputs are asked for in, where not their own. */
-const PARAM_ORDER: Record<string, readonly number[]> = { vwap: [7, 0, 4, 5, 6, 1, 2, 3, 8, 9] };
+const PARAM_ORDER: Record<string, readonly number[]> = {
+  vwap: [7, 0, 4, 5, 6, 1, 2, 3, 8, 9],
+  bookheat: [8, 9, 0, 1, 2, 6, 10, 7, 3, 11, 15, 12, 13, 14, 4, 5],
+};
 export const paramOrder = (kind: string, count: number): readonly number[] => PARAM_ORDER[kind]?.filter((i) => i < count) ?? [...Array(count).keys()];
 
 const titled = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
@@ -309,11 +431,11 @@ const KEY_LEVEL_NUMBERS: readonly NumberInput[] = [
 
 export const studyNumbers = (kind: string): readonly NumberInput[] => (kind === 'rsi' || kind === 'stochrsi' ? PANE_GUIDES : kind === 'keylevels' ? KEY_LEVEL_NUMBERS : []);
 /** The owners besides a study's own that its settings change. */
-export const otherOwners = (kind: string): readonly string[] => (kind === 'rsi' || kind === 'stochrsi' ? ['pct'] : []);
+export const otherOwners = (kind: string): readonly string[] => (kind === 'rsi' || kind === 'stochrsi' ? ['pct'] : kind === 'gex' ? ['gex'] : kind === 'sessiontpo' ? ['sessiontpo'] : []);
 
 /** Written under the inputs, where the description does not say it. */
 export const NOTES: Record<string, string> = {
-  oi: 'Recorded by the tradoor server every 15 seconds. Binance and Bybit are backfilled for the last month and OKX for five days. Before a venue’s own record begins, it is estimated at the share it held when it began.',
+  oi: 'Recorded by the MyTerminal server every 15 seconds. Binance and Bybit are backfilled for the last month and OKX for five days. Before a venue’s own record begins, it is estimated at the share it held when it began.',
 };
 
 // ---------------------------------------------------------------- styles
@@ -363,6 +485,28 @@ export function studyPlots(id: string, lines: readonly StudyLine[]): StylePlot[]
     out.splice(at < 0 ? out.length : at, 0, ...fills.filter(([n]) => out.some((p) => p.key === `upper${n}`)).map(([n, label, color]): StylePlot => ({ key: `fill${n}`, label, color, noWidth: true })));
   }
   if (kind === 'bb' || kind === 'keltner') out.push({ key: 'fill', label: 'Background', color: '#2196f31a', noWidth: true });
+  if (kind === 'gex') {
+    out.push(
+      { owner: 'gex', key: 'call', label: 'Call Wall', color: '#f97316', noWidth: true, noPattern: true },
+      { owner: 'gex', key: 'flip', label: 'GEX Flip', color: '#14b8a6', noWidth: true, noPattern: true },
+      { owner: 'gex', key: 'put', label: 'Put Wall', color: '#2dd4bf', noWidth: true, noPattern: true },
+    );
+  }
+  if (kind === 'sessiontpo') {
+    out.push(
+      { owner: 'sessiontpo', key: 'va', label: 'Blocks inside the value area', color: '#cf5b26', noWidth: true, noPattern: true },
+      { owner: 'sessiontpo', key: 'out', label: 'Blocks outside the value area', color: '#ccb638', noWidth: true, noPattern: true },
+      { owner: 'sessiontpo', key: 'poc', label: 'Point-of-control row', color: '#c0c0c0', noWidth: true, noPattern: true },
+      { owner: 'sessiontpo', key: 'sideva', label: 'Side profile inside the value area', color: '#e5e5e5', noWidth: true, noPattern: true },
+      { owner: 'sessiontpo', key: 'sideout', label: 'Side profile outside the value area', color: '#606060', noWidth: true, noPattern: true },
+      { owner: 'sessiontpo', key: 'up', label: 'Delta, buying', color: '#74ff79', noWidth: true, noPattern: true },
+      { owner: 'sessiontpo', key: 'down', label: 'Delta, selling', color: '#8f4ffe', noWidth: true, noPattern: true },
+      { owner: 'sessiontpo', key: 'tpoc', label: 'Point-of-control line', color: '#e5484d', noWidth: true, noPattern: true },
+      { owner: 'sessiontpo', key: 'tva', label: 'Value area lines', color: '#9f9fa8', noWidth: true, noPattern: true },
+      { owner: 'sessiontpo', key: 'vpoc', label: 'Side point-of-control line', color: '#d7c350', noWidth: true, noPattern: true },
+      { owner: 'sessiontpo', key: 'vva', label: 'Side value area lines', color: '#d7c350', noWidth: true, noPattern: true },
+    );
+  }
   if (kind === 'ichimoku') out.push({ key: 'cloudUp', label: 'Cloud, A above B', color: '#43a04733', noWidth: true }, { key: 'cloudDown', label: 'Cloud, A below B', color: '#f4433633', noWidth: true });
   if (kind === 'sessions') out.push({ key: 'asia', label: 'Asia', color: '#e3cd2a', noWidth: true }, { key: 'london', label: 'London', color: '#c8202e', noWidth: true }, { key: 'ny', label: 'New York', color: '#2f5bd8', noWidth: true });
   if (kind === 'moon') out.push({ key: 'full', label: 'Full moon', color: '#f5efc8', noWidth: true }, { key: 'new', label: 'New moon', color: '#9aa0a6', noWidth: true });

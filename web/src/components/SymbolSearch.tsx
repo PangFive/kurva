@@ -89,10 +89,26 @@ export function SymbolSearch(props: {
   const picked = () => LIVE_EXCHANGES.find((x) => x.id === exchange());
   /** The rows drawn: a page or more of every match. */
   const visible = createMemo(() => rows().slice(0, shown()));
-  const more = () => rows().length > shown();
-  const onScroll = () => {
-    if (more() && list.scrollTop + list.clientHeight > list.scrollHeight - 400) setShown((s) => s + PAGE);
-  };
+  const coins = createMemo(() => {
+    const map = new Map<string, { base: string; name: string; price?: number | null; decimals?: number | null; pct?: number | null; markets: Product[] }>();
+    for (const p of rows()) {
+      const b = p.base || symbolOf(p.market);
+      let entry = map.get(b);
+      if (!entry) {
+        entry = { base: b, name: p.name ?? b, price: p.lastPrice, decimals: p.priceDecimals, pct: p.changePct, markets: [] };
+        map.set(b, entry);
+      }
+      entry.markets.push(p);
+    }
+    return [...map.values()];
+  });
+  const [selectedCoin, setSelectedCoin] = createSignal<string | null>(null);
+  const activeCoin = createMemo(() => {
+    const listCoins = coins();
+    const curCoin = selectedCoin();
+    if (curCoin && listCoins.some((c) => c.base === curCoin)) return listCoins.find((c) => c.base === curCoin)!;
+    return listCoins[0] ?? null;
+  });
   /** The ratio the query spells, first in the list when there is one. */
   const pair = createMemo(() => (props.ratios ? ratio(products(), query()) : null));
   const first = () => (pair() ? 1 : 0);
@@ -100,10 +116,18 @@ export function SymbolSearch(props: {
     const q = query().trim();
     return (props.ratios ? isChartMarket(q) : isMarket(q)) ? q : null;
   };
+  const rightRows = createMemo(() => {
+    if (pair() || query().trim()) return visible();
+    return activeCoin()?.markets ?? visible();
+  });
+  const more = () => rows().length > shown();
+  const onScroll = () => {
+    if (more() && list.scrollTop + list.clientHeight > list.scrollHeight - 400) setShown((s) => s + PAGE);
+  };
   const pick = (i: number) => {
     const p = pair();
     if (p && i === 0) return ratioOf(p[0].market, p[1].market);
-    return rows()[i - first()]?.market ?? null;
+    return rightRows()[i - first()]?.market ?? null;
   };
 
   let input!: HTMLInputElement;
@@ -241,59 +265,85 @@ export function SymbolSearch(props: {
             </For>
           </div>
         </Show>
-        <div ref={list} class="list" onScroll={onScroll}>
-          <Show when={markets.state !== 'errored'} fallback={<div class="empty warn">{tl('▲ The market list is unavailable:')} {errorText(markets.error)}. A market typed as venue:SYMBOL — binance-perp:BTCUSDT — still opens with Enter.</div>}>
-            <Show when={markets.state === 'ready'} fallback={<div class="empty">{tl('Loading markets from every venue…')}</div>}>
-              <Show when={pair()}>
-                {(p) => (
-                  <div class="row ratio" classList={{ cur: cursor() === 0 }} data-cur={cursor() === 0 ? '' : undefined} onMouseMove={() => setCursor(0)} onClick={() => props.onSelect(ratioOf(p()[0].market, p()[1].market))}>
-                    <span class="sym">
-                      {p()[0].symbol} / {p()[1].symbol}
+        <div class="ss-cols" style={{ display: 'grid', 'grid-template-columns': '240px 1fr', flex: '1 1 auto', 'min-height': 0, 'border-top': '1px solid var(--border)' }}>
+          <div class="list" style={{ 'border-right': '1px solid var(--border)', 'overflow-y': 'auto' }}>
+            <Show when={markets.state === 'ready'}>
+              <For each={coins().slice(0, 120)}>
+                {(c) => (
+                  <div
+                    class="row"
+                    classList={{ cur: activeCoin()?.base === c.base }}
+                    onClick={() => {
+                      setSelectedCoin(c.base);
+                      setCursor(0);
+                    }}
+                  >
+                    <span class="sym">{c.base}</span>
+                    <span class="dim grow" style={{ 'font-size': '11px', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+                      {c.name}
                     </span>
-                    <span class="dim grow">
-                      {venueLabel(p()[0].market)} / {venueLabel(p()[1].market)}
+                    <span class="num" classList={{ bull: (c.pct ?? 0) > 0, bear: (c.pct ?? 0) < 0 }} style={{ 'font-size': '11px' }}>
+                      {formatPct(c.pct)}
                     </span>
-                    <span class="venue" style={{ 'min-width': '84px' }}>
-                      <ExchangeLogo exchange={exchangeOfVenue(p()[0].venue)} size={13} />
-                      <span class="dim">/</span>
-                      <ExchangeLogo exchange={exchangeOfVenue(p()[1].venue)} size={13} />
-                    </span>
-                    <span class="badge">RATIO</span>
-                    <span class="col num muted">{formatPrice(lastRatio(p()), priceDecimals(lastRatio(p()) ?? 0))}</span>
-                    <span class="col s" />
-                    <span class="col s" />
                   </div>
                 )}
-              </Show>
-              <Show when={rows().length > 0 || pair()} fallback={<div class="empty">{tl('Nothing matches “')}{query()}”.</div>}>
-                <For each={visible()}>
-                  {(p, i) => (
-                    <div class="row" classList={{ cur: i() + first() === cursor() }} data-cur={i() + first() === cursor() ? '' : undefined} onMouseMove={() => setCursor(i() + first())} onClick={() => props.onSelect(p.market)}>
-                      <span class="sym">{symbolOf(p.market)}</span>
+              </For>
+            </Show>
+          </div>
+          <div ref={list} class="list" onScroll={onScroll} style={{ 'overflow-y': 'auto' }}>
+            <Show when={markets.state !== 'errored'} fallback={<div class="empty warn">{tl('▲ The market list is unavailable:')} {errorText(markets.error)}. A market typed as venue:SYMBOL — binance-perp:BTCUSDT — still opens with Enter.</div>}>
+              <Show when={markets.state === 'ready'} fallback={<div class="empty">{tl('Loading markets from every venue…')}</div>}>
+                <Show when={pair()}>
+                  {(p) => (
+                    <div class="row ratio" classList={{ cur: cursor() === 0 }} data-cur={cursor() === 0 ? '' : undefined} onMouseMove={() => setCursor(0)} onClick={() => props.onSelect(ratioOf(p()[0].market, p()[1].market))}>
+                      <span class="sym">
+                        {p()[0].symbol} / {p()[1].symbol}
+                      </span>
                       <span class="dim grow">
-                        {p.name ?? `${p.base}/${p.quote}`}
-                        <Show when={p.market === props.current}>
-                          <span class="primary"> {tl('· on screen')}</span>
-                        </Show>
+                        {venueLabel(p()[0].market)} / {venueLabel(p()[1].market)}
                       </span>
                       <span class="venue" style={{ 'min-width': '84px' }}>
-                        <ExchangeLogo exchange={exchangeOfVenue(p.venue)} size={13} />
-                        <span class="venue-name">{exchangeOfVenue(p.venue).name}</span>
+                        <ExchangeLogo exchange={exchangeOfVenue(p()[0].venue)} size={13} />
+                        <span class="dim">/</span>
+                        <ExchangeLogo exchange={exchangeOfVenue(p()[1].venue)} size={13} />
                       </span>
-                      <span class="badge" classList={{ bull: p.kind === 'perp' }}>
-                        {p.kind.toUpperCase()}
-                      </span>
-                      <span class="col num muted">{formatPrice(p.lastPrice, p.priceDecimals ?? priceDecimals(p.lastPrice))}</span>
-                      <span class="col s num" classList={{ bull: (p.changePct ?? 0) > 0, bear: (p.changePct ?? 0) < 0 }}>
-                        {formatPct(p.changePct)}
-                      </span>
-                      <span class="col s num dim">{formatTurnover(p.quoteVolume24h)}</span>
+                      <span class="badge">RATIO</span>
+                      <span class="col num muted">{formatPrice(lastRatio(p()), priceDecimals(lastRatio(p()) ?? 0))}</span>
+                      <span class="col s" />
+                      <span class="col s" />
                     </div>
                   )}
-                </For>
+                </Show>
+                <Show when={rightRows().length > 0 || pair()} fallback={<div class="empty">{tl('Nothing matches “')}{query()}”.</div>}>
+                  <For each={rightRows()}>
+                    {(p, i) => (
+                      <div class="row" classList={{ cur: i() + first() === cursor() }} data-cur={i() + first() === cursor() ? '' : undefined} onMouseMove={() => setCursor(i() + first())} onClick={() => props.onSelect(p.market)}>
+                        <span class="sym">{symbolOf(p.market)}</span>
+                        <span class="dim grow">
+                          {p.name ?? `${p.base}/${p.quote}`}
+                          <Show when={p.market === props.current}>
+                            <span class="primary"> {tl('· on screen')}</span>
+                          </Show>
+                        </span>
+                        <span class="venue" style={{ 'min-width': '84px' }}>
+                          <ExchangeLogo exchange={exchangeOfVenue(p.venue)} size={13} />
+                          <span class="venue-name">{exchangeOfVenue(p.venue).name}</span>
+                        </span>
+                        <span class="badge" classList={{ bull: p.kind === 'perp' }}>
+                          {p.kind.toUpperCase()}
+                        </span>
+                        <span class="col num muted">{formatPrice(p.lastPrice, p.priceDecimals ?? priceDecimals(p.lastPrice))}</span>
+                        <span class="col s num" classList={{ bull: (p.changePct ?? 0) > 0, bear: (p.changePct ?? 0) < 0 }}>
+                          {formatPct(p.changePct)}
+                        </span>
+                        <span class="col s num dim">{formatTurnover(p.quoteVolume24h)}</span>
+                      </div>
+                    )}
+                  </For>
+                </Show>
               </Show>
             </Show>
-          </Show>
+          </div>
         </div>
         <footer>
           <span>

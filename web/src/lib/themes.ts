@@ -23,11 +23,63 @@ const TV_STUDIES = { study0: '#2962FF', study1: '#9C27B0', study2: '#FF9800', st
 const PASTEL_STUDIES = { study0: '#5B7DB1', study1: '#A78BCB', study2: '#E0A458', study3: '#6CB4A8', study4: '#D98BA3', study5: '#8FBF7A' };
 
 export const THEMES: readonly ThemePreset[] = [
-  { id: 'tradoor-dark', name: 'tradoor dark', note: 'The terminal as it comes: lime on near-black', colors: {} },
+  { id: 'tradoor-dark', name: 'Matte Dark', note: 'Default · #0e0e10 canvas, lime/white candles + FRVP', colors: {} },
+  {
+    id: 'matte-grey',
+    name: 'Matte Grey',
+    note: 'Grey mode: #1f2126 canvas, #24272d dock',
+    colors: {
+      background: '#1f2126', border: '#31343c', text: '#b3b6bf', crosshair: '#9498a2', labelBackground: '#363a43',
+      bull: '#00ff0a', bear: '#ffffff', ribbonFast: '#22b07d', ribbonSlow: '#e5484d', ema200: '#ff9800',
+      tpo: '#cf5b26', tpoOutside: '#ccb638', tpoPoc: '#e5484d',
+      drawing: '#8fa0ff', drawingSelected: '#b3bfff',
+      study0: '#8fa0ff', study1: '#ff9800', study2: '#b39ddb', study3: '#22b07d', study4: '#fdd835', study5: '#e5484d',
+      'ui.primary': '#8fa0ff', 'ui.bg': '#1f2126', 'ui.surface': '#24272d', 'ui.border': '#31343c', 'ui.text': '#ededf0', 'ui.bull': '#22b07d', 'ui.bear': '#e5484d',
+    },
+  },
+  {
+    id: 'matte-light',
+    name: 'Matte Light',
+    note: 'Light mode: #ffffff canvas, #f5f6f8 dock',
+    colors: {
+      background: '#ffffff', border: '#e3e6eb', text: '#4a4f5a', crosshair: '#7d8390', labelBackground: '#eef0f4',
+      bull: '#00c805', bear: '#e5484d', ribbonFast: '#11875c', ribbonSlow: '#d93036', ema200: '#d98200',
+      tpo: '#cf5b26', tpoOutside: '#ccb638', tpoPoc: '#e5484d',
+      drawing: '#3b6ef5', drawingSelected: '#6b9bff', ...TV_STUDIES,
+      'ui.primary': '#3b6ef5', 'ui.bg': '#f5f6f8', 'ui.surface': '#ffffff', 'ui.border': '#e3e6eb', 'ui.text': '#181a20', 'ui.bull': '#11875c', 'ui.bear': '#d93036',
+      'ui.scheme': 'light',
+    },
+  },
+  {
+    id: 'matte-beige',
+    name: 'Matte Beige',
+    note: 'Warm paper mode: #fbf6ea canvas, teal accent',
+    colors: {
+      background: '#fbf6ea', border: '#e9dfc9', text: '#5a554a', crosshair: '#706a5e', labelBackground: '#e9dfc9',
+      bull: '#00ff0a', bear: '#ffffff', ribbonFast: '#11875c', ribbonSlow: '#d93036', ema200: '#d98200',
+      tpo: '#cf5b26', tpoOutside: '#ccb638', tpoPoc: '#e5484d',
+      drawing: '#2f7d7a', drawingSelected: '#4ea39f', ...TV_STUDIES,
+      'ui.primary': '#2f7d7a', 'ui.bg': '#fbf6ea', 'ui.surface': '#fdf9ef', 'ui.border': '#e9dfc9', 'ui.text': '#2b2a26', 'ui.bull': '#11875c', 'ui.bear': '#d93036',
+      'ui.scheme': 'light',
+    },
+  },
+  {
+    id: 'tradoor-classic',
+    name: 'MyTerminal Classic',
+    note: 'Original MyTerminal palette: lime on near-black',
+    colors: {
+      background: '#0f0f0f', border: '#232823', text: '#7c847d', crosshair: '#7c847d', labelBackground: '#2a2f2a',
+      bull: '#a4c588', bear: '#d97161', ribbonFast: '#aafd35', ribbonSlow: '#ff293a', ema200: '#ffb03a',
+      tpo: '#5f9f3a', tpoOutside: '#858c86', tpoPoc: '#e6f5d3',
+      drawing: '#ff5fd2', drawingSelected: '#ffa8e6',
+      study0: '#7fb2ff', study1: '#c58fff', study2: '#ffd166', study3: '#4ecdc4', study4: '#ff8fab', study5: '#9ae66e',
+      'ui.primary': '#aafd35', 'ui.bg': '#070907', 'ui.surface': '#0d100e', 'ui.border': '#232823', 'ui.text': '#dfe6e0', 'ui.bull': '#aafd35', 'ui.bear': '#ff4d5f',
+    },
+  },
   {
     id: 'canvas',
     name: 'Canvas',
-    note: "TradingView's own dark: navy, teal and red",
+    note: 'Navy canvas with teal and red candles',
     colors: {
       background: '#131722', border: '#20242F', text: '#B2B5BE', crosshair: '#9598A1', labelBackground: '#2A2E39',
       bull: '#089981', bear: '#F23645', ribbonFast: '#089981', ribbonSlow: '#F23645', ema200: '#F7A21B',

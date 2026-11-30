@@ -37,7 +37,7 @@ const LINE_KINDS = new Set(['trendline', 'ray', 'horizontal', 'vertical', 'cross
 /** Closed shapes: a border and a background, as a zone has. */
 /** Marks drawn in one colour. */
 const MARK_KINDS = new Set(['barspattern', 'marker', 'markup', 'markdown', 'pricelabel', 'pricenote', 'pin', 'flag']);
-const SHAPE_KINDS = new Set(['rotrect', 'disk', 'ellipse', 'triangle', 'regression', 'flat', 'disjoint', 'pitchfork', 'schiff', 'mschiff', 'gannbox', 'vprofile']);
+const SHAPE_KINDS = new Set(['rotrect', 'disk', 'ellipse', 'triangle', 'regression', 'flat', 'disjoint', 'pitchfork', 'schiff', 'mschiff', 'gannbox']);
 
 export function DrawingSettings(props: {
   drawing: Drawing;
@@ -287,6 +287,79 @@ export function DrawingSettings(props: {
             <Row label="Color">
               <ColorField value={str('color', kind === 'markup' ? '#26a69a' : kind === 'markdown' ? '#ef5350' : '#2962ff')} onChange={(v) => set('color', v)} />
             </Row>
+          </Show>
+          <Show when={kind === 'vprofile'}>
+            <div class="dsection">{tl('General')}</div>
+            <Row label="Profile type">
+              <select class="dinput" value={str('vpType', 'delta_vol')} onChange={(e) => set('vpType', e.currentTarget.value)}>
+                <option value="delta_vol">{tl('Delta and total vol')}</option>
+                <option value="volume">{tl('Total volume')}</option>
+                <option value="delta">{tl('Delta')}</option>
+                <option value="bid_ask">{tl('Bid / Ask')}</option>
+              </select>
+            </Row>
+            <Row label="Grouping">
+              <select class="dinput" value={str('vpGrouping', 'auto')} onChange={(e) => set('vpGrouping', e.currentTarget.value)}>
+                <option value="auto">{tl('Automatic')}</option>
+                <option value="manual">{tl('Manual (Ticks)')}</option>
+              </select>
+            </Row>
+            <Show
+              when={str('vpGrouping', 'auto') === 'manual'}
+              fallback={
+                <Row label="Auto rows">
+                  <input class="dinput num" type="number" min="15" max="200" step="5" value={num('vpRows', 70)} onChange={(e) => set('vpRows', Number(e.currentTarget.value) || 70)} />
+                </Row>
+              }
+            >
+              <Row label="Manual ticks">
+                <input class="dinput num" type="number" min="1" max="50000" step="10" value={num('vpTicks', 100)} onChange={(e) => set('vpTicks', Math.max(1, Math.round(Number(e.currentTarget.value) || 100)))} />
+              </Row>
+            </Show>
+            <div class="dsection">{tl('Visual appearance')}</div>
+            <Row label="Volume width %">
+              <input class="dinput num" type="number" min="10" max="80" step="5" value={num('vpWidth', 35)} onChange={(e) => set('vpWidth', Number(e.currentTarget.value) || 35)} />
+            </Row>
+            <Row label="Delta width %">
+              <input class="dinput num" type="number" min="8" max="60" step="2" value={num('vpDeltaWidth', 22)} onChange={(e) => set('vpDeltaWidth', Number(e.currentTarget.value) || 22)} />
+            </Row>
+            <Row label="Opacity">
+              <input class="dinput num" type="number" min="0.2" max="1" step="0.05" value={num('vpOpacity', 0.88)} onChange={(e) => set('vpOpacity', Number(e.currentTarget.value) || 0.88)} />
+            </Row>
+            <Check label="Show on the right" checked={flag('vpRight', false)} onChange={(v) => set('vpRight', v)} />
+            <Check label="Range box" checked={flag('vpBox', true)} onChange={(v) => set('vpBox', v)} />
+            <div class="dsection">{tl('Point of Control')}</div>
+            <Check label="Enable POC" checked={flag('vpPoc', true)} onChange={(v) => set('vpPoc', v)} />
+            <Check label="Highlight POC row" checked={flag('vpPocHighlight', true)} onChange={(v) => set('vpPocHighlight', v)} />
+            <Check label="Show POC line" checked={flag('vpPocLine', true)} onChange={(v) => set('vpPocLine', v)} />
+            <Check label="Extend POC right" checked={flag('vpPocExtend', false)} onChange={(v) => set('vpPocExtend', v)} />
+            <Row label="POC color">
+              <ColorField value={str('vpPocColor', '#e5484d')} onChange={(v) => set('vpPocColor', v)} />
+            </Row>
+            <div class="dsection">{tl('Value area')}</div>
+            <Check label="Enable Value Area" checked={flag('vpVa', true)} onChange={(v) => set('vpVa', v)} />
+            <Row label="% Value area">
+              <input class="dinput num" type="number" min="30" max="95" step="1" value={num('vpVaPct', 70)} onChange={(e) => set('vpVaPct', Number(e.currentTarget.value) || 70)} />
+            </Row>
+            <Row label="VA / Outside">
+              <ColorField value={str('vpVaColor', '#cf5b26')} onChange={(v) => set('vpVaColor', v)} title={tl('VA color')} />
+              <ColorField value={str('vpOutColor', '#ccb638')} onChange={(v) => set('vpOutColor', v)} title={tl('Outside VA color')} />
+            </Row>
+            <Check label="Show VAH / VAL lines" checked={flag('vpVaLine', true)} onChange={(v) => set('vpVaLine', v)} />
+            <Check label="Extend VAH / VAL right" checked={flag('vpVaExtend', false)} onChange={(v) => set('vpVaExtend', v)} />
+            <Row label="VA line color">
+              <ColorField value={str('vpVaLineColor', '#9f9fa8')} onChange={(v) => set('vpVaLineColor', v)} />
+            </Row>
+            <div class="dsection">{tl('Delta, VWAP & Summary')}</div>
+            <Row label="Delta + / -">
+              <ColorField value={str('vpDeltaPos', '#74ff79')} onChange={(v) => set('vpDeltaPos', v)} title={tl('Delta positive')} />
+              <ColorField value={str('vpDeltaNeg', '#8f4ffe')} onChange={(v) => set('vpDeltaNeg', v)} title={tl('Delta negative')} />
+            </Row>
+            <Row label="Anchored VWAP">
+              <input type="checkbox" checked={flag('vpVwap', true)} onChange={(e) => set('vpVwap', e.currentTarget.checked)} />
+              <ColorField value={str('vpVwapColor', '#3b82f6')} onChange={(v) => set('vpVwapColor', v)} />
+            </Row>
+            <Check label="Summary footer" checked={flag('vpSummary', true)} onChange={(v) => set('vpSummary', v)} />
           </Show>
           <Show when={SHAPE_KINDS.has(kind)}>
             <Row label="Border">

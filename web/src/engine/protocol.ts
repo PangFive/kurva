@@ -131,6 +131,8 @@ export interface ChartStatus {
   /** What the status is of: the market and timeframe last asked for. */
   market?: string;
   timeframe?: string;
+  /** Open timestamp (ms) of the leftmost visible bar on screen. */
+  visibleFromMs?: number;
 }
 
 export interface ProfileLevels {
@@ -194,6 +196,55 @@ export interface FormulaInput {
   step: number;
   kind: FormulaInputKind;
   options: string[];
+}
+
+export interface HeatmapMatrix {
+  layer: 'liquidation' | 'liquidity';
+  step: number;
+  times: number[];
+  prices: number[];
+  values: number[][];
+  colors?: string[][];
+  col: number;
+  row: number;
+  latestTime?: number;
+  barClose?: number;
+  barPct?: number;
+  curPrice?: number;
+  sellSum?: number;
+  buySum?: number;
+}
+
+export interface HeatmapStats {
+  min: number;
+  max: number;
+  bins: number[];
+}
+
+export interface BookWallsSnapshot {
+  threshold: number;
+  mid: number;
+  now: number;
+  walls: { price: number; side: 'bid' | 'ask'; usd: number; since: number }[];
+  selected: { price: number; side: 'bid' | 'ask' } | null;
+}
+
+export interface FootprintDetail {
+  time: number;
+  volume: number;
+  delta: number;
+  deltaPct: number;
+  buy: number;
+  sell: number;
+  trades: number;
+  avgSize: number;
+  poc: number;
+  vaLow: number;
+  vaHigh: number;
+  imbBuy: number;
+  imbSell: number;
+  unfinTop: boolean;
+  unfinBot: boolean;
 }
 
 /** A formula checked (crates/frost-script): what it offers and draws, or its first mistake, by line and column. */
@@ -283,6 +334,13 @@ export interface Calls {
   key: { args: { id: string; key: string }; result: boolean };
   /** The price at a height on a chart's main pane, null when it has none. */
   priceAt: { args: { id: string; y: number }; result: number | null };
+  /** Color-coded heatmap magnifier matrix under (x, y). */
+  heatmapMatrix: { args: { id: string; x: number; y: number }; result: HeatmapMatrix | null };
+  heatmapStats: { args: { id: string; layer: number; screenOnly: boolean }; result: HeatmapStats | null };
+  bookWalls: { args: { id: string }; result: BookWallsSnapshot | null };
+  selectWall: { args: { id: string; price: number; side: 'bid' | 'ask' }; result: void };
+  /** CoinGlass Alt+D Footprint Detail Card summary under `x`. */
+  footprintDetail: { args: { id: string; x: number }; result: FootprintDetail | null };
   /** `profile: false` skips the session profile; `bars` caps the history read (1,500 by default). */
   values: { args: { market: string; timeframe: string; basis: ProfileBasis; profile?: boolean; bars?: number }; result: IndicatorValues | null };
   /** The last `days` closed UTC days. */
@@ -350,8 +408,10 @@ export type ToWorker =
   /** Volume by price: per bar, its time, how many levels follow, then each
    *  level as price, coins bought, coins sold. */
   | { t: 'footprint'; id: string; flat: Float64Array; grid: number; fitted: boolean; keep?: number }
+  | { t: 'footprintExt'; id: string; flat: Float64Array; grid: number; fitted: boolean }
   | { t: 'footprintShown'; id: string; value: boolean }
   | { t: 'footprintOptions'; id: string; value: string }
+  | { t: 'footprintConfig'; id: string; value: string }
   /** A bar replay from the bar at `x` on the chart: it is the last one shown. */
   | { t: 'replayPick'; id: string; x: number }
   /** A replay forward by `ms`, or with 0 to where the next bar opens. Always answered. */

@@ -24,12 +24,34 @@ impl Rect {
     }
 }
 
-/// A run of triangles sharing one clip rectangle.
+/// A run of triangles sharing one clip rectangle, after the picture it may
+/// start with.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Batch {
     pub first: u32,
     pub count: u32,
     pub clip: Option<Rect>,
+    /// A picture of `Frame::images` drawn before the run, under the same clip.
+    pub image: Option<u32>,
+}
+
+/// A picture painted pixel by pixel — a heatmap — that a surface draws as one
+/// textured rectangle where a triangle a cell would cost it millions.
+#[derive(Debug, Clone)]
+pub struct ImageCmd {
+    /// Where it lands, CSS pixels.
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    /// Its size in pixels.
+    pub width: u32,
+    pub height: u32,
+    /// A pixel a word, the top row first: its bytes in memory are R, G, B, A
+    /// (`u32::from_le_bytes([r, g, b, a])`), colours not premultiplied.
+    pub pixels: std::rc::Rc<Vec<u32>>,
+    /// The same while the pixels are: a surface keeps what it uploaded for it.
+    pub key: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +109,8 @@ pub struct Frame {
     pub batches: Vec<Batch>,
     pub texts: Vec<TextCmd>,
     pub icons: Vec<IconCmd>,
+    /// Pictures, each drawn where its batch says.
+    pub images: Vec<ImageCmd>,
     /// Soften slanted drawing lines with a one-pixel fade at their edges. For a
     /// GPU surface, where multisampling alone leaves a thin slanted line
     /// stepped and beaded; a 2D canvas smooths its own edges, and fills a
@@ -106,7 +130,26 @@ impl Frame {
         self.batches.clear();
         self.texts.clear();
         self.icons.clear();
-        self.batches.push(Batch { first: 0, count: 0, clip: None });
+        self.images.clear();
+        self.batches.push(Batch { first: 0, count: 0, clip: None, image: None });
+    }
+
+    /// A picture, over what is drawn so far and under what comes after, in the clip in force.
+    pub fn image(&mut self, image: ImageCmd) {
+        let need = image.width as usize * image.height as usize;
+        if image.width == 0 || image.height == 0 || image.pixels.len() < need || image.w <= 0.0 || image.h <= 0.0 {
+            return;
+        }
+        let index = self.images.len() as u32;
+        self.images.push(image);
+        let first = self.vertex_count() as u32;
+        let last = self.batches.last_mut().expect("begin() pushes a batch");
+        if last.count == 0 && last.image.is_none() {
+            last.image = Some(index);
+        } else {
+            let clip = last.clip;
+            self.batches.push(Batch { first, count: 0, clip, image: Some(index) });
+        }
     }
 
     pub fn vertex_count(&self) -> usize {
@@ -119,10 +162,10 @@ impl Frame {
         if last.clip == clip {
             return;
         }
-        if last.count == 0 {
+        if last.count == 0 && last.image.is_none() {
             last.clip = clip;
         } else {
-            self.batches.push(Batch { first, count: 0, clip });
+            self.batches.push(Batch { first, count: 0, clip, image: None });
         }
     }
 

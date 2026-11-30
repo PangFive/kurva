@@ -28,6 +28,7 @@ const FlowPanel = lazy(() => import('../panels/FlowPanel').then((m) => ({ defaul
 const SignalsPanel = lazy(() => import('../panels/SignalsPanel').then((m) => ({ default: m.SignalsPanel })));
 const DomPanel = lazy(() => import('../panels/DomPanel').then((m) => ({ default: m.DomPanel })));
 const TapePanel = lazy(() => import('../panels/TapePanel').then((m) => ({ default: m.TapePanel })));
+const GexPanel = lazy(() => import('../panels/GexPanel').then((m) => ({ default: m.GexPanel })));
 
 /** Smallest a cell may be dragged to, in pixels. */
 const MIN_CELL = 90;
@@ -409,7 +410,7 @@ function TabsView(props: { node: TabsNode }) {
             <Icon name="splitDown" size={12} />
           </button>
           <Show when={adding()}>
-            <div class="menu" style={{ right: '0', top: '21px' }} onPointerDown={(e) => e.stopPropagation()}>
+            <div class="menu" style={{ right: '0', top: 'var(--bar-tab)' }} onPointerDown={(e) => e.stopPropagation()}>
               <For each={PANEL_TYPES}>
                 {(type) => (
                   <button onClick={() => addHere(type, 'center')}>
@@ -536,6 +537,8 @@ function PanelView(props: { panel: Panel }) {
       return <DomPanel panel={p} />;
     case 'tape':
       return <TapePanel panel={p} />;
+    case 'gex':
+      return <GexPanel panel={p} />;
     case 'econ':
       return <EconPanel panel={p} />;
     case 'trade':
