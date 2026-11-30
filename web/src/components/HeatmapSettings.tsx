@@ -41,7 +41,7 @@ export function HeatmapSettings(props: {
   };
 
   const screenIdx = () => (isBook() ? 10 : 9);
-  const screenOn = () => val(screenIdx(), isBook() ? 1 : 0) !== 0;
+  const screenOn = () => val(screenIdx(), 0) !== 0;
   const [stats] = createResource(
     () => ({ id: props.panelId, layer: isBook() ? 1 : 0, screenOnly: screenOn() }),
     (arg) => call('heatmapStats', arg).catch(() => null),
@@ -69,7 +69,7 @@ export function HeatmapSettings(props: {
   };
 
   const thrPct = () => Math.min(89.99, Math.max(0, val(2, 0)));
-  const ceilPct = () => Math.min(100, Math.max(thrPct() + 0.01, val(ceilingIdx(), 38)));
+  const ceilPct = () => Math.min(100, Math.max(thrPct() + 0.01, val(ceilingIdx(), isBook() ? 20 : 70)));
   const thrAbs = () => Math.round((dataMax() * thrPct()) / 100);
   const ceilAbs = () => Math.round((dataMax() * ceilPct()) / 100);
   const setAbsThreshold = (raw: string) => {
@@ -205,7 +205,7 @@ export function HeatmapSettings(props: {
       <div class="hm-sec">
         <div class="hm-sec-head">
           <span>Sensitivity</span>
-          <button type="button" class="hm-link" onClick={() => setMany([[2, 0], [ceilingIdx(), isBook() ? 38 : 70]])}>Reset</button>
+          <button type="button" class="hm-link" onClick={() => setMany([[2, 0], [ceilingIdx(), isBook() ? 20 : 70]])}>Reset</button>
         </div>
         <div class="hm-hist-wrap">
           <div class="hm-hist-bars">

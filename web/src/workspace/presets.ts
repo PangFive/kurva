@@ -95,7 +95,7 @@ export const LAYOUTS: readonly LayoutPreset[] = [
         footprintMode: 'prof',
         footprintSignals: true,
         footprintNakedPoc: true,
-        studies: 'bookheat:0:100:0:1:1:3:38:0:0:0:1,taker,futcvd',
+        studies: 'bookheat:0:100:0:1:1:3:20:0:0:0:0,taker,futcvd',
         hidden: 'ribbon,ema200,liquidations',
         paneWeights: 'price:3,fd2:1,fd7:1',
       };

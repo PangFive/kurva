@@ -80,6 +80,8 @@ pub struct TextCmd {
     /// A filled box behind the text, the way an axis badge is drawn.
     pub background: Option<Color>,
     pub clip: Option<Rect>,
+    /// The font's weight, 100 to 900; 0 for the theme's own.
+    pub weight: u16,
 }
 
 /// A badge the platform draws for us — the venue's own mark, whose artwork the
@@ -450,7 +452,14 @@ impl Frame {
 
     #[allow(clippy::too_many_arguments)]
     pub fn text(&mut self, x: f32, y: f32, text: impl Into<String>, color: Color, align: Align, baseline: Baseline, size: f32, background: Option<Color>, clip: Option<Rect>) {
-        self.texts.push(TextCmd { x, y, text: text.into(), color, align, baseline, size, background, clip });
+        self.texts.push(TextCmd { x, y, text: text.into(), color, align, baseline, size, background, clip, weight: 0 });
+    }
+
+    /// The text just added, at `weight` (100 to 900).
+    pub fn weigh_last(&mut self, weight: u16) {
+        if let Some(t) = self.texts.last_mut() {
+            t.weight = weight;
+        }
     }
 
     pub fn icon(&mut self, x: f32, y: f32, size: f32, alpha: u8, mark: u8, clip: Option<Rect>) {

@@ -601,7 +601,9 @@ pub fn paint_with(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options:
                     }
                     if show {
                         f.text(n - 5.0, middle, figure(*sell, whole), ink, Align::Right, Baseline::Middle, font, None, Some(above));
+                        f.weigh_last(if bits & 2 != 0 { 700 } else { 500 });
                         f.text(n + 5.0, middle, figure(*buy, whole), ink, Align::Left, Baseline::Middle, font, None, Some(above));
+                        f.weigh_last(if bits & 1 != 0 { 700 } else { 500 });
                     }
                 }
                 Mode::Delta | Mode::Ladder => {
@@ -609,12 +611,14 @@ pub fn paint_with(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options:
                     shade(f, by_sign(value), 0.07 + 0.5 * (value.abs() / loudest).min(1.0), opacity, l, y, w, h);
                     if show {
                         f.text(n, middle, plus(value), ink, Align::Center, Baseline::Middle, font, None, Some(above));
+                        f.weigh_last(if bits & 3 != 0 { 700 } else { 500 });
                     }
                 }
                 Mode::Total => {
                     shade(f, ACCENT, 0.07 + 0.5 * total / max_total, opacity, l, y, w, h);
                     if show {
                         f.text(n, middle, figure(total, whole), ink, Align::Center, Baseline::Middle, font, None, Some(above));
+                        f.weigh_last(500);
                     }
                 }
                 Mode::Cluster => {
@@ -634,6 +638,7 @@ pub fn paint_with(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options:
                     shade(f, ACCENT, 0.07 + 0.5 * (avg / max_avg).min(1.0), opacity, l, y, w, h);
                     if show {
                         f.text(n, middle, figure(avg, false), ink, Align::Center, Baseline::Middle, font, None, Some(above));
+                        f.weigh_last(500);
                     }
                 }
                 Mode::Profile => {
@@ -648,6 +653,7 @@ pub fn paint_with(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options:
                     shade(f, by_sign(delta), if bits & 3 != 0 { 0.95 } else { 0.6 }, opacity, l, y, length, h);
                     if show {
                         f.text(l + 4.0, middle, plus(delta), ink, Align::Left, Baseline::Middle, font, None, Some(above));
+                        f.weigh_last(500);
                     }
                 }
             }
@@ -694,6 +700,7 @@ pub fn paint_with(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options:
             let y = (view.y)(bar.levels[bar.levels.len() - 1].0 + step) - 3.0;
             if y - size >= above.y && y <= above.bottom() {
                 f.text(*x, y, compact(delta), by_sign(delta), Align::Center, Baseline::Bottom, size, None, Some(above));
+                f.weigh_last(600);
             }
         }
     }
@@ -912,6 +919,7 @@ fn table(f: &mut Frame, view: &View<'_>, all: &[(f64, &Bar)], shown: &[(f32, &Ba
             if written {
                 if let Some(size) = fitted_up_to(view, &text, width, row, 11.0) {
                     f.text(left + width / 2.0, y + row / 2.0, text, t.text, Align::Center, Baseline::Middle, size, None, Some(view.plot));
+                    f.weigh_last(500);
                 }
             }
         }
@@ -1188,6 +1196,23 @@ mod tests {
         let ink = Config::default().font_color;
         assert_eq!(colour_of("100"), Some(ink));
         assert_eq!(colour_of("0.02"), Some(ink));
+    }
+
+    #[test]
+    fn an_imbalanced_number_is_written_bold_the_rest_at_medium() {
+        // Ten bought against one sold a row beneath: the buyers' number at 700, as the reference writes it.
+        let theme = Theme::default();
+        let plot = Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 };
+        let mut f = Frame::default();
+        f.begin(400.0, 300.0, 1.0, theme.background);
+        let x = |l: f64| 200.0 + l as f32;
+        let y = |p: f64| 300.0 - (p as f32 - 99.0) * 100.0;
+        let view = View { plot, bar_spacing: 80.0, table: 0.0, char_width: 6.0, theme: &theme, x: &x, y: &y };
+        let bar = Bar { time: 0, levels: vec![(100.0, 1.0, 1.0), (101.0, 10.0, 1.0)], ..Default::default() };
+        paint(&mut f, &view, &[(0.0, &bar)], Options { mode: Mode::Split, value_area: false, stats: false, profile: false }, 1.0);
+        let weight_of = |text: &str| f.texts.iter().filter(|t| t.text == text).map(|t| t.weight).collect::<Vec<_>>();
+        assert_eq!(weight_of("10.0"), vec![700], "bought into the row beneath, three times over");
+        assert!(weight_of("1.00").iter().all(|w| *w == 500), "{:?}", weight_of("1.00"));
     }
 
     /// Cells take the footprint's own colours, never the candles': white candles must not paint white cells.

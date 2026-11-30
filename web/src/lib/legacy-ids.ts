@@ -37,6 +37,24 @@ export const liftBookOpacity = (studies: string): string =>
     })
     .join(',');
 
+/**
+ * Studies with the liquidity heatmap's full-colour share and screen range as
+ * the reference's definition has them (20 %, off), where they still hold the
+ * defaults that had crept in (38 %, on).
+ */
+export const bookHeatAsReference = (studies: string): string =>
+  studies
+    .split(',')
+    .map((spec) => {
+      const parts = spec.split(':');
+      if (parts[0] === 'bookheat') {
+        if (parts[7] === '38') parts[7] = '20';
+        if (parts[11] === '1') parts[11] = '0';
+      }
+      return parts.join(':');
+    })
+    .join(',');
+
 /** A chart's styles with each key's owner under today's name. */
 export const migrateStyleKeys = (styles: Record<string, string>): Record<string, string> =>
   Object.fromEntries(Object.entries(styles).map(([key, value]) => [migrateIds(key), value]));

@@ -553,6 +553,7 @@ pub fn paint_over(f: &mut Frame, view: &View<'_>, w: &Window, cfg: &Config, extr
         let top = if s.bull { y } else { y - 17.0 };
         rounded(f, x - wide / 2.0, top, wide, 17.0, 4.0, ink);
         f.text(x, top + 9.0, label, Color { r: 0xff, g: 0xff, b: 0xff, a: 0xff }, Align::Center, Baseline::Middle, 11.0, None, Some(view.plot));
+        f.weigh_last(600);
     }
 }
 

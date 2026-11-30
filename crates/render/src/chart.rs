@@ -1530,7 +1530,7 @@ impl Chart {
             .and_then(|t| self.footprint.iter().find(|b| b.time == t))
             .or_else(|| self.footprint.last());
         let Some(bar) = bar else { return String::new() };
-        let step = self.footprint_step(pane);
+        let step = footprint::own_step(bar, self.footprint_step(pane), self.footprint_base());
         footprint::bar_detail_json(bar, step, self.footprint_options.mode, self.footprint_config)
     }
 
@@ -1844,7 +1844,7 @@ impl Chart {
         if self.table_top().is_some_and(|top| y >= top) {
             return None;
         }
-        let step = self.footprint_step(pane);
+        let (merged, grid) = (self.footprint_step(pane), self.footprint_base());
         let price = pane.scale.price(f64::from(y));
         let newest = self.newest_time();
         for bar in self.footprint.iter().filter(|bar| bar.time <= newest) {
@@ -1853,6 +1853,8 @@ impl Chart {
             if x < s.left || x > s.left + s.width {
                 continue;
             }
+            // The bar's own rows: some come coarser than the rest.
+            let step = footprint::own_step(bar, merged, grid);
             let rows = footprint::grouped(bar, step);
             let &(at, buy, sell) = rows.levels.iter().find(|(p, _, _)| price >= *p && price < *p + step)?;
             return Some(FootprintCell { time: bar.time, price: at, step, buy, sell, x: s.cells + s.cells_width, y: pane.scale.y(at + step / 2.0) as f32 });

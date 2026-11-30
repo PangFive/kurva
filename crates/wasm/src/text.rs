@@ -30,7 +30,13 @@ pub struct TextLayer {
 }
 
 fn font(size: f32, bold: bool) -> String {
-    format!("{}{}px system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif", if bold { "600 " } else { "" }, tradoor_core::format::plain(f64::from(size)))
+    font_weighted(size, if bold { 600 } else { 0 })
+}
+
+/// The font at `weight`, 0 for the browser's normal.
+fn font_weighted(size: f32, weight: u16) -> String {
+    let weight = if weight > 0 { format!("{weight} ") } else { String::new() };
+    format!("{weight}{}px system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif", tradoor_core::format::plain(f64::from(size)))
 }
 
 impl TextLayer {
@@ -129,7 +135,7 @@ impl TextLayer {
 
     fn texts(&self, frame: &Frame) {
         let ctx = &self.ctx;
-        let mut current = (0.0f32, None::<Align>, None::<Baseline>);
+        let mut current = (0.0f32, None::<Align>, None::<Baseline>, u16::MAX);
         for t in &frame.texts {
             if let Some(c) = t.clip {
                 ctx.save();
@@ -137,8 +143,8 @@ impl TextLayer {
                 ctx.rect(f64::from(c.x), f64::from(c.y), f64::from(c.w), f64::from(c.h));
                 ctx.clip();
             }
-            if t.clip.is_some() || current.0 != t.size {
-                ctx.set_font(&font(t.size, self.bold));
+            if t.clip.is_some() || current.0 != t.size || current.3 != t.weight {
+                ctx.set_font(&if t.weight > 0 { font_weighted(t.size, t.weight) } else { font(t.size, self.bold) });
             }
             if t.clip.is_some() || current.1 != Some(t.align) {
                 ctx.set_text_align(match t.align {
@@ -154,7 +160,7 @@ impl TextLayer {
                     Baseline::Bottom => "bottom",
                 });
             }
-            current = (t.size, Some(t.align), Some(t.baseline));
+            current = (t.size, Some(t.align), Some(t.baseline), t.weight);
             let (x, y) = (f64::from(t.x), f64::from(t.y));
             if let Some(bg) = t.background {
                 let width = ctx.measure_text(&t.text).map_or(0.0, |m| m.width());
@@ -176,7 +182,7 @@ impl TextLayer {
             let _ = ctx.fill_text(&t.text, x, y);
             if t.clip.is_some() {
                 ctx.restore();
-                current = (0.0, None, None);
+                current = (0.0, None, None, u16::MAX);
             }
         }
     }

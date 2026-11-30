@@ -7,7 +7,7 @@
  * reconciles, so the tree functions stay plain and testable.
  */
 import { DEFAULT_MARKET, isChartMarket, isMarket } from '../lib/markets';
-import { liftBookOpacity, migrateIds, migrateStyleKeys, resetHeatFloors } from '../lib/legacy-ids';
+import { bookHeatAsReference, liftBookOpacity, migrateIds, migrateStyleKeys, resetHeatFloors } from '../lib/legacy-ids';
 import { readStyles, type StudyStyles } from '../lib/study-style';
 import { FLAGS, isSection, SECTION_NAME_MAX, sectionName } from '../lib/watchlist';
 
@@ -15,7 +15,7 @@ const isSectionItem = (v: unknown): v is string => typeof v === 'string' && isSe
 import { FAVORITE_TIMEFRAMES, isTimeframe, TIMEFRAMES, tfLonger, tfMs } from '../lib/timeframes';
 
 /** Saved heatmaps are brought to the reference's defaults once for each step up: see heatScale. */
-const HEAT_SCALE = 4;
+const HEAT_SCALE = 5;
 
 /** What a new panel can be. `tpo` is a preset: a chart drawn as TPO profiles. */
 export type PanelType = 'chart' | 'watchlist' | 'tpo' | 'values' | 'liquidations' | 'flow' | 'signals' | 'alerts' | 'dom' | 'tape' | 'econ' | 'trade' | 'positions' | 'gex';
@@ -122,7 +122,8 @@ export interface ChartPanelState extends PanelBase {
   footprintHideOn?: number;
   /** HEAT_SCALE once the heatmaps are as the Operator set them: floors a share of the
    *  strongest cell (2), back at 0 after a default of 4 crept in (3), the liquidity
-   *  heatmap opaque as the reference draws it (4). */
+   *  heatmap opaque as the reference draws it (4), full colour at 20 % with the
+   *  screen range off as its definition starts (5). */
   heatScale?: number;
   /** TPO options changed from MMT's defaults; see lib/tpo-settings. */
   tpoSettings: Record<string, string>;
@@ -458,6 +459,7 @@ function readPanel(id: string, raw: unknown): Panel | null {
     const scale = typeof raw.heatScale === 'number' ? raw.heatScale : 0;
     if (scale < 3) p.studies = resetHeatFloors(p.studies);
     if (scale < 4) p.studies = liftBookOpacity(p.studies);
+    if (scale < 5) p.studies = bookHeatAsReference(p.studies);
     p.heatScale = HEAT_SCALE;
     if (typeof raw.footprintSignalKinds === 'number' && Number.isFinite(raw.footprintSignalKinds)) p.footprintSignalKinds = raw.footprintSignalKinds & 31;
     if (typeof raw.footprintCard === 'boolean') p.footprintCard = raw.footprintCard;
