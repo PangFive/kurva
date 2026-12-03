@@ -1,7 +1,7 @@
 /**
  * Each built file worth it, beside itself compressed at the best brotli and
  * gzip do — `index-….js.br`, `index-….js.gz` — for nginx to send as it is
- * (`brotli_static`, `gzip_static`; see deploy/nginx/tradoor.conf) rather than
+ * (`brotli_static`, `gzip_static`; see deploy/nginx/muara.conf) rather than
  * squeeze it per request at its quickest: brotli takes a fifth or so more off
  * the scripts and the WebAssembly than nginx's own gzip did, once, at build.
  *
@@ -21,7 +21,7 @@ const AT_LEAST = 1024;
 
 export function compress(): Plugin {
   return {
-    name: 'tradoor-compress',
+    name: 'muara-compress',
     apply: 'build',
     writeBundle(options, bundle) {
       for (const name of Object.keys(bundle)) {

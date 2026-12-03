@@ -6,10 +6,10 @@
 page (SolidJS)                         engine worker (WASM)                    network
 ─────────────────────────────────────  ──────────────────────────────────────  ─────────────────────────
 layout, toolbars, legend, dialogs  ──► ChartEngine per chart                   /data partitions (CDN)
-pointer and wheel input            ──►   tradoor-render model → Frame        ◄─ exchange REST (klines)
+pointer and wheel input            ──►   muara-render model → Frame        ◄─ exchange REST (klines)
                                    ◄──   WebGL2 triangles + 2D text           ◄─ exchange WS (kline, trades)
 legend, cursor, events, status     ◄──  history series, folding, live bars
-watchlist days     ◄─ exchange WS                                             /api (tradoor-server)
+watchlist days     ◄─ exchange WS                                             /api (muara-server)
 drawings, workspace ─────────────────────────────────────────────────────────►
 ```
 
@@ -76,14 +76,14 @@ row.
    exchange's logo, side and size. The Liquidations panel keeps a tape of the
    same streams for the page — switching tabs keeps it, a reload does not — with
    each exchange's connection beside it.
-6. For a few tickers (`TRADOOR_LIQUIDATIONS`, BTCUSDT, ETHUSDT and SOLUSDT by
+6. For a few tickers (`MUARA_LIQUIDATIONS`, BTCUSDT, ETHUSDT and SOLUSDT by
    default) the server holds its own socket to every perpetual exchange, writes
    each hit to the `liquidation` table in one-second batches and deletes rows
    older than 24 hours every minute. `GET /api/liquidations/{ticker}` sums the
    last 1H, 4H, 12H and 24H across exchanges and returns the latest hits, which
    seed the panel's tape. A day of three tickers is at most a few hundred
    thousand rows, on a crash day.
-7. `ChartEngine` (tradoor-render) turns candles, studies, drawings and the view
+7. `ChartEngine` (muara-render) turns candles, studies, drawings and the view
    into a `Frame`: one vertex buffer of triangles in draw order with clip
    batches, and a list of text commands. The worker uploads it in two buffer
    writes and replays the text on the 2D canvas. Nothing is drawn unless
@@ -124,7 +124,7 @@ again on that socket.
 
 ## Stored history
 
-`tradoor-backfill` and `tradoor-recorder` write partitions; nothing else does.
+`muara-backfill` and `muara-recorder` write partitions; nothing else does.
 Minutes are the source of truth: Binance's monthly and daily archives
 (checksum-verified) first, then REST for what the archives do not have yet.
 Hours and days are rolled up from stored minutes. Only closed periods are
@@ -163,13 +163,13 @@ The file format is described in [format.md](format.md).
 | `GET PUT /api/workspaces/{id}` | the layout document; a PUT carries the version it was based on and gets `409` with the current document when another tab saved first |
 | `/data/…` | partitions (`immutable`) and manifests (`no-cache`) |
 
-Drawings and workspaces are scoped by the `x-tradoor-owner` header, the browser's own random id: one browser cannot read or change another's. A browser signed in to an account sends `x-tradoor-session` instead, and the server writes the session's account into `x-tradoor-owner` before any handler reads it (`session`); an account's id sent as `x-tradoor-owner`, or a session that has ended, is answered `401` with `signedOut: true`, on which the page drops what it held and starts as a new browser.
+Drawings and workspaces are scoped by the `x-muara-owner` header, the browser's own random id: one browser cannot read or change another's. A browser signed in to an account sends `x-muara-session` instead, and the server writes the session's account into `x-muara-owner` before any handler reads it (`session`); an account's id sent as `x-muara-owner`, or a session that has ended, is answered `401` with `signedOut: true`, on which the page drops what it held and starts as a new browser.
 
 ## Database
 
 | Table | |
 |---|---|
-| `drawing` | hand-drawn markup per browser id (`x-tradoor-owner`) and market, shown on every timeframe; points as `[{time, price}]`, `style` a flat object of settings |
+| `drawing` | hand-drawn markup per browser id (`x-muara-owner`) and market, shown on every timeframe; points as `[{time, price}]`, `style` a flat object of settings |
 | `open_interest` | each venue's open interest in coins, a row a minute (backfilled at five minutes where the exchange keeps history), kept 35 days |
 | `alert`, `alert_log` | price alerts per browser id, and each trigger (the last 500); the server follows the active ones' markets and fires them |
 | `telegram_sent` | alert messages sent to Telegram, a count per UTC day, for the status page |
@@ -389,7 +389,7 @@ their own bars and kept apart in the Record (`higher` in the stats); setups and
 AT LINE are the four hours' only. Telegram hears of each that turns whatever its
 score, while the turn is new — within two of its bars.
 
-Every message of a pattern or a touch links to it (`TRADOOR_SITE_URL`):
+Every message of a pattern or a touch links to it (`MUARA_SITE_URL`):
 `?signal=<id>&market=…&tf=…` opens the pattern on its chart, at its length and
 drawn, `?market=…&tf=4h&touched=<ms>` a touch (`web/src/lib/deeplink.ts`). A
 page left open reads the list every minute and tells of what is new there — a
@@ -484,7 +484,7 @@ that did not.
 For weighing the rules away from the server there are two tools. Run on the
 server, `scripts/export-signals.sh` writes the record's tables — patterns,
 setups, scans, the latest replay — as CSV in one tar.gz. And
-`tradoor-server signal-research out.jsonl` (`research`, no database) replays
+`muara-server signal-research out.jsonl` (`research`, no database) replays
 the four-hour rules over some five hundred days of the screened coins' bars,
 writing each pattern as a JSON line: the scan that first saw it and the one
 that saw it turn, what else was known then (RSI and Stochastic RSI at the
@@ -538,7 +538,7 @@ Price alerts are rows per browser id, like drawings (`/api/alerts`); the
 browser watches the prices, each alert market's daily candle stream, and fires
 them — Crossing, Crossing Up or Down, Greater or Less Than — with a sound, a
 notice in the page and, when the tab is out of sight, a system notification.
-One tab watches, the one holding the `tradoor-alerts` Web Lock; the rest follow
+One tab watches, the one holding the `muara-alerts` Web Lock; the rest follow
 over a BroadcastChannel and read the list again every half minute. The server
 watches as well (`alert_watch`): every market with an active alert is followed
 on its exchange's public trade stream, so an alert fires with no browser open
@@ -581,7 +581,7 @@ be lost to a desktop tab open all along. A browser that has not signed in keeps
 its stars in localStorage, and signing in carries them into the account, once.
 
 An alert that fires is also sent to Telegram, where the reader has linked a
-chat (`telegram`, `TRADOOR_TELEGRAM_TOKEN`). A bot cannot open a conversation,
+chat (`telegram`, `MUARA_TELEGRAM_TOKEN`). A bot cannot open a conversation,
 so Settings opens `t.me/<bot>?start=<code>` with a one-use code that says which
 browser id the chat belongs to; `/stop` in the chat ends it. Updates are long
 polled, so the server needs nothing reachable from the internet, and messages
@@ -618,7 +618,7 @@ A chart stores only what differs from the defaults, and the engine is sent them
 as `key=value;…`; colours left at their default follow the theme, which gives a
 value area, an outside-value and a point-of-control colour, the rest worked out
 from those and the candles'. Everything a profile is read by is built once per
-bar change in `tradoor-render::tpo`: rows, volume per row (a bracket's volume
+bar change in `muara-render::tpo`: rows, volume per row (a bracket's volume
 spread over the rows it spans), buying and selling per row where the footprint
 recorded every bracket, the value area, initial balance, single prints inside
 the profile, poor highs and lows (an extreme two brackets share), and for each
@@ -635,7 +635,7 @@ exchange's UTC dates, as a daily candle is a UTC day.
 
 Some networks block the exchanges' names — Indonesian ISPs and carriers answer
 Binance and Bybit with a block page — and a browser there reaches neither their
-REST calls nor their streams. It falls back to the tradoor server: a REST call
+REST calls nor their streams. It falls back to the muara server: a REST call
 that fails at the network level is retried through `/api/relay/rest` (klines and
 pings on allow-listed hosts and paths only), and each stream's address list ends
 with `/api/relay/ws?venue=…`, which the hub moves to when the exchange's own
@@ -659,7 +659,7 @@ which leaves the chart's shapes blank, its labels still there. The worker asks
 for the context back (`preventDefault` on `webglcontextlost`) and, once it is
 restored, the engine makes its program and buffers again and draws
 (`Gl::restore`); a context not back within three seconds says so in the status
-line. `__tradoorSend({ t: 'loseGpu', id: 'chart-1', ms: 1500 })` in a
+line. `__muaraSend({ t: 'loseGpu', id: 'chart-1', ms: 1500 })` in a
 development console loses one and gives it back.
 
 The worker is built as one file, its lazy imports inlined (`vite.config.ts`).

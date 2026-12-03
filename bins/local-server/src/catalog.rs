@@ -6,7 +6,7 @@ use axum::body::Bytes;
 use serde::Serialize;
 use serde_json::json;
 use tokio::sync::Mutex;
-use tradoor_venues::{
+use muara_venues::{
     aster, binance, bingx, bitfinex, bitget, bitstamp, blofin, bybit, coinbase, deribit, gate,
     htx, hyperliquid, kraken, lighter, okx, Exchange, Product, Venue,
 };
@@ -73,7 +73,7 @@ impl Catalog {
     pub fn new(binance_spot_rest: String, doh: &Arc<crate::dns::Doh>) -> anyhow::Result<Self> {
         let http = reqwest::Client::builder()
             .dns_resolver(doh.resolver())
-            .user_agent("tradoor/0.9.1")
+            .user_agent("muara/0.9.1")
             .timeout(Duration::from_secs(20))
             .build()?;
         Ok(Self {
@@ -133,7 +133,7 @@ impl Catalog {
     }
 
     async fn fetch(&self, venue: Venue) -> Result<Vec<Product>, String> {
-        let err = |e: tradoor_venues::VenueError| e.to_string();
+        let err = |e: muara_venues::VenueError| e.to_string();
         match venue.exchange() {
             Exchange::Okx => {
                 let (list, tickers) = self.pair(okx::instruments_url(venue), okx::tickers_url(venue)).await?;
@@ -304,7 +304,7 @@ impl Catalog {
             });
             by_venue.push((venue, products));
         }
-        tradoor_venues::catalog::spread_classes(
+        muara_venues::catalog::spread_classes(
             &mut by_venue
                 .iter_mut()
                 .flat_map(|(_, p)| p.iter_mut())

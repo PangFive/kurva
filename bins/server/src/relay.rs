@@ -113,7 +113,7 @@ impl Relay {
         // A market data call answers; it never sends the server on elsewhere.
         let http = reqwest::Client::builder()
             .dns_resolver(doh.resolver())
-            .user_agent(concat!("tradoor/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("muara/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::none())
             .build()?;

@@ -1,0 +1,41 @@
+/* The footprint panel: Bar details, Signals, Imbalances. */
+.fpp { display: flex; flex-direction: column; height: 100%; min-height: 0; font-size: .78rem; color: var(--text); }
+.fpp-tabs { display: flex; flex: none; border-bottom: 1px solid var(--border); }
+.fpp-tabs button { flex: 1; padding: 10px 6px 9px; color: var(--dim); font-size: .8125rem; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.fpp-tabs button:hover { color: var(--text); }
+.fpp-tabs button.on { color: var(--text); font-weight: 600; border-bottom-color: var(--text); }
+.fpp-head { display: flex; flex-direction: column; gap: 8px; flex: none; padding: 10px 10px 8px; border-bottom: 1px solid var(--border); }
+.fpp-chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px; border: 1px solid var(--border); border-radius: 8px; align-self: flex-start; }
+.fpp-bar > .fpp-chips { margin: 10px 10px 0; }
+.fpp-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 6px; color: var(--dim); font-size: .75rem; font-weight: 600; }
+.fpp-chip span { font-weight: 400; color: var(--dim); }
+.fpp-chip:hover { color: var(--text); background: var(--surface-2); }
+.fpp-chip.on { color: var(--bg); background: var(--text); }
+.fpp-chip.on span { color: color-mix(in oklab, var(--bg) 70%, var(--text)); }
+.fpp-select { align-self: flex-start; padding: 5px 26px 5px 9px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); background: var(--surface-2); font-size: .75rem; }
+.fpp-sum { font-size: .78rem; }
+.fpp-sum .bull, .fpp .bull { color: var(--bull); }
+.fpp-sum .bear, .fpp .bear { color: var(--bear); }
+.fpp-note { color: var(--dim); font-size: .72rem; line-height: 1.45; }
+.fpp-list { flex: 1; min-height: 0; overflow-y: auto; }
+.fpp-row { display: grid; grid-template-columns: 78px auto 1fr; gap: 8px; align-items: start; width: 100%; padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+.fpp-row:hover { background: var(--surface-2); }
+.fpp-row.cur { background: var(--surface-3); }
+.fpp-when { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.fpp-when b { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fpp-when span { color: var(--dim); font-size: .7rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fpp-badge { padding: 2px 6px; border-radius: 4px; font-size: .68rem; font-weight: 600; white-space: nowrap; }
+.fpp-badge.bull { color: var(--bull); background: color-mix(in oklab, var(--bull) 16%, transparent); }
+.fpp-badge.bear { color: var(--bear); background: color-mix(in oklab, var(--bear) 16%, transparent); }
+.fpp-what { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.fpp-what b { font-weight: 600; }
+.fpp-what span { color: color-mix(in oklab, var(--text) 72%, var(--surface)); line-height: 1.4; }
+.fpp-empty { padding: 18px 12px; color: var(--dim); text-align: center; line-height: 1.5; }
+.fpp-bar { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
+.fpp-bar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px; }
+.fpp-bar-head b { font-weight: 600; }
+.fpp-step { width: 26px; height: 24px; border: 1px solid var(--border); border-radius: 6px; color: var(--dim); }
+.fpp-step:hover { color: var(--text); background: var(--surface-2); }
+.fpp-facts { display: grid; grid-template-columns: auto 1fr; gap: 7px 12px; margin: 0; padding: 0 10px 12px; }
+.fpp-facts dt { color: var(--dim); }
+.fpp-facts dd { margin: 0; text-align: right; font-weight: 500; font-variant-numeric: tabular-nums; }

@@ -1,4 +1,4 @@
-//! tradoor-store — where history is kept.
+//! muara-store — where history is kept.
 //!
 //! Files are the truth: `data/{venue}/{SYMBOL}/{base}/{period}.tdc.gz`, plus a
 //! `manifest.json` per market that the browser reads. Postgres indexes them and
@@ -20,7 +20,7 @@ pub enum StoreError {
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]
-    Codec(#[from] tradoor_codec::CodecError),
+    Codec(#[from] muara_codec::CodecError),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
 }

@@ -7,7 +7,7 @@
  */
 const until = new Map<string, number>();
 let channel: BroadcastChannel | null | undefined;
-const told = (): BroadcastChannel | null => (channel ??= typeof BroadcastChannel === 'function' ? new BroadcastChannel('tradoor-binance') : null);
+const told = (): BroadcastChannel | null => (channel ??= typeof BroadcastChannel === 'function' ? new BroadcastChannel('muara-binance') : null);
 
 export const isBinance = (host: string): boolean => /(^|\.)binance\.(com|vision)$/.test(host);
 

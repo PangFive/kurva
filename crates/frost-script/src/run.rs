@@ -13,9 +13,9 @@ use crate::compile::{math, Ex, Field, Fmt, Keep, ListOp, Order, Program, Ret, Ru
 use crate::strategy::{Broker, Report, Signals};
 use crate::syntax::{At, Op};
 use crate::{Bars, BoxArt, Cell, Error, Fill, LabelArt, LineArt, Mark, Output, Plot, Table, MAX_AHEAD, MAX_BOXES, MAX_LABELS, MAX_LINES, MAX_LIST, MAX_LOOKBACK, MAX_LOOP, MAX_MARKETS, MAX_STEPS, TABLE_COLUMNS, TABLE_ROWS};
-use tradoor_core::format::fixed;
-use tradoor_core::num::Within;
-use tradoor_core::time::{civil, month_index, week_index, weekday, year_of, DAY};
+use muara_core::format::fixed;
+use muara_core::num::Within;
+use muara_core::time::{civil, month_index, week_index, weekday, year_of, DAY};
 
 const NA: f64 = f64::NAN;
 /// A text a script makes is cut at this many characters.
@@ -223,7 +223,7 @@ enum State {
 struct Ctx {
     tr: f64,
     volume: f64,
-    /// What market buyers took less what sellers did, exact or estimated: `tradoor_core::indicators::bar_delta`.
+    /// What market buyers took less what sellers did, exact or estimated: `muara_core::indicators::bar_delta`.
     delta: f64,
 }
 
@@ -298,7 +298,7 @@ impl State {
                     return (NA, 1);
                 }
                 let mut xs: Vec<f64> = w.values.iter().copied().collect();
-                tradoor_core::sort::heap_sort_by(&mut xs, |x, y| x < y);
+                muara_core::sort::heap_sort_by(&mut xs, |x, y| x < y);
                 let m = xs.len() / 2;
                 let v = if xs.len() % 2 == 1 { xs[m] } else { (xs[m - 1] + xs[m]) / 2.0 };
                 (v, (w.len * 8) as u64)
@@ -612,7 +612,7 @@ struct Machine<'a> {
 /// The bar length of `bars`: the commonest gap among the first ones.
 pub fn interval_of(bars: &Bars) -> f64 {
     let mut gaps: Vec<f64> = bars.time.windows(2).take(21).map(|w| w[1] - w[0]).filter(|g| *g > 0.0).collect();
-    tradoor_core::sort::insertion_sort_by(&mut gaps, |a, b| a < b);
+    muara_core::sort::insertion_sort_by(&mut gaps, |a, b| a < b);
     gaps.get(gaps.len() / 2).copied().unwrap_or(NA)
 }
 
@@ -932,7 +932,7 @@ impl Machine<'_> {
                 if close.is_nan() {
                     return Ok(NA);
                 }
-                tradoor_core::indicators::bar_delta(volume, Some(at(o.buy)).filter(|v| *v >= 0.0), high, low, close).0
+                muara_core::indicators::bar_delta(volume, Some(at(o.buy)).filter(|v| *v >= 0.0), high, low, close).0
             }
         })
     }
@@ -941,7 +941,7 @@ impl Machine<'_> {
         let b = self.bars;
         let at = |xs: &[f64]| xs.get(i).copied().unwrap_or(NA);
         let buy = Some(at(b.buy)).filter(|v| *v >= 0.0);
-        tradoor_core::indicators::bar_delta(at(b.volume), buy, at(b.high), at(b.low), at(b.close)).0
+        muara_core::indicators::bar_delta(at(b.volume), buy, at(b.high), at(b.low), at(b.close)).0
     }
 
     fn series(&self, s: Series, i: usize) -> f64 {
@@ -1097,7 +1097,7 @@ impl Machine<'_> {
                         if v.is_nan() { "NaN".to_string() } else { fixed(v, d.round().within(0.0, 10.0) as usize) }
                     }
                     Fmt::Duration if v.is_nan() => "NaN".to_string(),
-                    Fmt::Duration => tradoor_core::studies::format_duration(v),
+                    Fmt::Duration => muara_core::studies::format_duration(v),
                 })
             }
             Tx::Pick(c, a, b) => {
@@ -1198,7 +1198,7 @@ impl Machine<'_> {
             ListOp::Includes => flag(xs.contains(&v[0])),
             ListOp::Sort => {
                 // Missing values last.
-                tradoor_core::sort::heap_sort_by(xs.make_contiguous(), |a, b| if a.is_nan() { false } else if b.is_nan() { true } else { a < b });
+                muara_core::sort::heap_sort_by(xs.make_contiguous(), |a, b| if a.is_nan() { false } else if b.is_nan() { true } else { a < b });
                 NA
             }
             ListOp::Reverse => {

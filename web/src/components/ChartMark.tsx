@@ -1,5 +1,5 @@
 /**
- * The tradoor owl over a live chart, bottom left of its price pane, where the
+ * The Muara owl over a live chart, bottom left of its price pane, where the
  * engine leaves it to the page (`set_page_mark`). It perches as the logo
  * (mark.svg), and now and then, 10 to 60 seconds apart at random, takes off: the flight sprite takes its
  * place for three wingbeats through the four frames of public/owl-fly.svg (one
@@ -9,8 +9,6 @@
  * corner (lib/capture-title).
  */
 import { onCleanup, onMount } from 'solid-js';
-import { setOverlay } from '../app/ui';
-import { tl } from '../lib/i18n';
 
 /** How long it perches between flights: somewhere in this span, drawn afresh each time. */
 const [SOONEST_MS, LATEST_MS] = [10_000, 60_000];
@@ -37,7 +35,7 @@ export function ChartMark(props: { x: number; y: number; paused: boolean }) {
   let owl: HTMLSpanElement | undefined;
   let perch: HTMLImageElement | undefined;
   const play = () => {
-    // MyTerminal's mark stays put: the owl's flight belonged to the old logo.
+    // Muara's mark stays put: the owl's flight belonged to the old logo.
     if (true as boolean) return;
     if (props.paused || document.hidden || still() || !fly || !owl || !perch) return;
     for (const el of [fly, owl, perch]) for (const a of el.getAnimations()) a.cancel();
@@ -79,18 +77,15 @@ export function ChartMark(props: { x: number; y: number; paused: boolean }) {
     });
   });
   return (
-    <button
+    <div
       class="chart-mark"
       style={{ left: `${props.x}px`, top: `${props.y}px` }}
-      aria-label={tl('Support MyTerminal')}
-      data-tip="Support MyTerminal"
-      onPointerDown={(e) => e.stopPropagation()}
-      onClick={() => setOverlay({ kind: 'referrals' })}
+      aria-hidden="true"
     >
       <span ref={fly} class="fly">
-        <img ref={perch} class="perch" src="/mark.svg" alt="" draggable={false} />
+        <img ref={perch} class="perch" src="/muara-logo.png" alt="" draggable={false} />
         <span ref={owl} class="owl" style={{ 'background-position': at(REST) }} />
       </span>
-    </button>
+    </div>
   );
 }

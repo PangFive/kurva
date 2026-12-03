@@ -105,7 +105,7 @@ export function foldRecorded(minutes: Float64Array<ArrayBuffer>, tick: number, b
 function foldAway(what: { paths: string[]; headers?: never } | { minutes: Float64Array; tick: number; by?: number }, barMs: number, settings: Settings, transfer: Transferable[] = []): Promise<Footprint> | null {
   if (folder === undefined) {
     try {
-      folder = new Worker(new URL('./fp-fold-worker.ts', import.meta.url), { type: 'module', name: 'tradoor-footprint' });
+      folder = new Worker(new URL('./fp-fold-worker.ts', import.meta.url), { type: 'module', name: 'muara-footprint' });
       folder.onmessage = (e: MessageEvent<{ id: number; fp?: Footprint; error?: string }>) => {
         const w = waiting.get(e.data.id);
         waiting.delete(e.data.id);

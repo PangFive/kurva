@@ -26,7 +26,7 @@ export function noteUsername(next: string | null): void {
   writePref(KEY, JSON.stringify({ who: identity(), name: next }));
 }
 
-/** Chosen for good. Throws what the server said: taken, or tradoor's own. */
+/** Chosen for good. Throws what the server said: taken, or Muara's own. */
 export async function claimUsername(raw: string): Promise<string> {
   const r = await api.claimUsername(raw);
   noteUsername(r.username);

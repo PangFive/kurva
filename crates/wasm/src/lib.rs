@@ -1,8 +1,8 @@
-//! tradoor-wasm — what the browser worker calls.
+//! muara-wasm — what the browser worker calls.
 //!
 //! Numbers cross the boundary as typed arrays and plain values, never as JSON:
 //! the browser's own `JSON.parse` reads exchange messages, and this side
-//! receives only what it needs. The chart itself lives in `tradoor-render`;
+//! receives only what it needs. The chart itself lives in `muara-render`;
 //! this crate uploads its frames.
 
 mod gl;
@@ -10,23 +10,23 @@ mod js;
 mod text;
 
 use js_sys::{Array, Object};
-use tradoor_codec::TickCandles;
-use tradoor_core::chart::{engine_series, profile_overlay, profile_spec_for};
-use tradoor_core::indicators::profile::ProfileBasis;
-use tradoor_core::indicators::{rsi, stoch_rsi};
-use tradoor_core::live::{Kline, LiveBar, LiveFeed};
-use tradoor_core::studies::STUDIES;
-use tradoor_core::timeframe::fold;
-use tradoor_core::{ChartTimeframe, Interval};
-use tradoor_render::drawings::Dash;
-use tradoor_render::{Anchor, Chart, DrawingKind, DrawingShape, DrawingStyle, Event, Magnet};
+use muara_codec::TickCandles;
+use muara_core::chart::{engine_series, profile_overlay, profile_spec_for};
+use muara_core::indicators::profile::ProfileBasis;
+use muara_core::indicators::{rsi, stoch_rsi};
+use muara_core::live::{Kline, LiveBar, LiveFeed};
+use muara_core::studies::STUDIES;
+use muara_core::timeframe::fold;
+use muara_core::{ChartTimeframe, Interval};
+use muara_render::drawings::Dash;
+use muara_render::{Anchor, Chart, DrawingKind, DrawingShape, DrawingStyle, Event, Magnet};
 use wasm_bindgen::prelude::*;
 
 use crate::js::{candles, columns, get, obj, opt, set, with_taker};
 
 #[wasm_bindgen(start)]
 pub fn start() {
-    std::panic::set_hook(Box::new(|info| web_sys::console::error_1(&JsValue::from_str(&format!("tradoor engine panic: {info}")))));
+    std::panic::set_hook(Box::new(|info| web_sys::console::error_1(&JsValue::from_str(&format!("muara engine panic: {info}")))));
 }
 
 fn timeframe(tf: &str) -> Result<ChartTimeframe, JsValue> {
@@ -42,7 +42,7 @@ fn style(value: &JsValue) -> DrawingStyle {
             let e = Array::from(&e);
             let key = e.get(0).as_string()?;
             let v = e.get(1);
-            let text = v.as_string().or_else(|| v.as_f64().map(tradoor_core::format::plain)).or_else(|| v.as_bool().map(|b| if b { "1".into() } else { "0".into() }))?;
+            let text = v.as_string().or_else(|| v.as_f64().map(muara_core::format::plain)).or_else(|| v.as_bool().map(|b| if b { "1".into() } else { "0".into() }))?;
             Some((key, text))
         })
         .collect();
@@ -96,8 +96,8 @@ impl ChartEngine {
     /// Draw the chart as it stands into `canvas` at `scale` the pixels, for a
     /// picture to keep. The 2D renderer draws it: a still costs nothing to draw
     /// slowly, and its pixels can be read back where a GPU canvas in a worker
-    /// cannot be counted on to hold them. `mark`: the tradoor mark in it, as a
-    /// picture passed on carries; a page of tradoor's own showing it leaves it out.
+    /// cannot be counted on to hold them. `mark`: the muara mark in it, as a
+    /// picture passed on carries; a page of muara's own showing it leaves it out.
     pub fn draw_into(&mut self, shapes: web_sys::OffscreenCanvas, labels: web_sys::OffscreenCanvas, scale: f32, now: f64, mark: bool) -> Result<(), JsValue> {
         let (width, height, dpr) = self.size;
         let mut surface = gl::Surface::Flat(gl::Flat::new(shapes)?);
@@ -624,9 +624,35 @@ impl ChartEngine {
         let marks = flat
             .chunks_exact(3)
             .filter(|c| c[1].is_finite() && c[1] > 0.0 && c[2].is_finite())
-            .map(|c| tradoor_render::chart::FlowMark { at: c[0] as i64, price: c[1], usd: c[2] })
+            .map(|c| muara_render::chart::FlowMark { at: c[0] as i64, price: c[1], usd: c[2] })
             .collect();
         self.chart.set_flow(marks);
+    }
+
+    /// The large trades for the Big traders study, as `[time, price, qty, buy (1 or 0), trades, …]`, oldest first.
+    pub fn set_big_trades(&mut self, flat: &[f64]) {
+        let trades = flat
+            .chunks_exact(5)
+            .filter(|c| c[1].is_finite() && c[1] > 0.0 && c[2].is_finite() && c[2] > 0.0)
+            .map(|c| muara_core::indicators::big_traders::Trade { time: c[0] as i64, price: c[1], qty: c[2], buy: c[3] >= 0.5, trades: c[4].max(1.0) as u32 })
+            .collect();
+        self.chart.set_big_trades(trades);
+    }
+
+    /// The exchange's own price step for the market, 0 where unknown: the Big traders study rounds an
+    /// order's price to it and widens a zone by it, as the reference does.
+    pub fn set_price_tick(&mut self, tick: f64) {
+        self.chart.set_price_tick(tick);
+    }
+
+    /// The market's live fills for the Big traders study, as `[time, price, coins, bought (1 or 0), …]`,
+    /// oldest first: joined into taker orders as they come. `fresh`: let go of the ones before first.
+    pub fn push_big_fills(&mut self, flat: &[f64], fresh: bool) {
+        if fresh {
+            self.chart.clear_big_fills();
+        }
+        let fills: Vec<(i64, f64, f64, bool)> = flat.chunks_exact(4).map(|c| (c[0] as i64, c[1], c[2], c[3] >= 0.5)).collect();
+        self.chart.push_big_fills(&fills);
     }
 
     /// Volume by price, flat: for each bar, its time, how many levels follow,
@@ -634,7 +660,19 @@ impl ChartEngine {
     /// bought, coins sold. One array rather than a tree of objects, because a
     /// busy screen is fifty thousand numbers. `fitted`: the rows join as the
     /// chart zooms out, rather than each covering `grid` as the reader set it.
+    /// Volume Bubble Delta's own bins, flattened as for `set_footprint`, each row `bin` wide.
+    pub fn set_bubble_bins(&mut self, flat: &[f64], bin: f64) {
+        self.chart.set_bubble_bins(footprint_bars(flat), bin);
+    }
+
     pub fn set_footprint(&mut self, flat: &[f64], grid: f64, fitted: bool) {
+        self.chart.set_footprint(footprint_bars(flat), grid, fitted);
+    }
+}
+
+/// Footprint bars from `[time, count, max delta, min delta, then price, bought, sold a level…]` a bar.
+fn footprint_bars(flat: &[f64]) -> Vec<muara_render::footprint::Bar> {
+    {
         let mut bars = Vec::new();
         let mut i = 0usize;
         while i + 3 < flat.len() {
@@ -650,11 +688,15 @@ impl ChartEngine {
                 .collect::<Vec<_>>();
             i = end;
             if !levels.is_empty() {
-                bars.push(tradoor_render::footprint::Bar { time, levels, max_delta, min_delta, ..Default::default() });
+                bars.push(muara_render::footprint::Bar { time, levels, max_delta, min_delta, ..Default::default() });
             }
         }
-        self.chart.set_footprint(bars, grid, fitted);
+        bars
     }
+}
+
+#[wasm_bindgen]
+impl ChartEngine {
 
     /// Extended history + live footprint packer: a bar as `[time, count, max_delta,
     /// min_delta, row_height]` (row height 0 where unknown), then 7 numbers per
@@ -679,7 +721,7 @@ impl ChartEngine {
             }
             i = end;
             if !levels.is_empty() {
-                bars.push(tradoor_render::footprint::Bar { time, levels, level_extra, max_delta, min_delta, step });
+                bars.push(muara_render::footprint::Bar { time, levels, level_extra, max_delta, min_delta, step });
             }
         }
         self.chart.set_footprint(bars, grid, fitted);
@@ -689,8 +731,18 @@ impl ChartEngine {
         self.chart.set_footprint_config(raw);
     }
 
-    pub fn footprint_detail(&self, x: f32) -> String {
-        self.chart.footprint_detail(x)
+    pub fn footprint_detail(&self, x: f32, y: f32) -> String {
+        self.chart.footprint_detail(x, y)
+    }
+
+    /// The footprint side panel's signals and zones, as JSON; empty with no footprint.
+    pub fn footprint_report(&self) -> String {
+        self.chart.footprint_report()
+    }
+
+    /// One footprint bar's facts by its open time, as JSON; empty where it has none.
+    pub fn footprint_bar(&self, time: f64) -> String {
+        self.chart.footprint_bar(time)
     }
 
     pub fn set_footprint_shown(&mut self, shown: bool) {
@@ -714,7 +766,7 @@ impl ChartEngine {
 
     pub fn set_liq_heatmap(&mut self, times: &[f64], prices: &[f64], step: f64, cells_flat: &[f64]) {
         let ts: Vec<i64> = times.iter().map(|t| *t as i64).collect();
-        let grid = tradoor_render::heatmap::Grid::from_cells(ts, prices.to_vec(), step, cells_flat);
+        let grid = muara_render::heatmap::Grid::from_cells(ts, prices.to_vec(), step, cells_flat);
         self.chart.set_heatmap(0, grid);
     }
 
@@ -738,7 +790,7 @@ impl ChartEngine {
                 cols.push((t, levels));
             }
         }
-        let grid = tradoor_render::heatmap::Grid::from_columns(&cols, step);
+        let grid = muara_render::heatmap::Grid::from_columns(&cols, step);
         self.chart.set_heatmap(1, grid);
     }
 
@@ -781,10 +833,10 @@ impl ChartEngine {
         k5_buy: &[f64],
         flow_flat: &[f64],
     ) {
-        let pack = |t: &[f64], h: &[f64], l: &[f64], c: &[f64], v: &[f64], b: &[f64]| -> Vec<tradoor_core::Candle> {
+        let pack = |t: &[f64], h: &[f64], l: &[f64], c: &[f64], v: &[f64], b: &[f64]| -> Vec<muara_core::Candle> {
             let n = t.len().min(h.len()).min(l.len()).min(c.len()).min(v.len()).min(b.len());
             (0..n)
-                .map(|i| tradoor_core::Candle {
+                .map(|i| muara_core::Candle {
                     open_time: t[i] as i64,
                     open: c[i],
                     high: h[i],
@@ -811,7 +863,7 @@ impl ChartEngine {
                 .collect::<Vec<_>>();
             i = end;
             if !levels.is_empty() {
-                flow.push(tradoor_render::chart::FrvpFlowBar { time, dur_ms, levels });
+                flow.push(muara_render::chart::FrvpFlowBar { time, dur_ms, levels });
             }
         }
         self.chart.set_frvp_feed(pack(k1_time, k1_high, k1_low, k1_close, k1_vol, k1_buy), pack(k5_time, k5_high, k5_low, k5_close, k5_vol, k5_buy), flow);
@@ -866,6 +918,33 @@ pub fn decode_partition(bytes: &[u8]) -> Result<Object, JsValue> {
     Ok(o)
 }
 
+/// A market's technical rating over bars oldest first, as JSON
+/// (`muara_core::rating::technical`); empty under sixty bars.
+#[wasm_bindgen]
+pub fn symbol_rating(high: &[f64], low: &[f64], close: &[f64]) -> String {
+    let Some(r) = muara_core::rating::technical(high, low, close) else { return String::new() };
+    format!(
+        "{{\"score\":{},\"label\":\"{}\",\"buy\":{},\"sell\":{},\"neutral\":{},\"ma\":[{},{}],\"osc\":[{},{},{}]}}",
+        r.score,
+        r.label(),
+        r.buy,
+        r.sell,
+        r.neutral,
+        r.ma.0,
+        r.ma.1,
+        r.osc.0,
+        r.osc.1,
+        r.osc.2
+    )
+}
+
+/// Percent returns over 1W, 1M, 3M, 6M, YTD and 1Y from daily bars, NaN where no bar is that old.
+#[wasm_bindgen]
+pub fn symbol_returns(time: &[f64], close: &[f64]) -> Vec<f64> {
+    let time: Vec<i64> = time.iter().map(|t| *t as i64).collect();
+    muara_core::rating::returns(&time, close).iter().map(|r| r.unwrap_or(f64::NAN)).collect()
+}
+
 /// Where the chart bar holding `t` opens: a 2D bar on even days from the
 /// epoch, a 2W one on every other Monday, a 3M one on the quarter.
 #[wasm_bindgen]
@@ -905,7 +984,7 @@ pub fn timeframes() -> Array {
 pub fn timeframe_info(tf: &str) -> Result<Object, JsValue> {
     let tf = timeframe(tf)?;
     let source = tf.source();
-    let approx = |i: Interval| i.ms().unwrap_or(30 * tradoor_core::time::DAY) as f64;
+    let approx = |i: Interval| i.ms().unwrap_or(30 * muara_core::time::DAY) as f64;
     let o = obj();
     set(&o, "timeframe", tf.as_str());
     set(&o, "interval", source.interval.as_str());
@@ -1067,14 +1146,14 @@ fn finite_or_zero(v: f64) -> f64 {
     if v.is_finite() { v } else { 0.0 }
 }
 
-fn alert_lines(flat: &[f64]) -> Vec<tradoor_render::chart::AlertLine> {
+fn alert_lines(flat: &[f64]) -> Vec<muara_render::chart::AlertLine> {
     flat.chunks_exact(5)
         .filter(|c| c[1].is_finite() && c[1] > 0.0)
         .map(|c| {
-            let mut line = tradoor_render::chart::AlertLine::at(c[0] as i64, c[1]);
+            let mut line = muara_render::chart::AlertLine::at(c[0] as i64, c[1]);
             if c[2] > 0.0 && c[2] <= f64::from(u32::MAX) {
                 let v = c[2] as u32;
-                line.color = Some(tradoor_render::color::Color { r: (v >> 24) as u8, g: (v >> 16) as u8, b: (v >> 8) as u8, a: v as u8 });
+                line.color = Some(muara_render::color::Color { r: (v >> 24) as u8, g: (v >> 16) as u8, b: (v >> 8) as u8, a: v as u8 });
             }
             line.dash = match c[3] as u8 {
                 1 => Dash::Solid,
@@ -1092,8 +1171,8 @@ fn alert_lines(flat: &[f64]) -> Vec<tradoor_render::chart::AlertLine> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tradoor_render::chart::AlertLine;
-    use tradoor_render::color::Color;
+    use muara_render::chart::AlertLine;
+    use muara_render::color::Color;
 
     #[test]
     fn alert_lines_read_their_style_off_the_flat_array() {

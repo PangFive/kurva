@@ -39,9 +39,9 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use tradoor_core::{Candle, ChartTimeframe, Interval};
-use tradoor_store::now_ms;
-use tradoor_venues::{binance, bitget, bybit, hyperliquid, okx, Exchange, Kind, MarketRef};
+use muara_core::{Candle, ChartTimeframe, Interval};
+use muara_store::now_ms;
+use muara_venues::{binance, bitget, bybit, hyperliquid, okx, Exchange, Kind, MarketRef};
 
 use crate::api::{owner, ApiError, ApiResult, AppState};
 use crate::catalog::Catalog;
@@ -670,7 +670,7 @@ async fn minute_page(http: &reqwest::Client, m: &MarketRef, native: &str, from: 
         out.sort_by_key(|k| k.open_time);
         out
     };
-    let klines = |list: Vec<tradoor_venues::OwnedKline>| -> Vec<Candle> {
+    let klines = |list: Vec<muara_venues::OwnedKline>| -> Vec<Candle> {
         list.iter()
             .filter_map(|k| Some(candle(k.open_time, k.open.parse().ok()?, k.high.parse().ok()?, k.low.parse().ok()?, k.close.parse().ok()?)))
             .collect()

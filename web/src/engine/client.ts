@@ -23,10 +23,10 @@ let worker: Worker | null = null;
 export let heardAt = 0;
 /** `?debug`: this module's own name, how many times it has run in the page, and the workers it made — more than one each is a second engine. */
 const CLIENT = Math.random().toString(36).slice(2, 6);
-const runs = globalThis as { __tradoorClients?: number };
-runs.__tradoorClients = (runs.__tradoorClients ?? 0) + 1;
+const runs = globalThis as { __muaraClients?: number };
+runs.__muaraClients = (runs.__muaraClients ?? 0) + 1;
 let workersMade = 0;
-export const debugClient = (): string => `client ${CLIENT} ran ${runs.__tradoorClients}× made ${workersMade}`;
+export const debugClient = (): string => `client ${CLIENT} ran ${runs.__muaraClients}× made ${workersMade}`;
 let failure: string | null = null;
 const failureListeners = new Set<(message: string) => void>();
 const slots = new Map<string, SlotHandlers>();
@@ -83,7 +83,7 @@ function dispatch(msg: FromWorker): void {
 
 function engine(): Worker {
   if (worker) return worker;
-  worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'tradoor-engine' });
+  worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'muara-engine' });
   workersMade += 1;
   worker.onmessage = (e: MessageEvent<FromWorker>) => {
     heardAt = Date.now();
@@ -101,8 +101,8 @@ export function send(msg: ToWorker, transfer: Transferable[] = []): void {
   engine().postMessage(msg, transfer);
 }
 
-// Development only: `__tradoorSend({ t: 'loseGpu', id: 'chart-0', ms: 1500 })` in the console.
-if (import.meta.env.DEV) (globalThis as { __tradoorSend?: typeof send }).__tradoorSend = send;
+// Development only: `__muaraSend({ t: 'loseGpu', id: 'chart-0', ms: 1500 })` in the console.
+if (import.meta.env.DEV) (globalThis as { __muaraSend?: typeof send }).__muaraSend = send;
 
 export function call<K extends CallName>(name: K, args: Calls[K]['args']): Promise<Calls[K]['result']> {
   if (failure) return Promise.reject(new Error(failure));
@@ -144,6 +144,9 @@ export function holdChart(panelId: string, handlers: SlotHandlers): HeldChart {
   slots.set(chart.id, handlers);
   return chart;
 }
+
+/** The engine slot of the chart panel `panelId`, while it holds one. */
+export const chartSlot = (panelId: string): string | null => charts.get(panelId)?.id ?? null;
 
 /** The panel's chart is off screen: kept, paused, while the panel still exists; freed once it does not. */
 export function releaseChart(panelId: string, stillOpen: boolean): void {

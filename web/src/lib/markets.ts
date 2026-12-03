@@ -32,7 +32,7 @@ export type Venue =
   | 'bingx-spot'
   | 'bingx-perp'
   | 'blofin-perp'
-  /** Series the tradoor server works out: the crypto market cap and its parts, the VIX. */
+  /** Series the Muara server works out: the crypto market cap and its parts, the VIX. */
   | 'index';
 
 export const VENUES = [...['binance', 'bybit', 'okx', 'bitget', 'kraken', 'gate', 'aster', 'htx', 'bitfinex', 'bitstamp', 'bingx'].flatMap((e) => [`${e}-spot`, `${e}-perp`]), 'hyperliquid-perp', 'lighter-perp', 'deribit-perp', 'blofin-perp', 'coinbase-spot', 'index'] as readonly Venue[];

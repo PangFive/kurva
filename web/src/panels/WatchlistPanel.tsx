@@ -27,6 +27,10 @@ import { blockOf, FLAG_COLORS, FLAGS, freshName, isSection, move, SECTION_NAME_M
 import type { WatchlistPanelState } from '../workspace/model';
 import { doc, marketOf, patchPanel, setLinkMarket, setPanelMarket, targetChart, timeframeOf } from '../workspace/store';
 import { tl, tlf } from '../lib/i18n';
+import type { SymbolCard } from '../engine/protocol';
+import { tfLabel } from '../lib/timeframes';
+import { MarketList } from './MarketList';
+import './symbol-card.css';
 
 interface Row {
   last: number;
@@ -155,15 +159,6 @@ async function fetch24hSparkline(market: string): Promise<number[] | null> {
   }
 }
 
-function loadStarred(): string[] {
-  try {
-    const raw = localStorage.getItem('kurva.wl.starred');
-    const arr = raw ? JSON.parse(raw) : null;
-    return Array.isArray(arr) ? arr : ['binance-perp:BTCUSDT', 'binance-perp:ETHUSDT', 'binance-perp:SOLUSDT'];
-  } catch {
-    return ['binance-perp:BTCUSDT', 'binance-perp:ETHUSDT', 'binance-perp:SOLUSDT'];
-  }
-}
 
 export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
   const id = props.panel.id;
@@ -177,15 +172,11 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
   const [query, setQuery] = createSignal('');
   const [kindFilter, setKindFilter] = createSignal<'all' | 'perp' | 'spot'>('perp');
   const [exFilter, setExFilter] = createSignal<string>('all');
-  const [starred, setStarred] = createSignal<string[]>(loadStarred());
+  /** Starred: in this panel's own list, the Watchlist tab. */
+  const inList = (item: string) => props.panel.markets.includes(item);
   const toggleStar = (item: string) => {
-    setStarred((prev) => {
-      const next = prev.includes(item) ? prev.filter((x) => x !== item) : [...prev, item];
-      try {
-        localStorage.setItem('kurva.wl.starred', JSON.stringify(next));
-      } catch {}
-      return next;
-    });
+    if (inList(item)) remove(item);
+    else patchPanel(id, { markets: [...props.panel.markets, item] });
   };
   let list!: HTMLDivElement;
 
@@ -216,9 +207,12 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
     setSparks(m, next);
   };
 
+  /** Every market with a row of this panel's own: the market list keeps its own rows. */
+  const rowMarkets = () => markets();
+
   // Seed 24h real hourly sparklines for visible markets.
   createEffect(() => {
-    for (const m of markets()) {
+    for (const m of rowMarkets()) {
       void fetch24hSparkline(m).then((pts) => {
         if (pts && pts.length >= 2) setSparks(m, pts);
       });
@@ -229,7 +223,7 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
   createEffect(() => {
     const c = products();
     if (!c) return;
-    for (const m of markets()) {
+    for (const m of rowMarkets()) {
       const p = c.byMarket.get(m);
       if (p?.lastPrice != null && !rows[m]) {
         setRows(m, { last: p.lastPrice, day: null, stale: true, move: 0 });
@@ -251,7 +245,8 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
     glows.set(m, setTimeout(() => setRows(m, 'move', 0), GLOW_MS));
   };
   createEffect(() => {
-    const want = new Set(markets());
+    const own = new Set(markets());
+    const want = new Set(rowMarkets());
     for (const [m, off] of subs) {
       if (!want.has(m)) {
         off();
@@ -266,7 +261,8 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
         const last = lastOf(m);
         if (last) setRows(m, { last: last.close, day: known ?? null, stale: !last.live, move: 0 });
         // Off a phone, the price follows every trade as a chart's does; a phone keeps to the lighter candle.
-        subs.set(m, watchDay(m, (day) => update(m, day), !mobile()));
+        // The market list's rows keep to the daily candle: a page of them following every trade would be a flood.
+        subs.set(m, watchDay(m, (day) => update(m, day), own.has(m) && !mobile()));
       }
     }
   });
@@ -298,6 +294,95 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
   const detailMarket = () => current() ?? markets()[0] ?? 'binance-perp:BTCUSDT';
   const derivs = useDerivativesMetrics(detailMarket);
   const [detailOpen, setDetailOpen] = createSignal(true);
+  const [detailHeight, setDetailHeight] = createSignal<number | null>((() => {
+    try {
+      const raw = localStorage.getItem('muara.wl.detailHeight') ?? localStorage.getItem('kurva.wl.detailHeight');
+      const v = Number(raw);
+      return Number.isFinite(v) && v >= 60 ? v : null;
+    } catch {
+      return null;
+    }
+  })());
+  const [splitDrag, setSplitDrag] = createSignal(false);
+  let panelRoot!: HTMLDivElement;
+  let detailBodyRef: HTMLDivElement | undefined;
+  const saveDetailHeight = (h: number | null) => {
+    setDetailHeight(h);
+    try {
+      if (h === null) localStorage.removeItem('muara.wl.detailHeight');
+      else localStorage.setItem('muara.wl.detailHeight', String(h));
+    } catch {}
+  };
+  const onSplitDown = (e: PointerEvent) => {
+    if (e.button !== 0 || !detailOpen()) return;
+    e.preventDefault();
+    const y0 = e.clientY;
+    const h0 = detailBodyRef?.offsetHeight ?? detailHeight() ?? 300;
+    const maxH = Math.max(120, (panelRoot?.clientHeight ?? 680) - 180);
+    setSplitDrag(true);
+    const onMove = (ev: PointerEvent) => {
+      const next = Math.round(Math.min(maxH, Math.max(60, h0 + (y0 - ev.clientY))));
+      setDetailHeight(next);
+    };
+    const onUp = () => {
+      setSplitDrag(false);
+      saveDetailHeight(detailHeight());
+      removeEventListener('pointermove', onMove);
+      removeEventListener('pointerup', onUp);
+      removeEventListener('pointercancel', onUp);
+    };
+    addEventListener('pointermove', onMove);
+    addEventListener('pointerup', onUp);
+    addEventListener('pointercancel', onUp);
+  };
+
+  // The card's lower half, as the reference's: the pair's liquidations over 24
+  // hours, its returns from a week to a year, and its technical rating on the
+  // timeframe of the chart it follows (crates/core/src/rating.rs).
+  const cardTimeframe = () => {
+    if (props.panel.link) return doc.links[props.panel.link].timeframe;
+    const chart = targetChart();
+    return chart ? timeframeOf(chart) : '1h';
+  };
+  const [card, setCard] = createSignal<SymbolCard | null>(null);
+  const [liq24, setLiq24] = createSignal<{ shorts: number; longs: number } | null>(null);
+  createEffect(() => {
+    const market = detailMarket();
+    const timeframe = cardTimeframe();
+    if (!detailOpen()) return;
+    let alive = true;
+    setCard(null);
+    const readCard = () =>
+      void call('symbolCard', { market, timeframe })
+        .then((c) => alive && setCard(c))
+        .catch(() => alive && setCard(null));
+    readCard();
+    const cardTimer = setInterval(readCard, 60_000);
+    setLiq24(null);
+    const perp = !(parseMarket(market)?.venue ?? '').endsWith('-spot');
+    const sym = market.slice(market.indexOf(':') + 1).toUpperCase();
+    const readLiq = () => {
+      if (!perp) return;
+      void fetch(`/api/feeds/kline?symbol=${encodeURIComponent(sym)}&interval=1h&kind=liq`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j: { primary?: number[]; secondary?: number[] } | null) => {
+          if (!alive || !j || !Array.isArray(j.primary)) return;
+          const last = (v: number[] | undefined) => (v ?? []).slice(-24).reduce((a, b) => a + (Number.isFinite(b) ? b : 0), 0);
+          // The pair's hourly liquidations: shorts first, longs second, as the feed carries them.
+          setLiq24({ shorts: last(j.primary), longs: last(j.secondary) });
+        })
+        .catch(() => undefined);
+    };
+    readLiq();
+    const liqTimer = setInterval(readLiq, 300_000);
+    onCleanup(() => {
+      alive = false;
+      clearInterval(cardTimer);
+      clearInterval(liqTimer);
+    });
+  });
+  const RATING: Record<string, string> = { strong_buy: 'Strong buy', buy: 'Buy', neutral: 'Neutral', sell: 'Sell', strong_sell: 'Strong sell' };
+  const SPANS = ['1W', '1M', '3M', '6M', 'YTD', '1Y'];
   const [cdNow, setCdNow] = createSignal(Date.now());
   onCleanup(
     (() => {
@@ -478,13 +563,10 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
     const q = query().trim().toLowerCase();
     const kf = kindFilter();
     const ef = exFilter();
-    const isWl = tab() === 'watchlist';
-    const stars = starred();
     const base = shown();
-    if (!isWl && !q && kf === 'all' && ef === 'all') return base;
+    if (!q && kf === 'all' && ef === 'all') return base;
     return base.filter((item) => {
-      if (isSection(item)) return !isWl && !q && kf === 'all' && ef === 'all';
-      if (isWl && !stars.includes(item)) return false;
+      if (isSection(item)) return !q && kf === 'all' && ef === 'all';
       if (q) {
         const sym = symbolOf(item).toLowerCase();
         const coin = baseCoin(item).toLowerCase();
@@ -510,7 +592,7 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
   };
 
   return (
-    <div class="panelcol wl">
+    <div class="panelcol wl" ref={panelRoot}>
       <div class="wl-top">
         <div class="wl-tabs">
           <button type="button" class="wl-tab" classList={{ active: tab() === 'market' }} onClick={() => setTab('market')}>
@@ -539,6 +621,7 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
           <Icon name="plus" size={13} />
         </button>
       </div>
+      <Show when={tab() === 'watchlist'}>
       <div class="wl-filters">
         <button type="button" class="wl-fpill active" onClick={() => setKindFilter('all')}>
           Crypto
@@ -567,6 +650,11 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
           24h
         </span>
       </div>
+      </Show>
+      <Show
+        when={tab() === 'watchlist'}
+        fallback={<MarketList keyword={query()} current={current()} inList={inList} onStar={toggleStar} onOpen={open} />}
+      >
       <div class="scroll wl-list" ref={list} onContextMenu={(e) => openMenu(e, null)}>
         <For each={filteredShown()}>
           {(item) =>
@@ -642,7 +730,7 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
                             <button
                               type="button"
                               class="wl-star"
-                              classList={{ on: starred().includes(item) }}
+                              classList={{ on: inList(item) }}
                               aria-label="Star"
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -688,6 +776,7 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
           <div class="wl-drop" style={{ top: `${Math.max(0, drag()!.lineY - 1)}px` }} />
         </Show>
       </div>
+      </Show>
       <Show when={derivs()}>
         {(d) => {
           const span = Math.max(1e-9, d().high24h - d().low24h);
@@ -695,6 +784,17 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
           const dec = digits(detailMarket(), d().lastPrice);
           return (
             <div class="mx-detail" classList={{ shut: !detailOpen() }}>
+              <Show when={detailOpen()}>
+                <div
+                  class="mx-detail-split"
+                  classList={{ drag: splitDrag() }}
+                  role="separator"
+                  aria-orientation="horizontal"
+                  data-tip="Drag to resize; double-click to reset"
+                  onPointerDown={onSplitDown}
+                  onDblClick={() => saveDetailHeight(null)}
+                />
+              </Show>
               <button class="mx-detail-head" onClick={() => setDetailOpen((v) => !v)}>
                 {(() => {
                   const coin = baseCoin(detailMarket());
@@ -716,7 +816,11 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
                 </span>
               </button>
               <Show when={detailOpen()}>
-                <div class="mx-detail-body">
+                <div
+                  class="mx-detail-body"
+                  ref={detailBodyRef}
+                  style={detailHeight() != null ? { height: `${detailHeight()}px` } : undefined}
+                >
                   <div class="mx-sub-line">
                     <span>{baseCoin(detailMarket())}</span>
                     <span>·</span>
@@ -754,7 +858,9 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
                     </span>
                   </div>
                   <div class="mx-kv num">
-                    <span class="dim">Funding · {formatCountdown(d().nextFundingTime, cdNow())}</span>
+                    <span class="dim">
+                      {tl('Funding rate')} <i class="sc-sub">· {tlf('settles in {0}', formatCountdown(d().nextFundingTime, cdNow()))}</i>
+                    </span>
                     <span class={d().fundingRate >= 0 ? 'bull' : 'bear'}>
                       {d().fundingRate >= 0 ? '+' : ''}{(d().fundingRate * 100).toFixed(4)}%
                     </span>
@@ -771,6 +877,95 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
                       <span class="bear">{(100 - d().takerBuyPct).toFixed(1)}% Sell</span>
                     </div>
                   </div>
+                  <Show when={liq24() && liq24()!.shorts + liq24()!.longs > 0 ? liq24() : null}>
+                    {(l) => {
+                      const total = () => l().shorts + l().longs;
+                      const share = () => (l().shorts / total()) * 100;
+                      return (
+                        <div class="mx-taker">
+                          <div class="sc-sec">
+                            <span>{tl('24h liquidations')}</span>
+                            <span class="num">${formatTurnover(total())}</span>
+                          </div>
+                          <div class="mx-taker-bar" data-tip={`Shorts $${formatTurnover(l().shorts)} · Longs $${formatTurnover(l().longs)}`}>
+                            <div class="buy" style={{ width: `${share()}%` }} />
+                            <div class="sell" style={{ width: `${100 - share()}%` }} />
+                          </div>
+                          <div class="mx-taker-nums num">
+                            <span class="bull">
+                              {tl('Shorts')} {share().toFixed(1)}%
+                            </span>
+                            <span class="dim">
+                              ${formatTurnover(l().shorts)} / ${formatTurnover(l().longs)}
+                            </span>
+                            <span class="bear">
+                              {(100 - share()).toFixed(1)}% {tl('Longs')}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    }}
+                  </Show>
+                  <Show when={card()?.returns.some((r) => r !== null)}>
+                    <div class="mx-taker">
+                      <div class="sc-sec">{tl('Performance')}</div>
+                      <div class="sc-perf">
+                        <For each={card()!.returns}>
+                          {(r, i) => {
+                            const strength = r === null ? 0 : Math.min(1, Math.abs(r) / 40);
+                            const tone = r === null ? '' : r >= 0 ? 'var(--bull)' : 'var(--bear)';
+                            return (
+                              <div classList={{ bull: r !== null && r >= 0, bear: r !== null && r < 0 }} style={tone ? { background: `color-mix(in srgb, ${tone} ${(8 + 22 * strength).toFixed(0)}%, transparent)` } : undefined}>
+                                <b class="num">{r === null ? '—' : formatPct(r)}</b>
+                                <span>{tl(SPANS[i()]!)}</span>
+                              </div>
+                            );
+                          }}
+                        </For>
+                      </div>
+                    </div>
+                  </Show>
+                  <Show when={card()?.rating}>
+                    {(r) => (
+                      <div class="mx-taker">
+                        <div class="sc-sec">
+                          <span>{tl('Technical rating')}</span>
+                          <span class="num">{tfLabel(cardTimeframe())}</span>
+                        </div>
+                        <div class="sc-scale">
+                          <i />
+                          <i />
+                          <i />
+                          <i />
+                          <i />
+                          <b style={{ left: `${Math.min(98, Math.max(2, ((r().score + 1) / 2) * 100)).toFixed(1)}%` }} />
+                        </div>
+                        <div class="mx-range-nums">
+                          <span class="dim">{tl('Sell')}</span>
+                          <span class="dim">{tl('Neutral')}</span>
+                          <span class="dim">{tl('Buy')}</span>
+                        </div>
+                        <div class="sc-verdict">
+                          <b classList={{ bull: r().score > 0.1, bear: r().score < -0.1 }}>{tl(RATING[r().label] ?? r().label)}</b>
+                          <span class="num">
+                            <span class="bull">{tlf('Buy {0}', r().buy)}</span> · {tlf('Neutral {0}', r().neutral)} · <span class="bear">{tlf('Sell {0}', r().sell)}</span>
+                          </span>
+                        </div>
+                        <div class="mx-kv num">
+                          <span class="dim">{tl('Moving averages (10)')}</span>
+                          <span>
+                            <span class="bull">{r().ma[0]}</span> / <span class="bear">{r().ma[1]}</span>
+                          </span>
+                        </div>
+                        <div class="mx-kv num">
+                          <span class="dim">{tl('Oscillators (7)')}</span>
+                          <span>
+                            <span class="bull">{r().osc[0]}</span> / {r().osc[2]} / <span class="bear">{r().osc[1]}</span>
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </Show>
                 </div>
               </Show>
             </div>

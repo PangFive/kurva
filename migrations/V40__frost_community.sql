@@ -7,7 +7,7 @@ ALTER TABLE frost_script ADD COLUMN public BOOLEAN NOT NULL DEFAULT false;
 -- What it shows and how to read it, in its author's words: needed to share it.
 ALTER TABLE frost_script ADD COLUMN about TEXT NOT NULL DEFAULT '';
 -- The chart it was shared from — market, timeframe and its settings there — for
--- the showcase to draw it on, live, with tradoor's own engine: no picture kept.
+-- the showcase to draw it on, live, with muara's own engine: no picture kept.
 ALTER TABLE frost_script ADD COLUMN preview_market TEXT;
 ALTER TABLE frost_script ADD COLUMN preview_timeframe TEXT;
 ALTER TABLE frost_script ADD COLUMN preview_inputs TEXT;

@@ -15,7 +15,7 @@ use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::Json;
 use serde_json::{json, Value};
-use tradoor_store::now_ms;
+use muara_store::now_ms;
 
 use crate::api::{owner, ApiError, ApiResult, AppState};
 use crate::telegram;
@@ -193,7 +193,7 @@ mod tests {
     use super::*;
 
     /// Needs a Postgres at DATABASE_URL with the schema applied; run with
-    /// `cargo test -p tradoor-server -- --ignored`.
+    /// `cargo test -p muara-server -- --ignored`.
     #[tokio::test]
     #[ignore = "needs a Postgres at DATABASE_URL"]
     async fn a_sign_in_hands_the_account_to_the_browser_that_asked_once_confirmed() {

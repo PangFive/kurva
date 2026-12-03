@@ -1,5 +1,5 @@
 /** Colours a workspace can override. Chart keys go to the engine; `ui.*` keys
- *  set the page's CSS tokens. Defaults mirror tradoor-render's Theme and styles.css. */
+ *  set the page's CSS tokens. Defaults mirror muara-render's Theme and styles.css. */
 
 export interface ThemeKey {
   name: string;

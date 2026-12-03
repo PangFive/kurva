@@ -38,7 +38,7 @@
 //! `TRADE` a trade (see `trade`), the equity a bar, and the bars decided as stopped.
 use std::cell::RefCell;
 
-use tradoor_frost_script::{backtest, describe, run, Bars, Other, Error, Exit, Funding, Inner, InputKind, Output, PlotKind, PlotStyle, Report, Settings, Size, Trade};
+use muara_frost_script::{backtest, describe, run, Bars, Other, Error, Exit, Funding, Inner, InputKind, Output, PlotKind, PlotStyle, Report, Settings, Size, Trade};
 
 #[derive(Default)]
 struct Out {
@@ -358,8 +358,8 @@ pub unsafe extern "C" fn fx_describe(src: *const u8, src_len: usize) -> u32 {
     let (text, ok) = match describe(src) {
         Ok(d) => {
             let mut t = format!("pane\t{}\n", u8::from(d.own_pane));
-            // Written by tradoor's own printer: the standard one weighs some 20 kB of wasm.
-            let num = tradoor_core::format::plain;
+            // Written by muara's own printer: the standard one weighs some 20 kB of wasm.
+            let num = muara_core::format::plain;
             let opt = |v: Option<f64>| v.map_or(String::new(), num);
             for i in &d.inputs {
                 let options: Vec<String> = i.options.iter().map(|o| clean(o)).collect();

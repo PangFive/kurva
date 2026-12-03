@@ -23,14 +23,14 @@ import { toast } from '../lib/toasts';
 import { session, takeNotice } from '../lib/owner';
 import { readPref, writePref } from '../lib/prefs';
 import { insertMarket, isSection, visible } from '../lib/watchlist';
-import { referralCard, startReferral } from '../lib/referral';
 import { editing, loadFormulas, setEditing } from '../lib/formulas';
 import { watchAnnouncements } from '../lib/announcement';
 import { AnnouncementBar } from '../components/AnnouncementBar';
 import { online, tellPresence } from '../lib/presence';
 import { Layout, panelTitle } from '../workspace/Layout';
 import { ChartPanel } from '../panels/ChartPanel';
-import { LAYOUTS, applyLayout } from '../workspace/presets';
+
+import { WorkspaceTabs } from '../components/Workspaces';
 import { addPanel, LINK_COLORS, newPanel, PANEL_TITLE, PANEL_TYPES, removePanel, tabsOf, TPO_SPLITS, type ChartPanelState, type DropZone, type LayoutNode, type Panel, type PanelType, type WatchlistPanelState } from '../workspace/model';
 import {
   detached,
@@ -67,8 +67,6 @@ const LayoutPicker = lazy(() => import('../components/LayoutPicker').then((m) =>
 const LayoutsMenu = lazy(() => import('../components/LayoutsMenu').then((m) => ({ default: m.LayoutsMenu })));
 const TpoSettings = lazy(() => import('../components/TpoSettings').then((m) => ({ default: m.TpoSettings })));
 const FootprintSettings = lazy(() => import('../components/FootprintSettings').then((m) => ({ default: m.FootprintSettings })));
-const ReferralDialog = lazy(() => import('../components/Referrals').then((m) => ({ default: m.ReferralDialog })));
-const ReferralCard = lazy(() => import('../components/Referrals').then((m) => ({ default: m.ReferralCard })));
 const Journal = lazy(() => import('../journal/Journal').then((m) => ({ default: m.Journal })));
 const Training = lazy(() => import('../training/Training').then((m) => ({ default: m.Training })));
 
@@ -126,7 +124,6 @@ function commands(): Command[] {
     { group: 'App', label: 'Settings and colours…', run: () => setOverlay({ kind: 'settings' }) },
     { group: 'App', label: 'Frost Script — write an indicator of your own', run: () => setEditing({ panelId: targetChart()?.id }) },
     { group: 'App', label: 'Keyboard shortcuts', hint: '?', run: () => setOverlay({ kind: 'help' }) },
-    { group: 'App', label: 'Support Kurva', run: () => setOverlay({ kind: 'referrals' }) },
     {
       group: 'App',
       label: 'Reset workspace to default',
@@ -309,10 +306,10 @@ function Health() {
   });
   const title = () =>
     ({
-      checking: 'Checking the MyTerminal server…',
+      checking: 'Checking the Muara server…',
       ok: 'Server and database reachable: drawings and layouts are saved.',
       db: 'The server answers but its database does not: drawings cannot be saved.',
-      down: 'The MyTerminal server is not reachable. Charts still load from the exchanges; drawings and layout sync are paused.',
+      down: 'The Muara server is not reachable. Charts still load from the exchanges; drawings and layout sync are paused.',
     })[state()];
   return (
     <span class="item" data-tip={title()}>
@@ -384,7 +381,7 @@ if (typeof window !== 'undefined') {
   setInterval(ping, 15_000);
 }
 
-/** tradoor messenger, open or not: its panel is loaded the first time it is opened. */
+/** Muara messenger, open or not: its panel is loaded the first time it is opened. */
 const [messengerOpen, setMessengerOpen] = createSignal(false);
 
 function RightRail() {
@@ -472,8 +469,8 @@ function StatusBar() {
       <button
         class="msgr-btn"
         classList={{ on: messengerOpen() }}
-        data-tip="Kurva messenger — talk with everyone here"
-        aria-label={tlf('tradoor messenger, {0} online', online())}
+        data-tip="Muara messenger — talk with everyone here"
+        aria-label={tlf('Muara messenger, {0} online', online())}
         aria-expanded={messengerOpen()}
         onClick={() => setMessengerOpen((v) => !v)}
       >
@@ -482,8 +479,8 @@ function StatusBar() {
         <span class="num">{online() || '·'}</span>
         <span class="lbl">{tl('online')}</span>
       </button>
-      <a class="dc" href="https://discord.gg/zCaWsFpXq4" target="_blank" rel="noopener" data-tip="tradoor on Discord — come and talk" aria-label={tl('tradoor on Discord')} />
-      <a class="gh" href="https://github.com/tradoor-terminal/tradoor" target="_blank" rel="noopener" data-tip="tradoor on GitHub — open source, AGPL-3.0" aria-label={tl('tradoor on GitHub')} />
+      <a class="dc" href="https://discord.gg/zCaWsFpXq4" target="_blank" rel="noopener" data-tip="Muara on Discord — come and talk" aria-label={tl('Muara on Discord')} />
+      <a class="gh" href="https://github.com/muara-terminal/muara" target="_blank" rel="noopener" data-tip="Muara on GitHub — open source, AGPL-3.0" aria-label={tl('Muara on GitHub')} />
       <Show when={messengerOpen()}>
         <Messenger onClose={() => setMessengerOpen(false)} />
       </Show>
@@ -533,8 +530,6 @@ function Overlays() {
             return <Settings onClose={closeOverlay} />;
           case 'help':
             return <Help onClose={closeOverlay} />;
-          case 'referrals':
-            return <ReferralDialog onClose={closeOverlay} />;
           case 'note':
             return <NoteInput initial={o.initial} onClose={closeOverlay} onSave={o.save} />;
         }
@@ -588,13 +583,12 @@ export function App() {
     // Signed in on the old address (public/moved.js marks it): here once more, and the account brings the rest.
     if (readPref('movedSignedIn') && !session()) {
       writePref('movedSignedIn', '');
-      toast({ tone: 'info', title: 'tradoor moved to tradoorterminal.com', body: 'Sign in with Telegram again here: your account brings your layouts, drawings, journal and scripts along.', action: () => setOverlay({ kind: 'settings' }) }, 30_000);
+      toast({ tone: 'info', title: 'Muara moved to muaraterminal.com', body: 'Sign in with Telegram again here: your account brings your layouts, drawings, journal and scripts along.', action: () => setOverlay({ kind: 'settings' }) }, 30_000);
     }
     if (!IS_CRAWLER) {
       tellPresence();
       void loadFormulas();
       watchAnnouncements();
-      startReferral();
       setTimeout(() => void import('../lib/signal-alerts').then((m) => m.watchSignals()), 4_000);
     }
     addEventListener('keydown', onKeyDown);
@@ -636,45 +630,7 @@ export function App() {
             <LayoutsMenu onClose={() => setTopMenu(null)} />
           </Show>
         </span>
-        <button
-          class="mx-ws-add"
-          data-tip="Scroll workspaces left"
-          aria-label="Scroll left"
-          onClick={() => document.querySelector('.mx-ws-tabs')?.scrollBy({ left: -160, behavior: 'smooth' })}
-        >
-          ‹
-        </button>
-        <nav class="mx-ws-tabs" aria-label="Workspaces">
-          <For each={LAYOUTS}>
-            {(preset) => (
-              <button
-                class="mx-ws-tab"
-                classList={{ on: (preset.id === 'classic' && doc.name === 'Default') || doc.name === preset.name }}
-                data-tip={preset.note}
-                onClick={() => update((d) => applyLayout(d, preset))}
-              >
-                {preset.id === 'classic' ? 'Workspace 1' : tl(preset.name)}
-              </button>
-            )}
-          </For>
-        </nav>
-        <button
-          class="mx-ws-add"
-          data-tip="Scroll workspaces right"
-          aria-label="Scroll right"
-          onClick={() => document.querySelector('.mx-ws-tabs')?.scrollBy({ left: 160, behavior: 'smooth' })}
-        >
-          ›
-        </button>
-        <button
-          class="mx-ws-add"
-          data-tip="Save or manage workspace layouts"
-          aria-label={tl('Layouts')}
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={() => toggle('layouts')}
-        >
-          <Icon name="plus" size={13} />
-        </button>
+        <WorkspaceTabs />
         <span class="spacer" />
         <button class="item" data-tip="Commands (/ or Ctrl K)" onClick={() => setOverlay({ kind: 'palette' })}>
           <Icon name="command" size={12} /> <span>{tl('Commands')}</span> <kbd>/</kbd>
@@ -738,10 +694,6 @@ export function App() {
       {/* Keyed: opened again on another formula, it starts over on that one. */}
       <Show when={editing()} keyed>
         {(e) => <FormulaEditor id={e.id} seed={e.seed} panelId={e.panelId} />}
-      </Show>
-      {/* Offered once, and never over a dialog, the phone's menu or the journal. */}
-      <Show when={referralCard() && !overlay() && !mobileMenu() && !journalOpen() && !trainingOpen()}>
-        <ReferralCard />
       </Show>
       <Toasts />
     </div>

@@ -195,7 +195,7 @@ test('a candle socket still needs data before it counts as live', async () => {
 });
 
 Deno.test('a blocked address is stepped over, so the relay is reached at once', () => {
-  const urls = ['wss://exchange.example/ws', 'wss://exchange2.example/ws', 'wss://tradoor.example/api/relay/ws?venue=binance-perp'];
+  const urls = ['wss://exchange.example/ws', 'wss://exchange2.example/ws', 'wss://muara.example/api/relay/ws?venue=binance-perp'];
   const dead = (url: string) => url.includes('exchange');
   assertEquals(nextUrl(urls, 0, () => false), urls[0], 'nothing known dead: the exchange first, as always');
   assertEquals(nextUrl(urls, 0, dead), urls[2], 'both exchange addresses dead on this network: straight to the relay');

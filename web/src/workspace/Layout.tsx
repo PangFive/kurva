@@ -29,6 +29,7 @@ const SignalsPanel = lazy(() => import('../panels/SignalsPanel').then((m) => ({ 
 const DomPanel = lazy(() => import('../panels/DomPanel').then((m) => ({ default: m.DomPanel })));
 const TapePanel = lazy(() => import('../panels/TapePanel').then((m) => ({ default: m.TapePanel })));
 const GexPanel = lazy(() => import('../panels/GexPanel').then((m) => ({ default: m.GexPanel })));
+const FootprintPanel = lazy(() => import('../panels/FootprintPanel').then((m) => ({ default: m.FootprintPanel })));
 
 /** Smallest a cell may be dragged to, in pixels. */
 const MIN_CELL = 90;
@@ -39,6 +40,7 @@ export function panelTitle(p: Panel): string {
   // Flow and Signal list what the server follows, whatever chart they drive.
   if (p.type === 'flow') return 'Flow';
   if (p.type === 'signals') return 'Signal';
+  if (p.type === 'footprint') return tl('Footprint signals');
   if (p.type === 'econ' || p.type === 'positions') return tl(PANEL_TITLE[p.type]);
   // Every trade and the book now: no timeframe to them.
   if (p.type === 'dom' || p.type === 'tape' || p.type === 'trade') return `${tl(PANEL_TITLE[p.type])} · ${symbolOf(marketOf(p))}`;
@@ -143,7 +145,7 @@ function MobileShell() {
     focusPanel(panel.id);
   };
 
-  const overlay = (kind: 'palette' | 'settings' | 'help' | 'referrals') => () => {
+  const overlay = (kind: 'palette' | 'settings' | 'help') => () => {
     setMobileMenu(false);
     setOverlay({ kind });
   };
@@ -239,11 +241,6 @@ function MobileShell() {
           <button onClick={overlay('palette')}>{tl('Commands')}</button>
           <button onClick={overlay('settings')}>{tl('Settings')}</button>
           <button onClick={overlay('help')}>{tl('Shortcuts')}</button>
-          <hr />
-          <button class="ref-item" onClick={overlay('referrals')}>
-            <Icon name="gift" size={15} />
-            <span class="grow">{tl('Support tradoor')}</span>
-          </button>
         </nav>
       </Show>
     </>
@@ -539,6 +536,8 @@ function PanelView(props: { panel: Panel }) {
       return <TapePanel panel={p} />;
     case 'gex':
       return <GexPanel panel={p} />;
+    case 'footprint':
+      return <FootprintPanel panel={p} />;
     case 'econ':
       return <EconPanel panel={p} />;
     case 'trade':

@@ -51,17 +51,17 @@ export const SOURCES: Record<string, { name: string; source: string }> = {
 };
 
 /**
- * tradoor's own scripts the picker offers beside the built-in indicators, by id
+ * Muara's own scripts the picker offers beside the built-in indicators, by id
  * (an id with a dot is never one the server gives): what the picker lists, and their text.
  */
 export const BUILT_IN: Record<string, { name: string; about: string; keywords: string; where: string }> = {
-  'tradoor.cvdaggregated': {
+  'muara.cvdaggregated': {
     name: 'CVD Aggregated',
     where: 'under candles',
     about: 'One coin’s cumulative volume delta on each exchange you tick, a line each, and their total, under the candles or in its own pane: perpetuals, spot or both, in coins or dollars. A Frost Script: its source shows how to read any market with cvd("bybit-perp").',
     keywords: 'cvd cumulative volume delta exchanges aggregate aggregated combined multi exchange screener perp spot binance bybit okx coinbase frost script',
   },
-  'tradoor.obv': {
+  'muara.obv': {
     name: 'On-Balance Volume',
     where: 'own pane',
     about: 'A bar’s volume added when it closes up and taken away when it closes down, kept as a running total, with an SMA or EMA of it: in coins or dollars. A Frost Script.',
@@ -69,13 +69,13 @@ export const BUILT_IN: Record<string, { name: string; about: string; keywords: s
   },
 };
 
-export const SCRIPTS: Record<string, string> = { 'tradoor.cvdaggregated': cvdaggregated, 'tradoor.obv': obv };
+export const SCRIPTS: Record<string, string> = { 'muara.cvdaggregated': cvdaggregated, 'muara.obv': obv };
 
 /** One of them, as the Community gives a script; not found, as it says so. */
 export function builtIn(id: string): CommunityScript & { source: string } {
   const b = BUILT_IN[id];
   if (!b) throw Object.assign(new Error('no such script'), { status: 404 });
-  return { id, name: b.name, source: SCRIPTS[id]!, about: b.about, preview: null, username: 'tradoor', updated: 0, created: 0 };
+  return { id, name: b.name, source: SCRIPTS[id]!, about: b.about, preview: null, username: 'muara', updated: 0, created: 0 };
 }
 
 /** The built-ins a script cannot be written for, and why: each reads what a script is not given. */

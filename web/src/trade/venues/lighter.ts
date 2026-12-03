@@ -1,7 +1,7 @@
 /**
  * Lighter in the trade worker. One hub a network: the markets (prices and sizes
  * as integers, by each market's decimals), one socket for the best bids and
- * asks and every account's positions, trades and figures, and tradoor's own
+ * asks and every account's positions, trades and figures, and Muara's own
  * signer (signers/lighter), which signs orders, cancels, changes and leverage
  * and has no way to sign a transfer or a withdrawal.
  *
@@ -19,8 +19,8 @@ export const LIGHTER: Record<Network, { http: string; ws: string; chain: number;
   testnet: { http: 'https://testnet.zklighter.elliot.ai', ws: 'wss://testnet.zklighter.elliot.ai/stream', chain: 300, app: 'https://testnet.app.lighter.xyz' },
 };
 
-/** The API key index tradoor takes unless told otherwise: one of its own, so no other app's key is replaced. */
-export const TRADOOR_KEY_INDEX = 128;
+/** The API key index Muara takes unless told otherwise: one of its own, so no other app's key is replaced. */
+export const MUARA_KEY_INDEX = 128;
 
 interface Market extends MarketInfo {
   id: number;
@@ -65,7 +65,7 @@ export class LighterHub implements Hub {
     return LIGHTER[this.network];
   }
 
-  /** tradoor's Lighter signer, loaded the first time it is needed: a few megabytes, so only then. */
+  /** Muara's Lighter signer, loaded the first time it is needed: a few megabytes, so only then. */
   signer(): Promise<SignerCall> {
     this.signerCall ??= (async () => {
       const { wasm, glue } = this.signerUrls();
@@ -73,7 +73,8 @@ export class LighterHub implements Hub {
       const go = new (globalThis as unknown as { Go: new () => { importObject: WebAssembly.Imports; run(i: WebAssembly.Instance): Promise<void> } }).Go();
       const { instance } = await WebAssembly.instantiateStreaming(fetch(wasm), go.importObject).catch(async () => WebAssembly.instantiate(await (await fetch(wasm)).arrayBuffer(), go.importObject));
       void go.run(instance);
-      const fn = (globalThis as unknown as { tradoorLighter?: (json: string) => string }).tradoorLighter;
+      const g = globalThis as unknown as { muaraLighter?: (json: string) => string; tradoorLighter?: (json: string) => string };
+      const fn = g.muaraLighter ?? g.tradoorLighter;
       if (!fn) throw new Error('The Lighter signer did not start');
       return (req) => JSON.parse(fn(JSON.stringify(req)));
     })();
@@ -267,7 +268,7 @@ export class LighterHub implements Hub {
   }
 }
 
-/** An id of tradoor's own for an order: unique across markets, under 2^47. */
+/** An id of Muara's own for an order: unique across markets, under 2^47. */
 const clientIndex = () => {
   const b = crypto.getRandomValues(new Uint32Array(2));
   return (b[0]! & 0x7fff) * 2 ** 32 + b[1]!;

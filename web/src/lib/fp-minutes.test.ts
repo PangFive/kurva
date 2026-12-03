@@ -10,7 +10,7 @@ Deno.test('a market is recorded a hundred-thousandth of its price apart, no fine
   assertEquals(levelFor(0.000012, 8), 1e-8);
 });
 
-Deno.test('trades land in their minute and level, bought and sold apart, and a resent snapshot is left out', () => {
+Deno.test('trades land in their minute and the level whose row they fall in, bought and sold apart, and a resent snapshot is left out', () => {
   const book = new MinuteBook(1, 10 * MINUTE);
   assertEquals(book.add(10 * MINUTE - 5, 100, 1, true), false, 'before the recording began');
   book.add(10 * MINUTE + 1_000, 100.4, 2, true);
@@ -18,7 +18,7 @@ Deno.test('trades land in their minute and level, bought and sold apart, and a r
   book.add(11 * MINUTE + 1, 100.4, 3, false);
   assertEquals(book.add(10 * MINUTE + 3_000, 100, 1, true), false, 'a minute older than the newest: resent');
   const done = book.take(11 * MINUTE);
-  assertEquals(done.map(([at, l]) => [at, [...l]]), [[10 * MINUTE, [[100, [2, 0]], [101, [0, 1]]]]]);
+  assertEquals(done.map(([at, l]) => [at, [...l]]), [[10 * MINUTE, [[100, [2, 1]]]]], '100.4 and 100.6 are both in the row from 100 to 101');
   assertEquals([...book.minutes.keys()], [11 * MINUTE], 'the minute still going stays');
 });
 

@@ -3,6 +3,7 @@ mod feeds;
 mod dns;
 mod gex;
 mod liquidations;
+mod logos;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -25,24 +26,26 @@ use serde_json::{json, Value};
 use tokio::sync::Mutex;
 use tokio_tungstenite::tungstenite::Message as UpstreamMsg;
 use tower_http::services::{ServeDir, ServeFile};
-use tradoor_venues::binance;
+use muara_venues::binance;
 
 use crate::catalog::Catalog;
 use crate::feeds::{
-    FeedKlineQuery, FeedLiqHeatQuery, FeedObHeatQuery, FeedOrderFlowQuery, FeedClient,
+    FeedKlineQuery, FeedLiqHeatQuery, FeedObHeatQuery, FeedOrderFlowQuery, FeedClient, LargeTradesQuery, MarketDerivedQuery, MarketListQuery,
 };
 use crate::dns::Doh;
 use crate::gex::{GexQuery, GexStore};
 use crate::liquidations::LiquidationStore;
 
 #[derive(Parser)]
-#[command(about = "Tradoor local standalone server with DoH exchange proxy")]
+#[command(about = "Muara local standalone server with DoH exchange proxy")]
 struct Cli {
+    #[arg(long, env = "HOST", default_value = "127.0.0.1")]
+    host: std::net::IpAddr,
     #[arg(long, env = "PORT", default_value = "3456")]
     port: u16,
-    #[arg(long, env = "TRADOOR_DATA_DIR", default_value = "./data")]
+    #[arg(long, env = "MUARA_DATA_DIR", default_value = "./data")]
     data_dir: PathBuf,
-    #[arg(long, env = "TRADOOR_WEB_DIR", default_value = "./web/dist")]
+    #[arg(long, env = "MUARA_WEB_DIR", default_value = "./web/dist")]
     web_dir: PathBuf,
 }
 
@@ -105,6 +108,7 @@ struct AppState {
     http: reqwest::Client,
     catalog: Arc<Catalog>,
     liq: Arc<LiquidationStore>,
+    logos: Arc<logos::Logos>,
     gex: Arc<GexStore>,
     feeds: Arc<FeedClient>,
     store_path: PathBuf,
@@ -119,7 +123,8 @@ fn now_ms() -> i64 {
 
 fn owner_id(headers: &HeaderMap) -> String {
     headers
-        .get("x-tradoor-owner")
+        .get("x-muara-owner")
+        .or_else(|| headers.get("x-tradoor-owner"))
         .and_then(|v| v.to_str().ok())
         .filter(|s| (4..=128).contains(&s.len()))
         .unwrap_or("local-default-owner")
@@ -165,7 +170,7 @@ async fn main() -> anyhow::Result<()> {
     let doh = Doh::new()?;
     let http = reqwest::Client::builder()
         .dns_resolver(doh.resolver())
-        .user_agent("tradoor-local/0.9.1")
+        .user_agent("muara-local/0.9.1")
         .timeout(Duration::from_secs(20))
         .build()?;
 
@@ -174,17 +179,27 @@ async fn main() -> anyhow::Result<()> {
 
     let liq = LiquidationStore::new(http.clone(), Arc::clone(&doh));
     liq.keep_live();
+    let logos = Arc::new(logos::Logos::new(http.clone(), cli.data_dir.clone()));
     let gex = Arc::new(GexStore::new(http.clone()));
     let feeds = Arc::new(FeedClient::new(http.clone()));
 
-    let store_path = cli.data_dir.join("tradoor-store.json");
-    let store = Arc::new(Mutex::new(load_store(&store_path)));
+    let store_path = cli.data_dir.join("muara-store.json");
+    let legacy_store = cli.data_dir.join("tradoor-store.json");
+    let initial_store = if store_path.exists() {
+        load_store(&store_path)
+    } else if legacy_store.exists() {
+        load_store(&legacy_store)
+    } else {
+        StoreData::default()
+    };
+    let store = Arc::new(Mutex::new(initial_store));
 
     let state = AppState {
         doh,
         http,
         catalog,
         liq,
+        logos,
         gex,
         feeds,
         store_path,
@@ -237,6 +252,11 @@ async fn main() -> anyhow::Result<()> {
         .route("/feeds/liq-heatmap", get(feed_liq_heatmap))
         .route("/feeds/liquidity-heatmap", get(feed_liquidity_heatmap))
         .route("/feeds/orderflow", get(feed_orderflow))
+        .route("/feeds/market-list", get(feed_market_list))
+        .route("/feeds/large-trades", get(|State(state): State<AppState>, Query(q): Query<LargeTradesQuery>| async move { Json(state.feeds.large_trades(q).await) }))
+        .route("/feeds/market-derived", get(feed_market_derived))
+        .route("/logo", get(|State(state): State<AppState>, Query(q): Query<logos::LogoQuery>| async move { state.logos.get(&q.url).await }))
+        .route("/feeds/market-exchanges", get(|State(state): State<AppState>| async move { Json(state.feeds.market_exchanges().await) }))
         .route("/flow", get(|| async { Json(json!({ "watching": false, "markets": [], "events": [] })) }))
         .route("/flow/minutes", get(|| async { Json(json!({ "market": "", "thresholdUsd": 100000, "minutes": [] })) }))
         .route("/signals", get(|| async { Json(json!({ "scannedAt": null, "bar": null, "markets": 0, "nextAt": 0, "timeframe": "4h", "notify": false, "notifyTouch": false, "notifyLimits": false, "telegram": false, "linked": false, "signals": [], "ended": [], "touches": [], "endedTouches": [] })) }))
@@ -266,8 +286,8 @@ async fn main() -> anyhow::Result<()> {
         .layer(middleware::from_fn(cors_and_headers))
         .with_state(state);
 
-    let addr = SocketAddr::from(([127, 0, 0, 1], cli.port));
-    println!("Tradoor Terminal (DoH Local Server) running at http://localhost:{}/", cli.port);
+    let addr = SocketAddr::new(cli.host, cli.port);
+    println!("Muara (DoH Local Server) running at http://{}:{}/", cli.host, cli.port);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     axum::serve(listener, app).await?;
     Ok(())
@@ -561,6 +581,14 @@ async fn feed_kline(State(state): State<AppState>, Query(q): Query<FeedKlineQuer
     Json(state.feeds.kline(q).await)
 }
 
+async fn feed_market_list(State(state): State<AppState>, Query(q): Query<MarketListQuery>) -> Json<Value> {
+    Json(state.feeds.market_list(q).await)
+}
+
+async fn feed_market_derived(State(state): State<AppState>, Query(q): Query<MarketDerivedQuery>) -> Json<Value> {
+    Json(state.feeds.market_derived(q).await)
+}
+
 async fn feed_liq_heatmap(
     State(state): State<AppState>,
     Query(q): Query<FeedLiqHeatQuery>,
@@ -584,8 +612,10 @@ async fn feed_liquidity_heatmap(
 async fn feed_orderflow(
     State(state): State<AppState>,
     Query(q): Query<FeedOrderFlowQuery>,
-) -> Json<Value> {
-    Json(state.feeds.orderflow(q).await)
+) -> Response {
+    // As the JSON the feed client keeps: no parsing it again for each answer.
+    let body = state.feeds.orderflow(q).await;
+    ([(header::CONTENT_TYPE, "application/json")], Body::from(axum::body::Bytes::copy_from_slice(&body))).into_response()
 }
 
 // ------------------------------------------------------------------ Workspaces & Favourites
@@ -717,6 +747,20 @@ struct DrawingScope {
     market: String,
     timeframe: String,
     chart: Option<String>,
+    /// The workspace the drawings belong to; none for the training chart's.
+    ws: Option<String>,
+}
+
+/// The workspace a drawing was made in. One from before workspaces had ids is the first's.
+fn drawing_ws(d: &Value) -> &str {
+    d.get("_ws").and_then(Value::as_str).unwrap_or("main")
+}
+
+/// Whether a stored drawing is in `q`'s scope: its market, its kind of chart, and its workspace.
+fn in_scope(d: &Value, q: &DrawingScope, chart: &str) -> bool {
+    d.get("market").and_then(Value::as_str) == Some(&q.market)
+        && d.get("_chart").and_then(Value::as_str).unwrap_or("candles") == chart
+        && (chart == "training" || drawing_ws(d) == q.ws.as_deref().unwrap_or("main"))
 }
 
 async fn drawings_list(
@@ -731,12 +775,7 @@ async fn drawings_list(
         .drawings
         .get(&owner)
         .map(|list| {
-            list.iter()
-                .filter(|d| {
-                    d.get("market").and_then(Value::as_str) == Some(&q.market)
-                        && d.get("_chart").and_then(Value::as_str).unwrap_or("candles") == chart
-                })
-                .cloned()
+            list.iter().filter(|d| in_scope(d, &q, chart)).cloned()
                 .collect()
         })
         .unwrap_or_default();
@@ -759,6 +798,7 @@ async fn drawings_create(
             "market": q.market,
             "timeframe": q.timeframe,
             "_chart": chart,
+            "_ws": q.ws.clone().unwrap_or_else(|| "main".into()),
             "kind": body.get("kind").cloned().unwrap_or(json!("trendline")),
             "points": body.get("points").cloned().unwrap_or(json!([])),
             "style": body.get("style").cloned().unwrap_or(json!({})),
@@ -830,10 +870,7 @@ async fn drawings_clear(
         let mut s = state.store.lock().await;
         if let Some(list) = s.drawings.get_mut(&owner) {
             let before = list.len();
-            list.retain(|d| {
-                !(d.get("market").and_then(Value::as_str) == Some(&q.market)
-                    && d.get("_chart").and_then(Value::as_str).unwrap_or("candles") == chart)
-            });
+            list.retain(|d| !in_scope(d, &q, chart));
             deleted = before - list.len();
         }
     }
@@ -1008,7 +1045,7 @@ async fn scripts_create(
     let owner = owner_id(&headers);
     let source = body.get("source").and_then(Value::as_str).unwrap_or("").to_string();
     let src_chk = source.clone();
-    let checks = tokio::task::spawn_blocking(move || tradoor_frost_script::describe(&src_chk).is_ok())
+    let checks = tokio::task::spawn_blocking(move || muara_frost_script::describe(&src_chk).is_ok())
         .await
         .unwrap_or(false);
     let script = {
@@ -1043,7 +1080,7 @@ async fn scripts_update(
     let owner = owner_id(&headers);
     let source = body.get("source").and_then(Value::as_str).unwrap_or("").to_string();
     let src_chk = source.clone();
-    let checks = tokio::task::spawn_blocking(move || tradoor_frost_script::describe(&src_chk).is_ok())
+    let checks = tokio::task::spawn_blocking(move || muara_frost_script::describe(&src_chk).is_ok())
         .await
         .unwrap_or(false);
     let mut found = None;

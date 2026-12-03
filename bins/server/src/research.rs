@@ -1,4 +1,4 @@
-//! `tradoor-server signal-research out.jsonl`
+//! `muara-server signal-research out.jsonl`
 //!
 //! The screener's four-hour rules (`drives`) replayed over a long history of
 //! the coins it screens — some five hundred days where a coin has them, not
@@ -18,10 +18,10 @@ use std::time::Duration;
 use anyhow::{anyhow, bail, Context};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
-use tradoor_core::indicators::{ema, rsi, stoch_rsi};
-use tradoor_core::{Candle, Interval};
-use tradoor_store::now_ms;
-use tradoor_venues::{binance, bybit, Exchange, MarketRef};
+use muara_core::indicators::{ema, rsi, stoch_rsi};
+use muara_core::{Candle, Interval};
+use muara_store::now_ms;
+use muara_venues::{binance, bybit, Exchange, MarketRef};
 
 use crate::catalog::Catalog;
 use crate::dns::Doh;

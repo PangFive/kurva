@@ -21,7 +21,7 @@
 //! table says what each came to: its volume, its delta, that delta as a share
 //! of the volume, and the most and least the delta reached on the way.
 
-use tradoor_core::num::Within;
+use muara_core::num::Within;
 use crate::color::Color;
 use crate::paint::{Align, Baseline, Frame, Rect};
 use crate::theme::Theme;
@@ -406,7 +406,7 @@ fn short(v: f64) -> String {
         n if n >= 0.01 => 2,
         _ => 3,
     };
-    format!("{sign}{}{unit}", tradoor_core::format::fixed(n, decimals))
+    format!("{sign}{}{unit}", muara_core::format::fixed(n, decimals))
 }
 
 

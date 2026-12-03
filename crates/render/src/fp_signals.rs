@@ -386,6 +386,138 @@ pub fn signals(w: &Window, kinds: u8) -> Vec<Signal> {
     out
 }
 
+/// The rows at a bar's bottom or top a signal reads: a quarter of them, one to three.
+fn quarter(n: usize) -> usize {
+    ((0.25 * n as f64).round() as usize).clamp(1, 3)
+}
+
+/// What a signal stands on, for a list that says it in words.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Why {
+    /// The flow it rests on: the selling or buying absorbed, the trapped side's
+    /// at the break, the volume at an exhausted edge, or how far the cumulative
+    /// delta moved over a divergence's swing.
+    pub amount: f64,
+    /// A share: of the bar's own selling or buying (absorption), of an average
+    /// row (exhaustion), the delta of the volume (bar divergence).
+    pub share: f64,
+    /// The bar it reaches back to: the trapped traders' bar, or a divergence's earlier pivot.
+    pub back: Option<usize>,
+}
+
+/// The numbers behind `s`, read from the same window it was found in.
+pub fn explain(w: &Window, s: &Signal) -> Why {
+    let Some(bar) = w.at(s.index) else { return Why::default() };
+    let h = &bar.rows;
+    let u = h.len();
+    if u == 0 {
+        return Why::default();
+    }
+    let c = quarter(u);
+    let bought = (bar.volume + bar.delta) / 2.0;
+    let sold = (bar.volume - bar.delta) / 2.0;
+    let of = |part: f64, whole: f64| if whole > 0.0 { part / whole } else { 0.0 };
+    match s.kind {
+        Kind::Absorption if s.bull => {
+            let amount: f64 = h[..c].iter().map(|r| r.sell).sum();
+            Why { amount, share: of(amount, sold), back: None }
+        }
+        Kind::Absorption => {
+            let amount: f64 = h[u - c..].iter().map(|r| r.buy).sum();
+            Why { amount, share: of(amount, bought), back: None }
+        }
+        Kind::Exhaustion => {
+            let edge = if s.bull { h[0] } else { h[u - 1] };
+            let amount = edge.buy + edge.sell;
+            Why { amount, share: of(amount, bar.volume / u as f64), back: None }
+        }
+        Kind::BarDivergence => Why { amount: bar.delta, share: of(bar.delta, bar.volume), back: None },
+        Kind::Trapped => {
+            let Some((caught, _, _)) = s.zone else { return Why::default() };
+            let Some(r) = w.at(caught).map(|a| &a.rows).filter(|r| !r.is_empty()) else { return Why::default() };
+            let d = quarter(r.len());
+            let amount: f64 = if s.bull { r[..d].iter().map(|x| x.sell).sum() } else { r[r.len() - d..].iter().map(|x| x.buy).sum() };
+            Why { amount, share: 0.0, back: Some(caught) }
+        }
+        Kind::Divergence => {
+            let Some((from, _)) = s.from else { return Why::default() };
+            let amount: f64 = (from + 1..=s.index).map(|t| w.at(t).map_or(0.0, |b| b.delta)).sum();
+            Why { amount, share: 0.0, back: Some(from) }
+        }
+    }
+}
+
+/// What the side panel says of one bar, as the reference's card lists it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Facts {
+    pub volume: f64,
+    pub delta: f64,
+    pub buy: f64,
+    pub sell: f64,
+    pub trades: f64,
+    /// Coins a trade.
+    pub avg: f64,
+    pub poc: f64,
+    pub va_low: f64,
+    pub va_high: f64,
+    pub buy_imbalances: usize,
+    pub sell_imbalances: usize,
+    pub big_cells: usize,
+    /// Both sides traded at its top row, and at its bottom.
+    pub unfinished_top: bool,
+    pub unfinished_bottom: bool,
+}
+
+pub fn facts(a: &Analysis) -> Facts {
+    let rows = &a.rows;
+    let Some((first, last)) = rows.first().zip(rows.last()) else { return Facts::default() };
+    let trades: f64 = rows.iter().map(|r| r.count).sum();
+    let coins: f64 = rows.iter().map(|r| r.avg * r.count).sum();
+    let count = |bit: u8| a.flags.iter().filter(|f| *f & bit != 0).count();
+    Facts {
+        volume: a.volume,
+        delta: a.delta,
+        buy: (a.volume + a.delta) / 2.0,
+        sell: (a.volume - a.delta) / 2.0,
+        trades,
+        avg: if trades > 0.0 { coins / trades } else { 0.0 },
+        poc: (rows[a.poc].low + rows[a.poc].high) / 2.0,
+        va_low: rows[a.va.0].low,
+        va_high: rows[a.va.1].high,
+        buy_imbalances: count(1),
+        sell_imbalances: count(2),
+        big_cells: count(16),
+        unfinished_top: last.buy > 0.0 && last.sell > 0.0,
+        unfinished_bottom: first.buy > 0.0 && first.sell > 0.0,
+    }
+}
+
+/// A stacked-imbalance zone: the bar it starts at, its price span, its rows, the
+/// buyers' or the sellers', and the first later bar to trade back into it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Zone {
+    pub index: usize,
+    pub low: f64,
+    pub high: f64,
+    pub rows: usize,
+    pub buyers: bool,
+    pub filled: Option<usize>,
+}
+
+/// Every stacked-imbalance zone in the window, oldest first, as the chart draws them.
+pub fn zones(w: &Window) -> Vec<Zone> {
+    let mut out = Vec::new();
+    for l in w.from..=w.last {
+        let Some(a) = w.at(l) else { continue };
+        for &(from, to, buyers) in &a.runs {
+            let (low, high) = (a.rows[from].low, a.rows[to].high);
+            let filled = (l + 1..=w.last).find(|&t| if buyers { w.low(t) <= high } else { w.high(t) >= low });
+            out.push(Zone { index: l, low, high, rows: to - from + 1, buyers, filled });
+        }
+    }
+    out
+}
+
 /// What the chart lends the painter: a bar's middle by its index, and the scale.
 pub struct View<'a> {
     pub plot: Rect,
@@ -661,8 +793,46 @@ mod tests {
         assert!(s.iter().any(|s| s.kind == Kind::Divergence && !s.bull && s.index == 7 && s.from.map(|o| o.0) == Some(2)), "{s:?}");
     }
 
+    #[test]
+    fn a_signal_says_what_it_stands_on() {
+        // The absorption above: ten sold at the bottom row of twelve sold in all.
+        let mut bars: Vec<_> = (0..12).map(|_| quiet()).collect();
+        bars.push((101.0, 105.0, 100.0, 104.5, vec![(100.0, 2.0, 10.0), (101.0, 1.0, 1.0), (102.0, 1.0, 1.0), (103.0, 1.0, 1.0), (104.0, 1.0, 1.0)]));
+        let w = window(&bars);
+        let s = signals(&w, 1).into_iter().find(|s| s.kind == Kind::Absorption).expect("absorption");
+        let why = explain(&w, &s);
+        assert_eq!((why.amount, (why.share * 100.0).round()), (10.0, 71.0), "ten of the fourteen sold, in the bottom row: {why:?}");
+        // The trap above: the breakout bar's top row bought five, sprung a bar later.
+        let mut bars: Vec<_> = (0..12).map(|_| quiet()).collect();
+        bars.push((101.0, 105.0, 102.0, 104.5, vec![(102.0, 5.0, 1.0), (103.0, 5.0, 1.0), (104.0, 5.0, 1.0)]));
+        bars.push((101.5, 102.0, 100.0, 100.5, vec![(100.0, 1.0, 2.0), (101.0, 1.0, 2.0), (102.0, 0.0, 1.0)]));
+        let w = window(&bars);
+        let s = signals(&w, 2).into_iter().find(|s| s.kind == Kind::Trapped).expect("trap");
+        assert_eq!(explain(&w, &s), Why { amount: 5.0, share: 0.0, back: Some(12) });
+        // The divergence above: delta from the earlier pivot's next bar to the later pivot.
+        let mk = |h: f64, d: f64| (h - 2.0, h, h - 3.0, h - 1.0, vec![(h - 3.0, d.max(0.0), (-d).max(0.0))]);
+        let highs = [10.0, 11.0, 15.0, 11.0, 10.0, 11.0, 12.0, 16.0, 12.0, 11.0];
+        let deltas = [1.0, 1.0, 5.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0];
+        let w = window(&highs.iter().zip(deltas).map(|(h, d)| mk(*h, d)).collect::<Vec<_>>());
+        let s = signals(&w, 4).into_iter().find(|s| s.kind == Kind::Divergence).expect("divergence");
+        assert_eq!(explain(&w, &s), Why { amount: -5.0, share: 0.0, back: Some(2) }, "bars 3 to 7, a delta of one sold each");
+    }
+
+    #[test]
+    fn a_stacked_zone_stays_open_until_a_later_bar_trades_back_into_it() {
+        // Three rows each bought three times the row beneath sold: a buying stack from 101 to 104.
+        let stack = (100.0, 104.0, 100.0, 103.5, vec![(100.0, 0.0, 1.0), (101.0, 6.0, 1.0), (102.0, 6.0, 1.0), (103.0, 6.0, 1.0)]);
+        let above = (105.0, 107.0, 104.5, 106.0, vec![(104.0, 1.0, 1.0)]);
+        let w = window(&[stack.clone(), above.clone()]);
+        let z = zones(&w);
+        assert_eq!(z.len(), 1, "{z:?}");
+        assert_eq!((z[0].index, z[0].low, z[0].high, z[0].rows, z[0].buyers, z[0].filled), (0, 101.0, 104.0, 3, true, None));
+        let back = (104.0, 104.5, 103.0, 103.5, vec![(103.0, 1.0, 1.0)]);
+        assert_eq!(zones(&window(&[stack, above, back]))[0].filled, Some(2), "the bar whose low reached the zone's top");
+    }
+
     /// The signals on a recorded file, one per line, for comparing with the
-    /// reference's own: `FP_FIXTURE=<file> cargo test -p tradoor-render fp_fixture -- --ignored --nocapture`.
+    /// reference's own: `FP_FIXTURE=<file> cargo test -p muara-render fp_fixture -- --ignored --nocapture`.
     /// The file: a first line `merge unit from first last`, then a bar a line,
     /// `open high low close` and its rows as `;low,buy,sell,buyUsd,sellUsd,buyTrades,sellTrades`.
     #[test]

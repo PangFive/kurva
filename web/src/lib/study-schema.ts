@@ -1,7 +1,7 @@
 /**
  * The indicators as a reader meets them: what each is called, where the picker
  * files it, and how its settings ask for its inputs and styles. Loaded with the
- * picker and the settings dialog; the engine's own list (tradoor-core studies)
+ * picker and the settings dialog; the engine's own list (muara-core studies)
  * holds only what it computes with.
  */
 import { OI_VENUES } from '../engine/open-interest';
@@ -38,10 +38,12 @@ const STUDIES: Record<string, Described> = {
   flow: { name: 'Net Taker Flow Marks', category: 'Flow and positioning', keywords: 'delta orderflow buyers sellers', about: 'Minutes whose net taker flow ran hard one way, marked where they traded, the dot larger the harder it ran. What counts as hard is the size set per market in the Flow panel, and the server keeps two days of them.' },
   volumedelta: { name: 'Volume Delta', category: 'Flow and positioning', keywords: 'cvd cumulative taker buyers sellers orderflow', about: 'What market buyers took less what market sellers did, in coins, bar by bar or added up. Exact where the exchange reports its buyers, as Binance does. Any other bar is estimated from where it closed in its range, and the legend says how many are.' },
   cvd: { name: 'Cumulative Volume Delta', category: 'Flow and positioning', keywords: 'cvd delta cumulative taker buyers sellers orderflow divergence', about: 'What market buyers took less what market sellers did, added up bar by bar in a pane of its own, as a line or as candles of each bar’s move. It can start again from zero each session, week, month, quarter or year, and carry an EMA of itself. Exact where the exchange reports its buyers, as Binance does; elsewhere, and on the forming bar until it closes, each bar is estimated from where it closed in its range, and the legend says which.' },
-  oi: { name: 'Aggregated Open Interest', category: 'Flow and positioning', keywords: 'oi positioning derivatives perpetuals', about: 'Open interest summed across Binance, Bybit, OKX, Deribit and Hyperliquid perpetuals, stablecoin- and coin-margined. Recorded by the MyTerminal server.' },
+  oi: { name: 'Aggregated Open Interest', category: 'Flow and positioning', keywords: 'oi positioning derivatives perpetuals', about: 'Open interest summed across Binance, Bybit, OKX, Deribit and Hyperliquid perpetuals, stablecoin- and coin-margined. Recorded by the Muara server.' },
   liqheat: { name: 'Liquidation Heatmap', category: 'Flow and positioning', keywords: 'liq heatmap clusters aurora lava afterglow', about: 'Leveraged liquidation pools predicted across price levels over time, shaded behind candles with dynamic wall filtering and edge density profile.' },
   bookheat: { name: 'Liquidity Heatmap (Order Book)', category: 'Flow and positioning', keywords: 'resting book orders depth heatmap', about: 'Historical resting order book liquidity walls over time behind candles, with cumulative right-edge profile and Alt+D inspect matrix.' },
   gex: { name: 'GEX Levels (Gamma Exposure)', category: 'Levels and structure', keywords: 'gex gamma flip call wall put wall derive deribit options', about: 'Options dealer Call Walls, Put Walls and Gamma Flip solved from Derive and Deribit options open interest and gamma.' },
+  bigtraders: { name: 'Big traders', category: 'Flow and positioning', keywords: 'big trades large trades whale bubbles volume bubbles aggressive orders prints tape zones support resistance', about: 'Each large aggressive trade marked where it printed: a buyer’s in the buy colour, a seller’s in the sell colour, the mark larger and stronger the more the trade weighs against the mean of the large trades so far plus a number of standard deviations. Zones can be left where they traded, held until price trades back through. Live, the trades are every fill of the market off the exchange’s own stream in this browser, those of one taker order joined as the reference joins them; before the chart opened (as far back as History sets) and where the stream dropped a while, they are the large-trade feed’s (about $1M and over for BTC). Nothing is recorded. The minimum and maximum filters are in coins.' },
+  volbubbles: { name: 'Volume Bubble Delta', category: 'Flow and positioning', keywords: 'volume bubbles delta price bin footprint pie buyers sellers absorption large', about: 'A bubble on each price bin of each bar that traded enough, from the footprint. In Delta mode a bin shows when its delta reaches the threshold share of the largest absolute delta in the scaling window, drawn as a pie of its bought and sold shares; in Volume mode when its volume reaches the threshold share of the largest volume. Either way a bubble is as large as the square root of its volume over the largest, the largest drawn at the bubble size in pixels. Only prices on screen count toward the largest.' },
   sessiontpo: { name: 'Session TPO Profile', category: 'Levels and structure', keywords: 'tpo market profile session day week month value area point of control poc volume profile delta blocks', about: 'A block profile for each session (a UTC day, week or month) from its first bar to the right, with the session volume or delta profile to the left, and the value area and point of control ruled across. The volume side reads the footprint where the chart holds one for the whole session, and is estimated from the bars where it does not.' },
   funding: { name: 'Funding Rate', category: 'Flow and positioning', keywords: 'funding perpetual', about: 'Historical perpetual funding rate in percent per settlement interval.' },
   liq: { name: 'Liquidations History', category: 'Flow and positioning', keywords: 'long short liquidations', about: 'Short liquidations above zero and long liquidations below zero, per bar in USD.' },
@@ -231,7 +233,7 @@ export function searchEntries<T extends Pick<Entry, 'id' | 'name' | 'short' | 'k
     .map((x) => x.e);
 }
 
-/** The inputs a study gained after its first ones are written only where set, so the ids charts already hold still name it (`StudySpec::id` in tradoor-core). */
+/** The inputs a study gained after its first ones are written only where set, so the ids charts already hold still name it (`StudySpec::id` in muara-core). */
 const WRITTEN: Record<string, number> = { vwap: 4 };
 
 /** A study's id with these inputs. */
@@ -270,6 +272,12 @@ export function anotherId(def: StudyDefinition, active: readonly string[], start
   }
   return null;
 }
+
+/** A study's name as the picker lists it, from its id with or without parameters. */
+export const studyTitle = (id: string): string => {
+  const kind = id.split(':')[0] ?? id;
+  return STUDIES[kind]?.name ?? kind;
+};
 
 /** What the picker writes for one on the chart: its parameters, or nothing where they would not say which. */
 export function instanceLabel(id: string): string {
@@ -396,6 +404,56 @@ const PARAMS: Record<string, Record<string, ParamUi>> = {
     opacity: { label: 'Opacity (%)' },
     tooltip: { label: 'Hover card', toggle: true },
   },
+  volbubbles: {
+    mode: { label: 'Mode', options: ['Volume', 'Delta'] },
+    size: { label: 'Bubble size', hint: 'The radius, in pixels, of a bubble as large as the largest in the window' },
+    threshold: { label: 'Threshold (%)', hint: 'A bin shows when its volume (Volume) or its absolute delta (Delta) reaches this share of the window’s largest' },
+    fillAlpha: { label: 'Fill alpha' },
+    outline: { label: 'Outline thickness' },
+    scaleFrom: { label: 'Scale from', options: ['Visible range', 'Daily', 'Weekly', 'Custom lookback'], hint: 'The bars each bubble is weighed against: those on screen, its UTC day, its week from Monday, or the lookback bars up to the last on screen' },
+    lookback: { label: 'Lookback bars' },
+    labels: { label: 'Show labels', toggle: true },
+    labelUnits: { label: 'Label units', options: ['Follow global (Coin)', 'USD', 'Coin'] },
+    bin: { label: 'Price bin (0 = auto)', hint: 'The price a bin covers. Auto is 25 of the market’s ticks, as the reference bins BTC at $2.5; it is read from this browser’s trade recording, and bars before the recording use the footprint’s rows' },
+    screenPrices: { label: 'Weigh only prices on screen', toggle: true, hint: 'On, as the reference does: the largest bin is looked for only among the prices on screen, so zooming in on prices shows more bubbles. Off: among every price of the day, week or bars the scale is set to, so zooming changes nothing' },
+  },
+  bigtraders: {
+    input: { label: 'Input data', options: ['Aggregate trades', 'Orders'], hint: 'Orders join the aggregate trades of one taker order: the same millisecond and side, at their volume-weighted price' },
+    filterMin: { label: 'Filter min. (coins)' },
+    filterMax: { label: 'Filter max. (coins, 0 = none)' },
+    marker: { label: 'Marker', options: ['Circle', 'Square', 'Diamond', 'Text'] },
+    hollow: { label: 'Hollow fill', toggle: true },
+    showText: { label: 'Show text', toggle: true },
+    stdDev: { label: 'Standard dev.', hint: 'A trade at the mean of the large trades so far plus this many standard deviations is drawn at the maximum size and opacity' },
+    minSize: { label: 'Minimum size' },
+    maxSize: { label: 'Maximum size' },
+    minOpacity: { label: 'Minimum opacity' },
+    maxOpacity: { label: 'Maximum opacity' },
+    textInside: { label: 'Plot text only inside', toggle: true },
+    tooltip: { label: 'Tooltip', toggle: true },
+    zones: { label: 'Zones', toggle: true },
+    biggestOnly: { label: 'Biggest only', toggle: true, hint: 'Only the largest trade of a bar leaves a zone' },
+    shadowMode: { label: 'Shadow mode', options: ['All', 'Reverse only', 'Trend only', 'None'], hint: 'For a trade outside its bar’s body. Trend: a buy on a bar that closed up, a sell on one that did not; reverse: the other way' },
+    bodyMode: { label: 'Body mode', options: ['All', 'Reverse only', 'Trend only', 'None'], hint: 'For a trade inside its bar’s body' },
+    zoneOpacity: { label: 'Zone opacity' },
+    zoneBars: { label: 'Number of bars (0 = unlimited)' },
+    resetSession: { label: 'Reset on new session', toggle: true, hint: 'A zone ends where a new UTC day begins' },
+    triggerShadow: { label: 'Trigger on shadow', toggle: true, hint: 'A wick through a zone ends it, not only a body' },
+    history: { label: 'History', options: ['1 hour', '4 hours', '1 day', '1 week', '2 weeks', '1 month', 'Custom bars'], hint: 'How far back before the chart opened the trades reach. From the chart opening on, every live trade comes off the exchange into this browser; before that, the large-trade feed gives its own big trades (about $1M and over for BTC). Nothing is recorded' },
+    historyBars: { label: 'Custom bars', hint: 'With History on Custom bars: how many of the chart’s bars back, on its timeframe (a month at the most)' },
+    scaleFrom: {
+      label: 'Scaling',
+      options: ['All trades', 'Visible range', 'Daily', 'Weekly', 'Lookback bars', '1 hour', '4 hours', '1 month'],
+      order: [0, 1, 5, 6, 2, 3, 7, 4],
+      hint: 'Which time or bar window a mark’s size and fill are weighed against. Which trades show is the filter’s alone',
+    },
+    scaleBars: { label: 'Lookback bars', hint: 'With Scaling on Lookback bars: how many bars, up to the last one on screen' },
+    scaleMethod: {
+      label: 'Scaling mode',
+      options: ['Auto (Std dev)', 'Window max'],
+      hint: 'Auto (Std dev): mean plus standard deviations (original default). Window max: the largest trade in the window is 100% size, as Volume Bubble Delta scales',
+    },
+  },
   gex: {
     source: { label: 'Sources', options: ['Gabungan', 'Derive', 'Deribit', 'Derive + Deribit', 'Derive + Gabungan', 'Deribit + Gabungan', 'Semua', 'Mati'] },
     calls: { label: 'Call walls' },
@@ -431,11 +489,11 @@ const KEY_LEVEL_NUMBERS: readonly NumberInput[] = [
 
 export const studyNumbers = (kind: string): readonly NumberInput[] => (kind === 'rsi' || kind === 'stochrsi' ? PANE_GUIDES : kind === 'keylevels' ? KEY_LEVEL_NUMBERS : []);
 /** The owners besides a study's own that its settings change. */
-export const otherOwners = (kind: string): readonly string[] => (kind === 'rsi' || kind === 'stochrsi' ? ['pct'] : kind === 'gex' ? ['gex'] : kind === 'sessiontpo' ? ['sessiontpo'] : []);
+export const otherOwners = (kind: string): readonly string[] => (kind === 'rsi' || kind === 'stochrsi' ? ['pct'] : kind === 'gex' ? ['gex'] : kind === 'sessiontpo' ? ['sessiontpo'] : kind === 'bigtraders' ? ['bigtraders'] : kind === 'volbubbles' ? ['volbubbles'] : []);
 
 /** Written under the inputs, where the description does not say it. */
 export const NOTES: Record<string, string> = {
-  oi: 'Recorded by the MyTerminal server every 15 seconds. Binance and Bybit are backfilled for the last month and OKX for five days. Before a venue’s own record begins, it is estimated at the share it held when it began.',
+  oi: 'Recorded by the Muara server every 15 seconds. Binance and Bybit are backfilled for the last month and OKX for five days. Before a venue’s own record begins, it is estimated at the share it held when it began.',
 };
 
 // ---------------------------------------------------------------- styles
@@ -505,6 +563,23 @@ export function studyPlots(id: string, lines: readonly StudyLine[]): StylePlot[]
       { owner: 'sessiontpo', key: 'tva', label: 'Value area lines', color: '#9f9fa8', noWidth: true, noPattern: true },
       { owner: 'sessiontpo', key: 'vpoc', label: 'Side point-of-control line', color: '#d7c350', noWidth: true, noPattern: true },
       { owner: 'sessiontpo', key: 'vva', label: 'Side value area lines', color: '#d7c350', noWidth: true, noPattern: true },
+    );
+  }
+  if (kind === 'bigtraders') {
+    out.push(
+      { owner: 'bigtraders', key: 'buy', label: 'Ask color (buyers)', color: '#086c0d', noWidth: true, noPattern: true },
+      { owner: 'bigtraders', key: 'sell', label: 'Bid color (sellers)', color: '#a45bf1', noWidth: true, noPattern: true },
+      { owner: 'bigtraders', key: 'text', label: 'Text color', theme: 'text', noWidth: true, noPattern: true },
+      { owner: 'bigtraders', key: 'zonebuy', label: 'Zone ask color', color: '#086c0d', noWidth: true, noPattern: true },
+      { owner: 'bigtraders', key: 'zonesell', label: 'Zone bid color', color: '#a45bf1', noWidth: true, noPattern: true },
+    );
+  }
+  if (kind === 'volbubbles') {
+    out.push(
+      { owner: 'volbubbles', key: 'buy', label: 'Buy color', color: '#00ff0a', noWidth: true, noPattern: true },
+      { owner: 'volbubbles', key: 'sell', label: 'Sell color', color: '#813df6', noWidth: true, noPattern: true },
+      { owner: 'volbubbles', key: 'volume', label: 'Volume color', color: '#4d99ff', noWidth: true, noPattern: true },
+      { owner: 'volbubbles', key: 'text', label: 'Label color', theme: 'text', noWidth: true, noPattern: true },
     );
   }
   if (kind === 'ichimoku') out.push({ key: 'cloudUp', label: 'Cloud, A above B', color: '#43a04733', noWidth: true }, { key: 'cloudDown', label: 'Cloud, A below B', color: '#f4433633', noWidth: true });

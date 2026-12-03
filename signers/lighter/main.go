@@ -1,7 +1,7 @@
 //go:build js
 
-// tradoor's Lighter signer: Lighter's own signing library (github.com/elliottech/lighter-go,
-// Apache-2.0) behind one function, built to WebAssembly and run in tradoor's trade worker.
+// muara's Lighter signer: Lighter's own signing library (github.com/elliottech/lighter-go,
+// Apache-2.0) behind one function, built to WebAssembly and run in muara's trade worker.
 //
 // It signs what an order system needs and nothing more: a new API key, its registration
 // (ChangePubKey, which the owner's wallet signs too), an auth token for reading the account,
@@ -11,7 +11,7 @@
 // No key is kept. Each call is handed the key, makes a client for that one signature, and
 // lets it go. It reaches no network: the worker fetches nonces and sends what it signs.
 //
-// One global, `tradoorLighter(json) -> json`: {op, ...fields} in, {txType, txInfo, txHash,
+// One global, `muaraLighter(json) -> json`: {op, ...fields} in, {txType, txInfo, txHash,
 // messageToSign?} or {privateKey, publicKey} or {authToken} out, or {error}.
 package main
 
@@ -164,7 +164,7 @@ func handle(r request) (map[string]any, error) {
 }
 
 func main() {
-	js.Global().Set("tradoorLighter", js.FuncOf(func(this js.Value, args []js.Value) (result any) {
+	js.Global().Set("muaraLighter", js.FuncOf(func(this js.Value, args []js.Value) (result any) {
 		reply := func(v map[string]any) string {
 			b, _ := json.Marshal(v)
 			return string(b)

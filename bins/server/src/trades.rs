@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use serde_json::{json, Value};
-use tradoor_venues::{Kind, Venue};
+use muara_venues::{Kind, Venue};
 
 /// The public streams each venue's trades come on, best first. A venue with
 /// more than one is tried in turn: an address that answers but then says
@@ -74,7 +74,7 @@ pub fn subscribe(venue: Venue, symbols: &[String]) -> Vec<String> {
         Venue::LighterPerp => symbols.iter().map(|s| format!("{{\"type\":\"subscribe\",\"channel\":\"market_stats/{s}\"}}")).collect(),
         Venue::GateSpot | Venue::GatePerp => {
             let channel = if venue == Venue::GateSpot { "spot.trades" } else { "futures.trades" };
-            vec![format!("{{\"time\":{},\"channel\":\"{channel}\",\"event\":\"subscribe\",\"payload\":[{}]}}", tradoor_store::now_ms() / 1000, quoted(symbols))]
+            vec![format!("{{\"time\":{},\"channel\":\"{channel}\",\"event\":\"subscribe\",\"payload\":[{}]}}", muara_store::now_ms() / 1000, quoted(symbols))]
         }
         Venue::HtxSpot | Venue::HtxPerp => symbols.iter().map(|s| format!("{{\"sub\":\"market.{s}.trade.detail\",\"id\":\"{s}\"}}")).collect(),
         Venue::BitfinexSpot | Venue::BitfinexPerp => symbols.iter().map(|s| format!("{{\"event\":\"subscribe\",\"channel\":\"trades\",\"symbol\":\"{s}\"}}")).collect(),
@@ -105,8 +105,8 @@ pub fn ping(venue: Venue) -> Option<String> {
         Venue::HyperliquidPerp | Venue::KrakenSpot => "{\"method\":\"ping\"}",
         Venue::KrakenPerp => "{\"event\":\"ping\"}",
         // Gate leaves a ping without the time unanswered.
-        Venue::GateSpot => return Some(format!("{{\"time\":{},\"channel\":\"spot.ping\"}}", tradoor_store::now_ms() / 1000)),
-        Venue::GatePerp => return Some(format!("{{\"time\":{},\"channel\":\"futures.ping\"}}", tradoor_store::now_ms() / 1000)),
+        Venue::GateSpot => return Some(format!("{{\"time\":{},\"channel\":\"spot.ping\"}}", muara_store::now_ms() / 1000)),
+        Venue::GatePerp => return Some(format!("{{\"time\":{},\"channel\":\"futures.ping\"}}", muara_store::now_ms() / 1000)),
         Venue::AsterSpot | Venue::AsterPerp => "{\"method\":\"LIST_SUBSCRIPTIONS\",\"id\":0}",
         Venue::DeribitPerp => "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"public/test\"}",
         Venue::BitstampSpot | Venue::BitstampPerp => "{\"event\":\"bts:heartbeat\"}",

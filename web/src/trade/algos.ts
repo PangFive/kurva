@@ -1,7 +1,7 @@
 /**
- * tradoor's own execution algorithms, run in the trade worker on any account,
+ * Muara's own execution algorithms, run in the trade worker on any account,
  * on any venue: they place, change and cancel their orders through the
- * account's connection (by tradoor's own id for each), and read fills and the
+ * account's connection (by Muara's own id for each), and read fills and the
  * best bid and ask from it and its hub.
  *
  * - Chase: a post-only order at the best price, moved as the price moves —
@@ -17,7 +17,7 @@
  * - Swarm: one size as many market slices, sent together.
  *
  * Each is held to the guards as one order: its whole size at most the limit.
- * They run while tradoor is open; a reload ends them, and their resting
+ * They run while Muara is open; a reload ends them, and their resting
  * orders stay on the exchange.
  */
 import type { AlgoSpec, AlgoState, Books, Condition, FromWorker, Guards, MarketInfo } from './protocol';

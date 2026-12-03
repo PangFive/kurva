@@ -1,6 +1,6 @@
 # Frost Script
 
-tradoor's own language for indicators and strategies. A script reads the chart's candles and draws on the chart, or gives orders for a backtest; it has no way to reach the page, the network, storage or an account.
+muara's own language for indicators and strategies. A script reads the chart's candles and draws on the chart, or gives orders for a backtest; it has no way to reach the page, the network, storage or an account.
 
 ```
 input length = 20 min 2 max 500 "Length"
@@ -9,9 +9,9 @@ plot(average, "Average", blue)
 mark(crossover(close, average), "Up", below, green)
 ```
 
-- **Reference:** https://tradoorterminal.com/doc.html
+- **Reference:** https://muaraterminal.com/doc.html
 - **AI instructions** for turning a Pine Script v6 indicator into Frost Script: [`web/public/frost-script-ai.txt`](../../web/public/frost-script-ai.txt) (the editor copies them)
-- **Community scripts, drawn live:** https://tradoorterminal.com/community.html
+- **Community scripts, drawn live:** https://muaraterminal.com/community.html
 
 ## What it does
 
@@ -41,8 +41,8 @@ src/syntax.rs    text → tokens → tree; every node counts its depth as it is 
 src/compile.rs   the tree checked and written out: names, kinds, functions inlined per call
 src/run.rs       the per-bar machine, counting steps; lists are rings
 src/lib.rs       the limits, the output types, `run` and `describe`
-src/tests.rs     every built-in source against tradoor's own indicators, mistakes, limits, hostile scripts
-sources/*.frost  tradoor's 18 built-in indicators written in Frost Script, and a SuperTrend example
+src/tests.rs     every built-in source against muara's own indicators, mistakes, limits, hostile scripts
+sources/*.frost  muara's 18 built-in indicators written in Frost Script, and a SuperTrend example
 ```
 
 `crates/frost-script-wasm` is the browser's module: a C ABI of bytes and numbers, no imports, loaded by the chart's worker only when a chart has a script. The server (`bins/server/src/scripts.rs`) checks saved scripts with the same crate.
@@ -52,9 +52,9 @@ Each built-in's file gives exactly the numbers of the indicator it is named afte
 ## Tests
 
 ```sh
-cargo test -p tradoor-frost-script
+cargo test -p muara-frost-script
 ```
 
 ## License
 
-Part of tradoor, under the [GNU Affero General Public License, version 3](../../LICENSE).
+Part of muara, under the [GNU Affero General Public License, version 3](../../LICENSE).

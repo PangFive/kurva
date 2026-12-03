@@ -5,7 +5,7 @@
 //! across a weekend touching the same two wicks — a fixed bar duration cannot.
 
 use crate::drawings::DrawingKind;
-use tradoor_core::num::Within;
+use muara_core::num::Within;
 
 pub type Pt = (f32, f32);
 

@@ -8,19 +8,19 @@ use std::time::Duration;
 
 use anyhow::Context;
 use clap::Parser;
-use tradoor_ingest::{Config, Ingest};
-use tradoor_store::{now_ms, DataDir, Db};
-use tradoor_venues::binance;
+use muara_ingest::{Config, Ingest};
+use muara_store::{now_ms, DataDir, Db};
+use muara_venues::binance;
 
 #[derive(Parser)]
 #[command(about = "Keep tracked markets' candle history up to date")]
 struct Args {
-    #[arg(long, env = "TRADOOR_DATA_DIR", default_value = "./data")]
+    #[arg(long, env = "MUARA_DATA_DIR", default_value = "./data")]
     data_dir: PathBuf,
     #[arg(long, env = "DATABASE_URL")]
     database_url: String,
     /// Seconds between passes.
-    #[arg(long, env = "TRADOOR_RECORDER_INTERVAL", default_value_t = 600)]
+    #[arg(long, env = "MUARA_RECORDER_INTERVAL", default_value_t = 600)]
     interval: u64,
     #[arg(long, env = "BINANCE_SPOT_REST", default_value = binance::SPOT_REST)]
     binance_spot_rest: String,

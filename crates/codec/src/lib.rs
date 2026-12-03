@@ -1,4 +1,4 @@
-//! tradoor-codec — how candle history is stored.
+//! muara-codec — how candle history is stored.
 //!
 //! One file per market, per base interval (1m, 1h, 1d), per closed calendar
 //! period. Prices and volumes are kept as INTEGER ticks parsed straight from the

@@ -1,4 +1,4 @@
-//! `tradoor-backfill binance-perp:BTCUSDT --from 2021-09-01 --track`
+//! `muara-backfill binance-perp:BTCUSDT --from 2021-09-01 --track`
 //!
 //! Downloads every closed minute since `--from`, rolls it up into hours and
 //! days, and writes the partitions and manifest. Safe to re-run: anything already
@@ -9,9 +9,9 @@ use std::time::Instant;
 
 use anyhow::Context;
 use clap::Parser;
-use tradoor_ingest::{Config, Ingest};
-use tradoor_store::{now_ms, DataDir, Db};
-use tradoor_venues::{binance, MarketRef};
+use muara_ingest::{Config, Ingest};
+use muara_store::{now_ms, DataDir, Db};
+use muara_venues::{binance, MarketRef};
 
 #[derive(Parser)]
 #[command(about = "Download and store candle history")]
@@ -22,7 +22,7 @@ struct Args {
     /// First UTC day to keep, YYYY-MM-DD.
     #[arg(long)]
     from: String,
-    #[arg(long, env = "TRADOOR_DATA_DIR", default_value = "./data")]
+    #[arg(long, env = "MUARA_DATA_DIR", default_value = "./data")]
     data_dir: PathBuf,
     /// Index partitions and log runs in Postgres. Without it only files are written.
     #[arg(long, env = "DATABASE_URL")]
@@ -41,7 +41,7 @@ struct Args {
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt().with_target(false).init();
     let args = Args::parse();
-    let from = tradoor_core::time::parse_iso(&args.from).context("--from must be YYYY-MM-DD")?;
+    let from = muara_core::time::parse_iso(&args.from).context("--from must be YYYY-MM-DD")?;
     let markets = args
         .markets
         .iter()

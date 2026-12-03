@@ -279,7 +279,7 @@ function TelegramSection() {
       <p class="lead">{tl('Price alerts and the signals you turn on fire on the server, so they reach these chats whether or not a tab is open.')}</p>
       <Show when={status()} fallback={<div class="dim">{error() ?? tl('Reading…')}</div>}>
         {(s) => (
-          <Show when={s().enabled} fallback={<div class="set-card dim">{tl('This server has no Telegram bot set up. Give it one with TRADOOR_TELEGRAM_TOKEN.')}</div>}>
+          <Show when={s().enabled} fallback={<div class="set-card dim">{tl('This server has no Telegram bot set up. Give it one with MUARA_TELEGRAM_TOKEN.')}</div>}>
             <div class="set-card">
               <h3>{tl('Chats')}</h3>
               <For each={s().chats} fallback={<div class="dim">{tl('No chat yet. Signing in with Telegram links yours, or connect one here.')}</div>}>
@@ -613,7 +613,7 @@ function ThemesSection() {
       </div>
       <div class="set-actions">
         <button class="btn" onClick={() => pick(THEMES[0]!)}>
-          {tl('Back to MyTerminal dark')}
+          {tl('Back to Muara dark')}
         </button>
       </div>
     </>
@@ -721,7 +721,7 @@ function AppearanceSection() {
   const current = () => themeOf(doc.theme);
   const pick = (t: ThemePreset) => update((d) => void (d.theme = withTheme(d.theme, t)));
   const modes: { label: string; id: string }[] = [
-    { label: 'Dark', id: 'tradoor-dark' },
+    { label: 'Dark', id: 'muara-dark' },
     { label: 'Grey', id: 'matte-grey' },
     { label: 'Light', id: 'matte-light' },
     { label: 'Beige', id: 'matte-beige' },

@@ -23,9 +23,36 @@ const byId = (...panels: Panel[]): Record<string, Panel> => Object.fromEntries(p
 
 export const LAYOUTS: readonly LayoutPreset[] = [
   {
-    id: 'classic',
-    name: 'Classic',
-    note: 'A chart over its TPO profile and values; the watchlist, flow, signals and liquidations beside',
+    id: 'why-order-flow',
+    name: 'WHY Order Flow',
+    note: 'Session TPO, GEX Levels, Liquidity Heatmap (7–21%), Big traders (25 min), Volume Bubble Delta (siap aktif), Watchlist & DOM',
+    build: () => {
+      const green = { market: 'bybit-perp:BTCUSDT', timeframe: '5m' };
+      const at = { link: 'green' as const, ...green };
+      const chart: ChartPanelState = {
+        ...bareChart(at),
+        studies: 'sessiontpo:0:23:100:100:70:0:0:1:0:2:0:20:0:0:1:1:100:1,gex:3:2:3:7:0:1:0:0,bookheat:0:100:7:1:1:3:21:0:0:0:0:0:1:1:1:0,bigtraders:0:25:0:0:0:0:2.5:0.2:2:10:40:1:1:0:0:0:2:40:10:0:0:3:2:0:6:0,volbubbles:1:25:20:0.35:0.5:2:20:1:0:0',
+        hidden: 'ribbon,volume,liquidations,volbubbles:1:25:20:0.35:0.5:2:20:1:0:0:0',
+        removed: 'ribbon,volume,liquidations',
+        legendShut: true,
+        heatScale: 5,
+      };
+      const watchlist = newPanel('watchlist', at);
+      const dom = { ...newPanel('dom', at), unit: 'usd' as const };
+      const sideTabs = tabsFor(watchlist, dom);
+      sideTabs.active = dom.id;
+      return {
+        root: split('row', [0.8, 0.2], [tabsFor(chart), sideTabs]),
+        panels: byId(chart, watchlist, dom),
+        links: links(green),
+        sync: { symbol: false, interval: false, crosshair: false, time: false },
+      };
+    },
+  },
+  {
+    id: 'blank',
+    name: 'Blank',
+    note: 'Clean chart beside Watchlist, DOM and Liquidations',
     build: () => {
       const d = defaultWorkspace();
       return { root: d.root, panels: d.panels, links: d.links, sync: d.sync };

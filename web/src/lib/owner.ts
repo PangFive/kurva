@@ -45,7 +45,7 @@ export function session(): string | null {
 /** The header the server knows this browser by. */
 export function authHeaders(): Record<string, string> {
   const s = session();
-  return s ? { 'x-tradoor-session': s } : { 'x-tradoor-owner': ownerId() };
+  return s ? { 'x-muara-session': s } : { 'x-muara-owner': ownerId() };
 }
 
 /** Whose this browser's copy of its layout is: the session's account, or the browser's own. */

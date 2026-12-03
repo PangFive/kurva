@@ -44,7 +44,7 @@ const OWN_ICONS: Record<string, string> = {
 /** MetaMask first, then the rest as they announced themselves. */
 const firstOf = (rdns: string) => (rdns === 'io.metamask' ? 0 : 1);
 
-/** The wallets to pick from, as the page may show them: an image icon of any kind (an <img> runs none of it), else tradoor's own. */
+/** The wallets to pick from, as the page may show them: an image icon of any kind (an <img> runs none of it), else Muara's own. */
 export async function walletChoices(): Promise<WalletChoice[]> {
   return (await wallets())
     .slice()

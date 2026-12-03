@@ -1,7 +1,7 @@
 //! Building and reading plain JS values.
 
 use js_sys::{Float64Array, Object, Reflect};
-use tradoor_core::Candle;
+use muara_core::Candle;
 use wasm_bindgen::JsValue;
 
 pub fn obj() -> Object {

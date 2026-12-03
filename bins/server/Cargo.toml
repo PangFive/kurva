@@ -1,17 +1,17 @@
 [package]
-name = "tradoor-server"
+name = "muara-server"
 version.workspace = true
 license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-tradoor-core.workspace = true
-tradoor-frost-script.workspace = true
+muara-core.workspace = true
+muara-frost-script.workspace = true
 getrandom = "0.3.4"
-tradoor-codec = { workspace = true, features = ["gzip", "manifest"] }
-tradoor-venues.workspace = true
-tradoor-store = { path = "../../crates/store" }
+muara-codec = { workspace = true, features = ["gzip", "manifest"] }
+muara-venues.workspace = true
+muara-store = { path = "../../crates/store" }
 anyhow = "1.0.104"
 axum = { version = "0.8.9", features = ["ws"] }
 clap = { version = "4.6.6", features = ["derive", "env"] }

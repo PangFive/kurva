@@ -7,7 +7,7 @@
 //! each row of a profile counts the periods that touched it, and the value area
 //! follows the rule the common charting platforms use: start from the row most
 //! periods touched, and take the larger neighbour a row at a time. What is
-//! worked out here is only numbers; `tradoor-render` places them.
+//! worked out here is only numbers; `muara-render` places them.
 
 use crate::time::DAY;
 use crate::{Candle, ChartTimeframe};

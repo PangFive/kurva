@@ -610,4 +610,4 @@ export interface VenuePack {
   rows: typeof rows;
 }
 
-(globalThis as { tradoorVenues?: VenuePack }).tradoorVenues = { PROTOCOLS, rows };
+(globalThis as { muaraVenues?: VenuePack }).muaraVenues = { PROTOCOLS, rows };

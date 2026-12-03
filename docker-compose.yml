@@ -1,9 +1,9 @@
-# Local Postgres for tradoor — its own container, separate from every other
+# Local Postgres for muara — its own container, separate from every other
 # project's database on this machine.
 services:
   postgres:
     image: postgres:18-alpine
-    container_name: tradoor-postgres
+    container_name: muara-postgres
     restart: unless-stopped
     env_file: .env
     ports:
@@ -11,7 +11,7 @@ services:
     # Postgres 18 images keep data under /var/lib/postgresql/18/docker and expect
     # the volume one level up.
     volumes:
-      - tradoor_pgdata:/var/lib/postgresql
+      - muara_pgdata:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -19,4 +19,4 @@ services:
       retries: 10
 
 volumes:
-  tradoor_pgdata:
+  muara_pgdata:

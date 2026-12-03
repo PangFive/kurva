@@ -5,8 +5,8 @@
 //! day; at month end the days are rolled into a month file, and for hourly and
 //! daily bars months are rolled into a year at year end.
 
-use tradoor_core::time::{civil, utc, DAY};
-use tradoor_core::Interval;
+use muara_core::time::{civil, utc, DAY};
+use muara_core::Interval;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Tier {
@@ -108,7 +108,7 @@ impl Period {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tradoor_core::time::parse_iso;
+    use muara_core::time::parse_iso;
 
     #[test]
     fn names_round_trip_and_reject_impossible_dates() {

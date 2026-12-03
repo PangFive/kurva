@@ -3,15 +3,15 @@
  * when each settlement was and its rate, positive where longs pay. Read from
  * the exchange that runs the market, which keeps it: Binance, Bybit and
  * Hyperliquid for as far back as a chart goes, OKX for its last three months,
- * Bitget a page at a time, BloFin as OKX, BingX through the tradoor server, which it answers where it
+ * Bitget a page at a time, BloFin as OKX, BingX through the Muara server, which it answers where it
  * answers no page. Another exchange's is not read, and the report says so.
- * Read by the page, for the strategy tester; through the tradoor server where
+ * Read by the page, for the strategy tester; through the Muara server where
  * the network blocks the exchange, as the chart's candles are.
  */
 import { parseMarket } from './markets';
 import { nativeOf } from './native';
 
-/** The exchange's answer, or the tradoor server's relay of it where the network will not reach the exchange. */
+/** The exchange's answer, or the Muara server's relay of it where the network will not reach the exchange. */
 async function getJson(url: string, direct = true): Promise<unknown> {
   const relayed = () => fetch(`/api/relay/rest?url=${encodeURIComponent(url)}`);
   let res: Response;

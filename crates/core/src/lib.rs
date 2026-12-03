@@ -1,4 +1,4 @@
-//! tradoor-core — the maths behind the chart.
+//! muara-core — the maths behind the chart.
 //!
 //! Ported from rsalianto's `lib/trading/core`. The same crate runs on the server
 //! (backfill, recorder) and inside the browser worker as WASM, so a number drawn
@@ -12,6 +12,7 @@ pub mod chart;
 pub mod format;
 pub mod gex;
 pub mod num;
+pub mod rating;
 pub mod sort;
 pub mod indicators;
 pub mod live;

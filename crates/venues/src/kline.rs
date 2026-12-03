@@ -1,7 +1,7 @@
 //! A kline as an exchange sent it, before parsing into ticks.
 
-use tradoor_codec::{CodecError, RawCandle, TickCandles};
-use tradoor_core::Interval;
+use muara_codec::{CodecError, RawCandle, TickCandles};
+use muara_core::Interval;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnedKline {

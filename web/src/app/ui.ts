@@ -13,7 +13,6 @@ export type Overlay =
   | { kind: 'palette' }
   | { kind: 'settings' }
   | { kind: 'help' }
-  | { kind: 'referrals' }
   | { kind: 'note'; initial?: string; save(label: string): void };
 
 export const [overlay, setOverlay] = createSignal<Overlay | null>(null);
@@ -195,6 +194,9 @@ export interface ShownPattern {
   /** The limit entry, from the bar it was set on to the end of its two days. */
   limit?: { price: number; from: number; until: number };
 }
+/** A chart asked to bring the bar at `time` into view: from the footprint panel's lists. */
+export const [barJump, setBarJump] = createSignal<{ panelId: string; time: number; seq: number } | null>(null);
+
 export const [shownPattern, setShownPattern] = createSignal<ShownPattern | null>(null);
 
 /** Journal trades drawn where each was entered and closed (journal/picture.ts), on

@@ -1,6 +1,6 @@
 //! RGBA colours and the CSS spellings a theme accepts.
 
-use tradoor_core::num::Within;
+use muara_core::num::Within;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Color {
@@ -53,7 +53,7 @@ impl Color {
         let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
         let channel = |i: usize| parts.get(i)?.parse::<u8>().ok();
         let alpha = match parts.get(3) {
-            Some(a) => ((tradoor_core::format::parse_number(a)? as f32).within(0.0, 1.0) * 255.0).round() as u8,
+            Some(a) => ((muara_core::format::parse_number(a)? as f32).within(0.0, 1.0) * 255.0).round() as u8,
             None => 255,
         };
         (parts.len() == 3 || parts.len() == 4).then(|| Some(Self { r: channel(0)?, g: channel(1)?, b: channel(2)?, a: alpha }))?
@@ -61,7 +61,7 @@ impl Color {
 
     /// What a 2D canvas takes as `fillStyle`.
     pub fn css(self) -> String {
-        format!("rgba({},{},{},{})", self.r, self.g, self.b, tradoor_core::format::fixed(f64::from(self.a) / 255.0, 3))
+        format!("rgba({},{},{},{})", self.r, self.g, self.b, muara_core::format::fixed(f64::from(self.a) / 255.0, 3))
     }
 
     /// Dark or light text, whichever reads on this background.

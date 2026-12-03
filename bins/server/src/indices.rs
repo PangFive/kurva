@@ -35,8 +35,8 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::Mutex;
-use tradoor_store::now_ms;
-use tradoor_venues::{Product, Venue};
+use muara_store::now_ms;
+use muara_venues::{Product, Venue};
 
 use crate::api::{ApiError, ApiResult, AppState};
 use crate::dns::Doh;
@@ -132,7 +132,7 @@ struct Caps {
 
 impl Indices {
     pub fn start(pool: deadpool_postgres::Pool, doh: &Arc<Doh>) -> anyhow::Result<Arc<Self>> {
-        let http = reqwest::Client::builder().dns_resolver(doh.resolver()).user_agent(concat!("tradoor/", env!("CARGO_PKG_VERSION"))).timeout(Duration::from_secs(30)).build()?;
+        let http = reqwest::Client::builder().dns_resolver(doh.resolver()).user_agent(concat!("muara/", env!("CARGO_PKG_VERSION"))).timeout(Duration::from_secs(30)).build()?;
         let indices = Arc::new(Self {
             pool,
             http,
@@ -717,7 +717,7 @@ mod tests {
         assert_eq!(step_of("1w"), Some(Step::Fixed(7 * DAY, MONDAY)));
         assert_eq!(step_of("3d"), None, "folded by the page from days");
         assert_eq!(Step::Fixed(7 * DAY, MONDAY).opening("at"), format!("((at - {MONDAY}) / {}) * {} + {MONDAY}", 7 * DAY, 7 * DAY));
-        assert!(SERIES.iter().all(|s| tradoor_venues::MarketRef::new(Venue::Index, s.symbol).is_some()), "every symbol is a market's");
+        assert!(SERIES.iter().all(|s| muara_venues::MarketRef::new(Venue::Index, s.symbol).is_some()), "every symbol is a market's");
         assert_eq!(series("BTC_D").unwrap().round(59.30406459), 59.3);
     }
 }

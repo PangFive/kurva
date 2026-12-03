@@ -1,4 +1,4 @@
-//! `tradoor-server import-drawings drawings.jsonl`
+//! `muara-server import-drawings drawings.jsonl`
 //!
 //! One JSON object per line: `{market, timeframe, kind, points, style, label}`,
 //! as written by scripts/export-rsalianto-drawings.sh. Every line is validated
@@ -9,8 +9,8 @@ use std::path::Path;
 
 use anyhow::Context;
 use serde_json::Value;
-use tradoor_core::ChartTimeframe;
-use tradoor_venues::MarketRef;
+use muara_core::ChartTimeframe;
+use muara_venues::MarketRef;
 
 use crate::drawings::{insert, parse_body};
 

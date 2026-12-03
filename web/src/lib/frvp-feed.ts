@@ -1,5 +1,5 @@
 /**
- * Muara-style high-resolution FRVP market data feed for MyTerminal:
+ * Muara-style high-resolution FRVP market data feed for Muara:
  * Fetches 1m & 5m Binance klines (with historical endTime backfill) and real
  * CoinGlass per-price-level order flow (`orderFlow`) across m5 (41.6h),
  * m15 (5.2d), h1 (20.8d), and h4 (83.2d), stitched without overlap and routed

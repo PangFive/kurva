@@ -1,6 +1,6 @@
 //! Where axis labels go.
 
-use tradoor_core::time::{civil, DAY};
+use muara_core::time::{civil, DAY};
 
 use crate::scale::{PriceScale, ScaleMode};
 
@@ -94,7 +94,7 @@ pub fn crosshair_label(t: i64, bar_ms: Option<i64>, monthly: bool) -> String {
     if monthly {
         return format!("{} '{yy:02}", MONTHS[c.month0 as usize]);
     }
-    let day = format!("{} {:02} {} '{yy:02}", DAYS[tradoor_core::time::weekday(t) as usize], c.day, MONTHS[c.month0 as usize]);
+    let day = format!("{} {:02} {} '{yy:02}", DAYS[muara_core::time::weekday(t) as usize], c.day, MONTHS[c.month0 as usize]);
     match bar_ms {
         Some(ms) if ms < DAY => format!("{day} {:02}:{:02}", c.hour, c.minute),
         _ => day,
@@ -122,7 +122,7 @@ pub fn pick_time_labels(candidates: &[(u8, f32, i64)], gap: f32) -> Vec<(f32, St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tradoor_core::time::parse_iso;
+    use muara_core::time::parse_iso;
 
     #[test]
     fn steps_are_round() {

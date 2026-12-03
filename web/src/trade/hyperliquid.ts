@@ -1,5 +1,5 @@
 /**
- * Hyperliquid's order API, as tradoor speaks it: the wire format of prices and
+ * Hyperliquid's order API, as Muara speaks it: the wire format of prices and
  * sizes, the actions (order, cancel, modify, leverage, a scheduled cancel), how
  * one is signed by the trading key and sent, and the message the owner's
  * wallet signs once to approve that key. As hyperliquid-python-sdk does it
@@ -87,7 +87,7 @@ export const actions = {
   scheduleCancel: (time?: number) => ({ type: 'scheduleCancel', ...(time !== undefined ? { time } : {}) }),
 };
 
-/** An order's id of tradoor's own: 16 bytes, the first two `7d0a` so tradoor knows its own orders. */
+/** An order's id of Muara's own: 16 bytes, the first two `7d0a` so Muara knows its own orders. */
 export function newCloid(): string {
   const b = crypto.getRandomValues(new Uint8Array(16));
   b[0] = 0x7d;

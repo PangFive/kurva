@@ -1,5 +1,5 @@
 /**
- * The indicators, in three tabs: tradoor's built-ins (starred ones first, then by
+ * The indicators, in three tabs: Muara's built-ins (starred ones first, then by
  * what they are for), the Community's public Frost Scripts under their authors'
  * usernames, and the reader's own scripts. One search runs through all three, each
  * tab saying how many it matches. A click adds one with its usual settings and
@@ -49,6 +49,7 @@ const S3_CATS: readonly { id: S3Cat; label: string }[] = [
   { id: 'technical', label: 'Technical' },
 ];
 const POPULAR_TEMPLATES: readonly { id: string; name: string; desc: string; studies: string; footprint?: boolean }[] = [
+  { id: 'whyorderflow', name: 'WHY Order Flow', desc: 'Session TPO + GEX Levels + Liquidity Heatmap + Big traders', studies: 'sessiontpo:0:23:100:100:70:0:0:1:0:2:0:20:0:0:1:1:100:1,gex:3:2:3:7:0:1:0:0,bookheat:0:100:7:1:1:3:21:0:0:0:0:0:1:1:1:0,bigtraders:0:25:0:0:0:0:2.5:0.2:2:10:40:1:1:0:0:0:2:40:10:0:0:3:2:0:6:0' },
   { id: 'orderflow', name: 'Order flow', desc: 'Footprint + Net Taker Flow + Aggregated CVD', studies: 'flow,futcvd,spotcvd', footprint: true },
   { id: 'liqhunt', name: 'Liquidation hunt', desc: 'Liquidation Heatmap + Liquidations History + GEX', studies: 'liqheat,liq,gex' },
   { id: 'derivs', name: 'Derivatives sentiment', desc: 'Funding Rate + Long/Short Ratio + Aggregated OI', studies: 'funding,ls,oi' },
@@ -62,7 +63,7 @@ function s3CategoryOf(e: Entry): S3Cat {
   if (id === 'ls' || id.startsWith('ls') || id === 'netlong' || id === 'netshort') return 'ls';
   if (id === 'liq' || id === 'liquidations' || id.startsWith('liq')) return 'liq';
   if (
-    id === 'flow' || id === 'volumedelta' || id === 'cvd' || id === 'volume' || id === 'taker' ||
+    id === 'flow' || id === 'bigtraders' || id === 'volbubbles' || id === 'volumedelta' || id === 'cvd' || id === 'volume' || id === 'taker' ||
     id === 'futcvd' || id === 'spotcvd' || id.startsWith('obdepth') || id.startsWith('taker') ||
     id.startsWith('aggfut') || id.startsWith('aggspot') || id.startsWith('whale') || id.startsWith('fx-')
   ) return 'order_flow';
@@ -98,7 +99,7 @@ export function IndicatorPicker(props: { panel: ChartPanelState; onClose(): void
   const hidden = () => splitList(props.panel.hidden);
   const removed = () => splitList(props.panel.removed);
   const on = (kind: string) => active().filter((id) => id.split(':')[0] === kind);
-  /** tradoor's own scripts, listed and starred as the indicators they sit beside: no author's mark, nothing to copy. */
+  /** Muara's own scripts, listed and starred as the indicators they sit beside: no author's mark, nothing to copy. */
   const ours = Object.entries(BUILT_IN).map(([id, b]): Listed => ({ id: `fx-${id}`, name: b.name, short: b.name, category: 'Flow and positioning', keywords: b.keywords, about: b.about, where: b.where, def: { kind: `fx-${id}`, short: b.name, group: 'formula', params: [] } }));
   const builtins = createMemo(() => [...(defs.state === 'ready' ? entries(defs()!) : []).filter((e) => !(props.panel.tpo && e.layer?.candles)), ...(defs.state === 'ready' ? ours : [])]);
   /** The reader's own scripts: added as any indicator is, with the settings they write. */
@@ -362,9 +363,9 @@ export function IndicatorPicker(props: { panel: ChartPanelState; onClose(): void
             >
               <Show when={!communityError()} fallback={<p class="warn">{tl('▲ The Community did not load:')} {communityError()}</p>}>
                 <p>{community() ? tl('No public scripts yet. Make one of yours public in the editor, and it is listed here under your username.') : tl('Loading the Community…')}</p>
-                {/* The showcase is never empty: tradoor's own scripts are there, drawn live. */}
+                {/* The showcase is never empty: Muara's own scripts are there, drawn live. */}
                 <a class="ind-hint" href="/community.html" target="_blank" rel="noopener">
-                  {tl('The showcase, with tradoor\'s own scripts ↗')}
+                  {tl('The showcase, with Muara\'s own scripts ↗')}
                 </a>
               </Show>
             </Show>

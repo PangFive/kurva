@@ -9,23 +9,22 @@ const idOf = (doc: WorkspaceDoc, type: string) => Object.values(doc.panels).find
 Deno.test('a tab dropped among a strip\'s tabs takes that place, in its own group or another', () => {
   const doc = defaultWorkspace();
   const group = tabsOf(doc.root, idOf(doc, 'watchlist'))!;
-  movePanel(doc, idOf(doc, 'alerts'), group.id, 'center', 0);
-  assertEquals(group.panels.map((p) => doc.panels[p]!.type), ['alerts', 'watchlist', 'flow', 'signals']);
-  movePanel(doc, idOf(doc, 'alerts'), group.id, 'center', 4);
-  assertEquals(group.panels.map((p) => doc.panels[p]!.type), ['watchlist', 'flow', 'signals', 'alerts'], 'to the end');
-  movePanel(doc, idOf(doc, 'values'), group.id, 'center', 1);
-  assertEquals(group.panels.map((p) => doc.panels[p]!.type), ['watchlist', 'values', 'flow', 'signals', 'alerts'], 'from another group, between two');
-  assertEquals(group.active, idOf(doc, 'values'));
+  movePanel(doc, idOf(doc, 'liquidations'), group.id, 'center', 0);
+  assertEquals(group.panels.map((p) => doc.panels[p]!.type), ['liquidations', 'watchlist', 'dom']);
+  movePanel(doc, idOf(doc, 'liquidations'), group.id, 'center', 3);
+  assertEquals(group.panels.map((p) => doc.panels[p]!.type), ['watchlist', 'dom', 'liquidations'], 'to the end');
+  movePanel(doc, idOf(doc, 'chart'), group.id, 'center', 1);
+  assertEquals(group.panels.map((p) => doc.panels[p]!.type), ['watchlist', 'chart', 'dom', 'liquidations'], 'from another group, between two');
+  assertEquals(group.active, idOf(doc, 'chart'));
 });
 
 Deno.test('two tabs of one group set side by side, either way round', () => {
   const doc = defaultWorkspace();
   const liq = () => tabsOf(doc.root, idOf(doc, 'liquidations'))!.id;
-  movePanel(doc, idOf(doc, 'values'), liq(), 'center');
-  movePanel(doc, idOf(doc, 'values'), liq(), 'left');
-  assertEquals(types(doc, doc.root).endsWith('row([values] [liquidations])))'), true, types(doc, doc.root));
-  movePanel(doc, idOf(doc, 'values'), liq(), 'right');
-  assertEquals(types(doc, doc.root).endsWith('row([liquidations] [values])))'), true, types(doc, doc.root));
+  movePanel(doc, idOf(doc, 'dom'), liq(), 'left');
+  assertEquals(types(doc, doc.root).endsWith('row([dom] [watchlist,liquidations]))'), true, types(doc, doc.root));
+  movePanel(doc, idOf(doc, 'dom'), liq(), 'right');
+  assertEquals(types(doc, doc.root).endsWith('row([watchlist,liquidations] [dom]))'), true, types(doc, doc.root));
 });
 
 Deno.test('the height dragged on a footprint table comes back with the layout, if it is one the chart can draw', () => {

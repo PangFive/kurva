@@ -10,11 +10,11 @@
 import type { HtmlTagDescriptor, Plugin } from 'vite';
 
 const MODULES = /^assets\/(worker|streams-more|WatchlistPanel|ValuesPanel|LiquidationsPanel|common)-[\w-]+\.js$/;
-const WASM = /^assets\/tradoor_wasm_bg-[\w-]+\.wasm$/;
+const WASM = /^assets\/muara_wasm_bg-[\w-]+\.wasm$/;
 
 export function preload(): Plugin {
   return {
-    name: 'tradoor-preload',
+    name: 'muara-preload',
     apply: 'build',
     transformIndexHtml: {
       order: 'post',

@@ -12,7 +12,7 @@
 # database names, so no password is asked for or printed. Nothing is changed.
 set -euo pipefail
 
-cd "${TRADOOR_DIR:-/var/www/tradoor}"
+cd "${MUARA_DIR:-/var/www/muara}"
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 

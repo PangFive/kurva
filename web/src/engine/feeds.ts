@@ -81,12 +81,21 @@ interface BookPages {
   key: string;
   sym: string;
   url: string;
+  unit: 'usd' | 'coin';
+  mode: 'single' | 'agg';
   step: number;
   cols: Map<number, Float64Array>;
   oldest: number;
   interval: number;
   loading: boolean;
   done: boolean;
+}
+
+function feedTokenSig(t: { kind: string; params: number[] }): string {
+  if (t.kind === 'bookheat') return `bookheat:${Math.round(t.params[8] ?? 0)}:${Math.round(t.params[9] ?? 0)}`;
+  if (t.kind === 'liqheat') return `liqheat:${Math.round(t.params[4] ?? 1)}`;
+  if (t.kind === 'gex') return `gex:${Math.round(t.params[0] ?? 3)}:${Math.round(t.params[1] ?? 2)}:${Math.round(t.params[2] ?? 3)}:${Math.round(t.params[6] ?? 0)}`;
+  return t.kind;
 }
 
 function symbolFromMarket(market: string): string {
@@ -112,8 +121,14 @@ export class StudyFeeds {
   private ac: AbortController | null = null;
   private req = 0;
   private book: BookPages | null = null;
+  private bookLoaded: { unit: 'usd' | 'coin'; mode: 'single' | 'agg' } | null = null;
+  private bookPending = false;
   /** The chart's left edge as last told, ms. */
   private leftEdge = Infinity;
+
+  bookMeta(): { unit?: 'usd' | 'coin'; mode?: 'single' | 'agg'; pending: boolean } {
+    return { ...(this.bookLoaded ?? {}), pending: this.bookPending };
+  }
 
   constructor(
     private readonly getEngine: () => EngineTargets | null,
@@ -130,7 +145,7 @@ export class StudyFeeds {
       return;
     }
     const sym = symbolFromMarket(market);
-    const sig = `${sym}|${timeframe}|${active.map((t) => `${t.kind}:${t.params.join(':')}`).join(',')}`;
+    const sig = `${sym}|${timeframe}|${active.map(feedTokenSig).join(',')}`;
     if (sig === this.key) return;
     this.stop();
     this.key = sig;
@@ -205,12 +220,15 @@ export class StudyFeeds {
       p += levels.length;
     }
     engine.set_book_heatmap(book.step, flat, book.sym);
+    this.bookLoaded = { unit: book.unit, mode: book.mode };
+    this.bookPending = false;
     this.onData?.();
   }
 
   stop(): void {
     this.key = '';
     this.book = null;
+    this.bookPending = false;
     clearInterval(this.timer);
     this.timer = undefined;
     this.ac?.abort();
@@ -275,13 +293,14 @@ export class StudyFeeds {
             .catch(() => {}),
         );
       } else if (s.kind === 'bookheat') {
-        const mode = Math.round(s.params[8] ?? 0) === 1 ? 'agg' : 'single';
-        const unit = Math.round(s.params[9] ?? 0) === 0 ? 'usd' : 'coin';
+        const mode: 'single' | 'agg' = Math.round(s.params[8] ?? 0) === 1 ? 'agg' : 'single';
+        const unit: 'usd' | 'coin' = Math.round(s.params[9] ?? 0) === 0 ? 'usd' : 'coin';
         // As raw float64s, a page of 300 columns: the newest again each refresh,
         // older pages as the chart is scrolled back (visibleFrom).
         const url = `/api/feeds/liquidity-heatmap?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(timeframe)}&limit=${BOOK_PAGE}&unit=${unit}&mode=${mode}&format=bin`;
         if (!this.book || this.book.key !== sig || this.book.url !== url) {
-          this.book = { key: sig, sym, url, step: 0, cols: new Map(), oldest: Infinity, interval: 0, loading: false, done: false };
+          this.book = { key: sig, sym, url, unit, mode, step: 0, cols: new Map(), oldest: Infinity, interval: 0, loading: false, done: false };
+          this.bookPending = true;
         }
         jobs.push(this.bookPage(this.book, undefined, ac.signal));
       } else if (s.kind === 'gex') {

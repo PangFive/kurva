@@ -536,7 +536,7 @@ async fn session(venue: &Venue, url: &str, collector: &Collector, tx: &Tx) -> an
                 heard = Instant::now();
                 let text = match frame? {
                     Message::Text(text) => text.to_string(),
-                    Message::Binary(bytes) if venue.gzip => match tradoor_codec::partition::gunzip(&bytes) {
+                    Message::Binary(bytes) if venue.gzip => match muara_codec::partition::gunzip(&bytes) {
                         Ok(raw) => String::from_utf8_lossy(&raw).into_owned(),
                         Err(_) => continue,
                     },
@@ -991,7 +991,7 @@ mod tests {
 
     /// The write, the trim and the totals against a real database — the SQL and
     /// the array bindings are what this checks. Needs DATABASE_URL with the
-    /// schema applied; run with `cargo test -p tradoor-server -- --ignored`.
+    /// schema applied; run with `cargo test -p muara-server -- --ignored`.
     #[tokio::test]
     #[ignore = "needs a Postgres at DATABASE_URL"]
     async fn hits_are_written_totalled_and_trimmed_to_a_day() {

@@ -371,6 +371,12 @@ export function GexPanel(props: { panel: GexPanelState }) {
                             </div>
                           </div>
                           <div class="mx-gex-list">
+                            <div class="mx-gex-list-head">
+                              <span>Level</span>
+                              <span>Strike</span>
+                              <span>Dist</span>
+                              <span>GEX</span>
+                            </div>
                             <For each={filterLevels(d())}>
                               {(lvl) => (
                                 <div class="mx-gex-item">

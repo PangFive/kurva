@@ -77,7 +77,7 @@ Deno.test('the picker says which one is on the chart', () => {
   assertEquals(instanceLabel('ema:50'), '50');
   assertEquals(instanceLabel('bb:20:2.5'), '20 2.5');
   assertEquals(instanceLabel('keylevels'), 'On chart');
-  assertEquals(instanceLabel('fx-tradoor.cvdaggregated:1:0:0:1'), 'On chart', 'a script’s settings, not read in a row');
+  assertEquals(instanceLabel('fx-muara.cvdaggregated:1:0:0:1'), 'On chart', 'a script’s settings, not read in a row');
   assertEquals(instanceLabel('vwap:0:1:0:0'), 'On chart');
   assertEquals(instanceLabel('vpvr:24:70:30:0'), 'On chart');
   assertEquals(instanceLabel('keltner:20:2:10'), '20 2 10');
@@ -146,7 +146,7 @@ Deno.test('cvd is filed with the flow studies, lists its plots by display, and s
 
 Deno.test('another of a Frost Script sets its first setting that can be otherwise', () => {
   const fx = {
-    kind: 'fx-tradoor.cvdaggregated',
+    kind: 'fx-muara.cvdaggregated',
     short: 'CVD Aggregated',
     group: 'formula',
     params: [
@@ -155,8 +155,8 @@ Deno.test('another of a Frost Script sets its first setting that can be otherwis
       { name: 'height', default: 30, min: 10, max: 80, step: 1, kind: 'number' as const },
     ],
   };
-  assertEquals(anotherId(fx, ['fx-tradoor.cvdaggregated']), 'fx-tradoor.cvdaggregated:1:1:30', 'spot beside the perpetuals');
-  assertEquals(anotherId(fx, ['fx-tradoor.cvdaggregated', 'fx-tradoor.cvdaggregated:1:1:30']), 'fx-tradoor.cvdaggregated:2:1:30');
+  assertEquals(anotherId(fx, ['fx-muara.cvdaggregated']), 'fx-muara.cvdaggregated:1:1:30', 'spot beside the perpetuals');
+  assertEquals(anotherId(fx, ['fx-muara.cvdaggregated', 'fx-muara.cvdaggregated:1:1:30']), 'fx-muara.cvdaggregated:2:1:30');
   const colour = { ...fx, params: [{ name: 'c', default: 255, min: 0, max: 4_294_967_295, step: 1, kind: 'colour' as const }] };
   assertEquals(anotherId(colour, ['fx-x']), null, 'a colour alone tells none apart');
 });

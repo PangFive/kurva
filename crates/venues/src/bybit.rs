@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use serde_json::Value;
-use tradoor_core::Interval;
+use muara_core::Interval;
 
 use crate::catalog::{num, tick_decimals, Product};
 use crate::kline::OwnedKline;

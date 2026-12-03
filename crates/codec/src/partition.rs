@@ -16,8 +16,8 @@
 //! Columnar rather than row by row: a column of near-identical small deltas is
 //! what gzip compresses best.
 
-use tradoor_core::time::{civil, utc};
-use tradoor_core::{Candle, Interval};
+use muara_core::time::{civil, utc};
+use muara_core::{Candle, Interval};
 
 use crate::decimal::{parse_decimal, rescale, to_f64};
 use crate::varint::{put_i, put_u, Reader};
@@ -40,7 +40,7 @@ pub enum CodecError {
 impl std::fmt::Display for CodecError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::BadMagic => write!(f, "not a tradoor partition (bad magic)"),
+            Self::BadMagic => write!(f, "not a muara partition (bad magic)"),
             Self::Truncated => write!(f, "partition is truncated"),
             Self::TrailingBytes => write!(f, "partition has trailing bytes"),
             Self::UnknownInterval(c) => write!(f, "unknown interval code {c}"),
@@ -466,7 +466,7 @@ impl TickCandles {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tradoor_core::time::{parse_iso, DAY, HOUR, MINUTE};
+    use muara_core::time::{parse_iso, DAY, HOUR, MINUTE};
 
     fn raw(t: i64, o: &'static str, h: &'static str, l: &'static str, c: &'static str, v: &'static str) -> RawCandle<'static> {
         RawCandle { open_time: t, open: o, high: h, low: l, close: c, volume: v, quote_volume: Some("1000.5"), taker_buy_volume: Some("0.25"), trades: Some(42) }
@@ -508,7 +508,7 @@ mod tests {
 
     #[test]
     fn months_encode_as_calendar_steps() {
-        let rows: Vec<String> = (0..14).map(|m| tradoor_core::time::iso_date(utc(2025, m, 1))).collect();
+        let rows: Vec<String> = (0..14).map(|m| muara_core::time::iso_date(utc(2025, m, 1))).collect();
         let raws: Vec<RawCandle> = rows.iter().map(|d| RawCandle { quote_volume: None, taker_buy_volume: None, trades: None, ..raw(parse_iso(d).unwrap(), "1", "2", "0.5", "1.5", "10") }).collect();
         let s = TickCandles::from_raw(Interval::Mo1, &raws).unwrap();
         assert_eq!(TickCandles::decode(&s.encode().unwrap()).unwrap(), s);

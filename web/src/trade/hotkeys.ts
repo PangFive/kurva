@@ -10,7 +10,7 @@ let on = false;
 
 const binds = (): Record<string, string> => {
   try {
-    return JSON.parse(localStorage.getItem('tradoor:tradeBinds') ?? '{}') ?? {};
+    return JSON.parse(localStorage.getItem('muara:tradeBinds') ?? '{}') ?? {};
   } catch {
     return {};
   }

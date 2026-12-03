@@ -1,0 +1,70 @@
+/* Workspaces along the top bar, the menu under +, and the templates dialog. */
+.wst-tab { display: inline-flex; align-items: center; gap: 2px; padding: 0 4px 0 0; }
+.wst-name { padding: 0 6px 0 10px; height: 100%; color: inherit; font: inherit; white-space: nowrap; }
+.wst-x { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 4px; color: var(--dim); opacity: 0; }
+.wst-tab:hover .wst-x, .wst-tab.on .wst-x { opacity: 1; }
+.wst-x:hover { color: var(--text); background: var(--surface-3); }
+.wst-at { position: relative; display: inline-flex; }
+.mx-ws-add.on { color: var(--text); background: var(--surface-3); }
+
+.wst-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 60; display: flex; flex-direction: column; width: 280px; padding: 6px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 12px 36px #000b; }
+.wst-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 8px; border-radius: 6px; color: var(--text); font-size: .78rem; text-align: left; }
+.wst-item:hover, .wst-item:focus-visible { background: var(--surface-2); outline: none; }
+.wst-item > svg { flex: none; color: var(--dim); }
+.wst-grow { flex: 1; min-width: 0; }
+.wst-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wst-meta { color: var(--dim); font-size: .72rem; }
+.wst-noicon { display: inline-block; width: 13px; flex: none; }
+.wst-chev { display: inline-flex; color: var(--dim); transform: rotate(-90deg); }
+.wst-sep { height: 1px; margin: 4px 2px; background: var(--border); }
+.wst-title { padding: 6px 8px 4px; color: var(--dim); font-size: .7rem; }
+
+.wst-backdrop { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; padding: 16px; background: color-mix(in oklab, var(--bg) 55%, transparent); }
+.wst-dialog { display: flex; flex-direction: column; width: min(760px, 100vw - 32px); max-height: min(720px, 100dvh - 32px); border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: 0 24px 64px #000b; color: var(--text); font-family: var(--font-ui); }
+.wst-dialog.narrow { width: min(420px, 100vw - 32px); }
+.wst-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 16px 6px 20px; font-size: 1rem; font-weight: 600; }
+.wst-close { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 8px; color: var(--dim); background: var(--surface-2); }
+.wst-close:hover { color: var(--text); background: var(--surface-3); }
+.wst-body { display: flex; flex-direction: column; gap: 10px; padding: 8px 20px 20px; overflow-y: auto; }
+.wst-section { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.wst-caption { display: inline-flex; align-items: center; gap: 6px; color: color-mix(in oklab, var(--text) 80%, var(--surface)); font-size: .8125rem; font-weight: 600; }
+.wst-count { padding: 0 6px; border-radius: 9px; background: var(--surface-2); color: var(--dim); font-size: .75rem; line-height: 18px; }
+.wst-sub { color: var(--dim); font-size: .75rem; line-height: 1.45; }
+.wst-btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border); color: var(--text); background: var(--surface-2); font-size: .78rem; font-weight: 600; }
+.wst-btn:hover { background: var(--surface-3); }
+.wst-btn.inv { border-color: transparent; color: var(--bg); background: var(--text); }
+.wst-btn.inv:hover { background: color-mix(in oklab, var(--text) 88%, var(--surface)); }
+.wst-btn:disabled { opacity: .5; cursor: default; }
+.wst-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.wst-card { position: relative; display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.wst-card:hover { border-color: color-mix(in oklab, var(--border), var(--text) 25%); background: var(--surface-2); }
+.wst-card:focus-visible { outline: 2px solid var(--accent, var(--text)); outline-offset: 1px; }
+.wst-card-name { display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 4px; font-size: .875rem; }
+.wst-card-name b { font-weight: 600; }
+.wst-preset { display: inline-flex; flex: none; color: var(--dim); }
+.wst-card-list { overflow: hidden; color: color-mix(in oklab, var(--text) 70%, var(--surface)); font-size: .75rem; text-overflow: ellipsis; white-space: nowrap; }
+.wst-card-meta { color: var(--dim); font-size: .75rem; }
+.wst-card-acts { position: absolute; top: 12px; right: 12px; display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--surface); box-shadow: 0 4px 16px #0008; opacity: 0; transition: opacity .12s; }
+.wst-card:hover .wst-card-acts, .wst-card:focus-within .wst-card-acts { opacity: 1; }
+.wst-act { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 6px; color: var(--dim); }
+.wst-act:hover { color: var(--text); background: var(--surface-3); }
+.wst-empty { padding: 18px 12px; border: 1px dashed var(--border); border-radius: 10px; color: var(--dim); font-size: .8125rem; text-align: center; }
+.wst-thumb { display: block; width: 100%; height: 76px; border-radius: 10px; background: color-mix(in oklab, var(--surface) 80%, #000); }
+.wst-up { color: var(--bull); }
+.wst-down { color: var(--bear); }
+.wst-grid-line { stroke: var(--border); stroke-width: .5; opacity: .6; }
+.wst-sep-line { stroke: var(--border); stroke-width: 1; }
+.wst-tick { fill: color-mix(in oklab, var(--border), var(--text) 15%); }
+.wst-input { width: 100%; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); background: var(--surface-2); font-size: .8125rem; }
+.wst-input:focus { outline: none; border-color: color-mix(in oklab, var(--border), var(--text) 40%); }
+.wst-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: .8125rem; cursor: pointer; }
+.wst-switch { appearance: none; position: relative; width: 30px; height: 17px; border-radius: 9px; background: var(--surface-3); cursor: pointer; transition: background .12s; }
+.wst-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: var(--text); transition: transform .12s; }
+.wst-switch:checked { background: var(--bull); }
+.wst-switch:checked::after { transform: translateX(13px); }
+.wst-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+
+@media (max-width: 640px) {
+  .wst-menu { position: fixed; top: 48px; left: 16px; right: 16px; width: auto; }
+  .wst-grid { grid-template-columns: 1fr 1fr; }
+}

@@ -1,6 +1,6 @@
 /**
  * Themes: every colour a workspace can override (lib/theme), picked whole in
- * Settings. tradoor dark is the defaults themselves; the rest follow themes
+ * Settings. Muara dark is the defaults themselves; the rest follow themes
  * TradingView traders share (tradingviewthemes.com), whose chart colours they
  * keep — background, grid, axis text, crosshair, candles — with a page around
  * the chart to match, light or dark.
@@ -23,7 +23,7 @@ const TV_STUDIES = { study0: '#2962FF', study1: '#9C27B0', study2: '#FF9800', st
 const PASTEL_STUDIES = { study0: '#5B7DB1', study1: '#A78BCB', study2: '#E0A458', study3: '#6CB4A8', study4: '#D98BA3', study5: '#8FBF7A' };
 
 export const THEMES: readonly ThemePreset[] = [
-  { id: 'tradoor-dark', name: 'Matte Dark', note: 'Default · #0e0e10 canvas, lime/white candles + FRVP', colors: {} },
+  { id: 'muara-dark', name: 'Matte Dark', note: 'Default · #0e0e10 canvas, lime/white candles + FRVP', colors: {} },
   {
     id: 'matte-grey',
     name: 'Matte Grey',
@@ -64,9 +64,9 @@ export const THEMES: readonly ThemePreset[] = [
     },
   },
   {
-    id: 'tradoor-classic',
-    name: 'MyTerminal Classic',
-    note: 'Original MyTerminal palette: lime on near-black',
+    id: 'muara-classic',
+    name: 'Muara Classic',
+    note: 'Original Muara palette: lime on near-black',
     colors: {
       background: '#0f0f0f', border: '#232823', text: '#7c847d', crosshair: '#7c847d', labelBackground: '#2a2f2a',
       bull: '#a4c588', bear: '#d97161', ribbonFast: '#aafd35', ribbonSlow: '#ff293a', ema200: '#ffb03a',

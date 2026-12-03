@@ -4,7 +4,7 @@
 //! Styles as Muara drew them: solid where merged or combined, dotted for
 //! Deribit, dashed for Derive; fainter the lower a wall ranks.
 
-use tradoor_core::gex::{GexKind, GexLevel, MergedGexLine, DEFAULT_CALL_COLOR, DEFAULT_FLIP_COLOR, DEFAULT_PUT_COLOR};
+use muara_core::gex::{GexKind, GexLevel, MergedGexLine, DEFAULT_CALL_COLOR, DEFAULT_FLIP_COLOR, DEFAULT_PUT_COLOR};
 
 use crate::color::Color;
 use crate::paint::{Align, Baseline, Frame, Rect};
@@ -93,7 +93,7 @@ pub fn paint(f: &mut Frame, view: &View<'_>, lines: &[MergedGexLine]) -> Vec<(f6
 pub fn parse_payload(raw: &str) -> (Option<f64>, Vec<(GexLevel, String, u8)>) {
     let (spot, body) = match raw.split_once('|') {
         Some((head, rest)) => {
-            let sp = head.strip_prefix("spot=").and_then(tradoor_core::format::parse_number).filter(|v| v.is_finite() && *v > 0.0);
+            let sp = head.strip_prefix("spot=").and_then(muara_core::format::parse_number).filter(|v| v.is_finite() && *v > 0.0);
             (sp, rest)
         }
         None => (None, raw),
@@ -113,7 +113,7 @@ pub fn parse(raw: &str) -> Vec<(GexLevel, String, u8)> {
                 _ => return None,
             };
             let rank = p.next()?.trim().parse::<usize>().ok()?;
-            let price = tradoor_core::format::parse_number(p.next()?.trim())?;
+            let price = muara_core::format::parse_number(p.next()?.trim())?;
             let source = p.next().unwrap_or("").trim().to_string();
             let style = p.next().and_then(|s| s.trim().parse::<u8>().ok()).unwrap_or(0);
             (price.is_finite() && price > 0.0).then(|| (GexLevel { kind, rank, price, gex: 0.0 }, source, style))
@@ -139,11 +139,11 @@ mod tests {
         let (spot, items) = parse_payload("spot=60000|call,1,62000,Deribit,1;flip,1,60000,Deribit,1;put,1,58000,Derive,2;nonsense");
         assert_eq!(spot, Some(60000.0));
         assert_eq!(items.len(), 3);
-        let merged = tradoor_core::gex::merge_gex_levels(&items, true, true);
+        let merged = muara_core::gex::merge_gex_levels(&items, true, true);
         let mut f = Frame::default();
         f.begin(400.0, 300.0, 1.0, Color::hex(0));
         let y = |p: f64| 150.0 - ((p - 60000.0) / 50.0) as f32;
-        let fmt = |p: f64| tradoor_core::format::plain(p);
+        let fmt = |p: f64| muara_core::format::plain(p);
         let custom_call = Color::hex(0xff00aa);
         let view = View {
             plot: Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 },

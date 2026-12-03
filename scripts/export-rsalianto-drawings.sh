@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Export rsalianto's trading.drawing rows as JSON lines for
-# `tradoor-server import-drawings`.
+# `muara-server import-drawings`.
 #
 #   RSALIANTO_DATABASE_URL=postgres://… scripts/export-rsalianto-drawings.sh > drawings.jsonl
-#   tradoor-server import-drawings drawings.jsonl
+#   muara-server import-drawings drawings.jsonl
 #
 # Drawings on a catalogue market keep their market_ref. Drawings on one of the
 # old screener's instruments were Binance spot; those on stocks (IDX, US) have

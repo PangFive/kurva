@@ -30,8 +30,8 @@ use serde_json::{json, Map, Value};
 use tokio::sync::Notify;
 use tokio::time::{sleep, sleep_until, Instant};
 use tokio_tungstenite::tungstenite::Message;
-use tradoor_store::now_ms;
-use tradoor_venues::Venue;
+use muara_store::now_ms;
+use muara_venues::Venue;
 
 use crate::api::{owner, ApiError, ApiResult, AppState};
 use crate::dns::Doh;

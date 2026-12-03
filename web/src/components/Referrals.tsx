@@ -1,5 +1,5 @@
 /**
- * The partners to sign up with through tradoor's referral links: a
+ * The partners to sign up with through Muara's referral links: a
  * dialog anyone can open from the top bar or the phone's menu, and the card
  * that offers them once (lib/referral). A link opens the exchange's own page in
  * a new tab, carrying the referral code and nothing about the visitor.
@@ -26,7 +26,7 @@ interface Partner {
   badge?: string;
 }
 
-/** Nado's mark, from its site, on the black disc every exchange's mark sits on. tradoor does not chart Nado, so it is not among EXCHANGES. */
+/** Nado's mark, from its site, on the black disc every exchange's mark sits on. Muara does not chart Nado, so it is not among EXCHANGES. */
 function NadoLogo(props: { size?: number }) {
   return (
     <svg class="xlogo" width={props.size ?? 14} height={props.size ?? 14} viewBox="0 0 256 256" aria-hidden="true">
@@ -48,14 +48,14 @@ const PARTNERS: readonly Partner[] = [
   {
     name: 'Lighter',
     Logo: exchangeLogo('lighter'),
-    url: 'https://app.lighter.xyz/?referral=TRADOOR&source=tradoor',
+    url: 'https://app.lighter.xyz/?referral=MUARA&source=muara',
     lead: true,
     badge: 'New',
   },
   {
     name: 'Nado',
     Logo: NadoLogo,
-    url: 'https://app.nado.xyz?join=tradoor',
+    url: 'https://app.nado.xyz?join=muara',
   },
   { name: 'Bybit', Logo: exchangeLogo('bybit'), url: 'https://www.bybitglobal.com/invite?ref=EWPZAPL&medium=referral&utm_campaign=evergreen' },
   { name: 'Binance', Logo: exchangeLogo('binance'), url: 'https://www.bmwweb.biz/referral/earn-together/refer2earn-usdc/claim?hl=en&ref=GRO_28502_YJYU6&utm_source=referral_entrance' },
@@ -80,7 +80,7 @@ export function ReferralDialog(props: { onClose(): void }) {
         }}
       >
         <header>
-          <span class="title caps">{tl('Support tradoor')}</span>
+          <span class="title caps">{tl('Support Muara')}</span>
           <span class="spacer" />
           <button class="x" onClick={() => props.onClose()}>
             {tl('esc ✕')}
@@ -88,7 +88,7 @@ export function ReferralDialog(props: { onClose(): void }) {
         </header>
         <div class="ref-body">
         <p class="ref-intro">
-          {tl('Sign up through these links and tradoor earns a share, at no extra cost to you — it keeps the charts free. Bybit and Binance add their new-user rewards.')}
+          {tl('Sign up through these links and Muara earns a share, at no extra cost to you — it keeps the charts free. Bybit and Binance add their new-user rewards.')}
         </p>
         <div class="ref-list">
           <For each={PARTNERS}>
@@ -115,8 +115,8 @@ export function ReferralDialog(props: { onClose(): void }) {
             ♥
           </span>
           <span class="who">
-            <b>{tl('Sponsor tradoor on GitHub')}</b>
-            <span>{tl('Free and open source, with nothing behind a paywall. Sponsors help cover servers, tools and development time, and keep tradoor moving.')}</span>
+            <b>{tl('Sponsor Muara on GitHub')}</b>
+            <span>{tl('Free and open source, with nothing behind a paywall. Sponsors help cover servers, tools and development time, and keep Muara moving.')}</span>
           </span>
           <span class="go">
             {tl('Sponsor')} <Icon name="external" size={11} stroke={2} />
@@ -127,7 +127,7 @@ export function ReferralDialog(props: { onClose(): void }) {
             ☕
           </span>
           <span class="who">
-            <b>{tl('Support tradoor on Trakteer')}</b>
+            <b>{tl('Support Muara on Trakteer')}</b>
           </span>
           <span class="go">
             {tl('Support')} <Icon name="external" size={11} stroke={2} />
@@ -156,16 +156,16 @@ export function ReferralDialog(props: { onClose(): void }) {
 
 export function ReferralCard() {
   return (
-    <aside class="ref-card" aria-label={tl('Support tradoor')}>
+    <aside class="ref-card" aria-label={tl('Support Muara')}>
       <header>
         <span class="eyebrow">
-          <Icon name="gift" size={12} /> {tl('Support tradoor')}
+          <Icon name="gift" size={12} /> {tl('Support Muara')}
         </span>
         <button class="x" aria-label={tl('Close')} onClick={dismissReferralCard}>
           <Icon name="close" size={10} stroke={2.4} />
         </button>
       </header>
-      <p>{tl('tradoor is free and open source, and stays that way thanks to the people who use it.')}</p>
+      <p>{tl('Muara is free and open source, and stays that way thanks to the people who use it.')}</p>
       <a class="ref-sponsor" href="https://github.com/sponsors/rsalianto" target="_blank" rel="noopener" onClick={dismissReferralCard}>
         <span class="heart" aria-hidden="true">
           ♥

@@ -22,7 +22,7 @@ use axum::body::Bytes;
 use serde::Serialize;
 use serde_json::json;
 use tokio::sync::Mutex;
-use tradoor_venues::{aster, binance, bingx, bitfinex, blofin, bitget, bitstamp, bybit, coinbase, deribit, gate, htx, hyperliquid, kraken, lighter, okx, Exchange, Product, Venue};
+use muara_venues::{aster, binance, bingx, bitfinex, blofin, bitget, bitstamp, bybit, coinbase, deribit, gate, htx, hyperliquid, kraken, lighter, okx, Exchange, Product, Venue};
 
 const TTL: Duration = Duration::from_secs(30 * 60);
 
@@ -79,7 +79,7 @@ struct Response<'a> {
 
 impl Catalog {
     pub fn new(binance_spot_rest: String, doh: &std::sync::Arc<crate::dns::Doh>) -> anyhow::Result<Self> {
-        let http = reqwest::Client::builder().dns_resolver(doh.resolver()).user_agent(concat!("tradoor/", env!("CARGO_PKG_VERSION"))).timeout(Duration::from_secs(30)).build()?;
+        let http = reqwest::Client::builder().dns_resolver(doh.resolver()).user_agent(concat!("muara/", env!("CARGO_PKG_VERSION"))).timeout(Duration::from_secs(30)).build()?;
         Ok(Self { http, binance_spot_rest, state: Mutex::new(None), refreshing: Mutex::new(()), indices: std::sync::OnceLock::new() })
     }
 
@@ -134,7 +134,7 @@ impl Catalog {
     }
 
     async fn fetch(&self, venue: Venue) -> Result<Vec<Product>, String> {
-        let err = |e: tradoor_venues::VenueError| e.to_string();
+        let err = |e: muara_venues::VenueError| e.to_string();
         match venue.exchange() {
             Exchange::Okx => {
                 let (list, tickers) = self.pair(okx::instruments_url(venue), okx::tickers_url(venue)).await?;
@@ -333,8 +333,8 @@ impl Catalog {
             venues.push(VenueStatus { id: venue.id(), label: venue.label(), count: products.len(), error });
             by_venue.push((venue, products));
         }
-        tradoor_venues::catalog::spread_classes(&mut by_venue.iter_mut().flat_map(|(_, p)| p.iter_mut()).collect::<Vec<_>>());
-        let updated_at = tradoor_store::now_ms();
+        muara_venues::catalog::spread_classes(&mut by_venue.iter_mut().flat_map(|(_, p)| p.iter_mut()).collect::<Vec<_>>());
+        let updated_at = muara_store::now_ms();
         let response = Response { updated_at, venues: venues.iter().collect(), products: by_venue.iter().flat_map(|(_, p)| p).collect() };
         let body = Arc::new(Bytes::from(serde_json::to_vec(&response).expect("catalogue serialises")));
         let json = Bytes::from(serde_json::to_vec(&wire_of(updated_at, &venues, &by_venue)).expect("catalogue serialises"));

@@ -17,8 +17,8 @@ use futures_util::{SinkExt, StreamExt};
 use tokio::sync::watch;
 use tokio::time::{sleep, sleep_until, Instant};
 use tokio_tungstenite::tungstenite::Message;
-use tradoor_store::now_ms;
-use tradoor_venues::{MarketRef, Venue};
+use muara_store::now_ms;
+use muara_venues::{MarketRef, Venue};
 
 use crate::alerts;
 use crate::catalog::Catalog;
@@ -211,7 +211,7 @@ async fn session(
                 heard = Instant::now();
                 let text = match frame? {
                     Message::Text(text) => text.to_string(),
-                    Message::Binary(bytes) if trades::gzipped(venue) => match tradoor_codec::partition::gunzip(&bytes) {
+                    Message::Binary(bytes) if trades::gzipped(venue) => match muara_codec::partition::gunzip(&bytes) {
                         Ok(raw) => String::from_utf8_lossy(&raw).into_owned(),
                         Err(_) => continue,
                     },
@@ -357,7 +357,7 @@ mod tests {
     }
 
     /// Needs a Postgres at DATABASE_URL with the schema applied; run with
-    /// `cargo test -p tradoor-server -- --ignored`.
+    /// `cargo test -p muara-server -- --ignored`.
     #[tokio::test]
     #[ignore = "needs a Postgres at DATABASE_URL"]
     async fn an_alert_fires_once_however_many_watchers_report_it() {

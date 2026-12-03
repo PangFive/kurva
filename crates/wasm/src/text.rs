@@ -1,6 +1,6 @@
 //! The text layer: a 2D canvas over the GPU one.
 
-use tradoor_render::{Align, Baseline, Frame};
+use muara_render::{Align, Baseline, Frame};
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{OffscreenCanvas, OffscreenCanvasRenderingContext2d as Ctx, Path2d};
 
@@ -36,7 +36,7 @@ fn font(size: f32, bold: bool) -> String {
 /// The font at `weight`, 0 for the browser's normal.
 fn font_weighted(size: f32, weight: u16) -> String {
     let weight = if weight > 0 { format!("{weight} ") } else { String::new() };
-    format!("{weight}{}px system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif", tradoor_core::format::plain(f64::from(size)))
+    format!("{weight}{}px system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif", muara_core::format::plain(f64::from(size)))
 }
 
 impl TextLayer {
@@ -56,9 +56,9 @@ impl TextLayer {
             .lines()
             .filter_map(|line| {
                 let mut parts = line.splitn(5, '|');
-                let tx = tradoor_core::format::parse_number(parts.next()?)?;
-                let ty = tradoor_core::format::parse_number(parts.next()?)?;
-                let scale = tradoor_core::format::parse_number(parts.next()?)?;
+                let tx = muara_core::format::parse_number(parts.next()?)?;
+                let ty = muara_core::format::parse_number(parts.next()?)?;
+                let scale = muara_core::format::parse_number(parts.next()?)?;
                 let fill = parts.next()?.to_string();
                 let path = Path2d::new_with_path_string(parts.next()?).ok()?;
                 Some(MarkPath { path, fill, tx, ty, scale })

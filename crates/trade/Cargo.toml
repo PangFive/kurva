@@ -1,6 +1,6 @@
 [package]
-name = "tradoor-trade"
-description = "tradoor's order system: signing an exchange's orders with a trading key, and nothing else. It reaches no network and keeps no key; it is handed bytes and gives back a signature."
+name = "muara-trade"
+description = "muara's order system: signing an exchange's orders with a trading key, and nothing else. It reaches no network and keeps no key; it is handed bytes and gives back a signature."
 version.workspace = true
 license.workspace = true
 edition.workspace = true

@@ -4,7 +4,7 @@
  *
  * The browser watches prices — it holds the exchanges' streams already — so an
  * alert fires the moment a chart sees it. One tab watches (the one holding the
- * `tradoor-alerts` lock); the others follow its changes over a BroadcastChannel,
+ * `muara-alerts` lock); the others follow its changes over a BroadcastChannel,
  * so two tabs never fire one alert twice. The server watches too, for the alerts
  * nobody has open, and refuses a second trigger of one that already stopped —
  * which is why every tab reads the list again now and then, watching or not.
@@ -33,7 +33,7 @@ export const alertState = state;
 /** How often a tab reads the list again, for what fired elsewhere. */
 const REFRESH_MS = 30_000;
 
-const SEEN_KEY = 'tradoor:alerts-seen';
+const SEEN_KEY = 'muara:alerts-seen';
 const readSeen = (): number => {
   try {
     return Number(localStorage.getItem(SEEN_KEY)) || 0;
@@ -61,7 +61,7 @@ const [products, setProducts] = createSignal<Catalog | null>(null);
 export const digitsFor = (market: string, price: number): number => products()?.byMarket.get(market)?.priceDecimals ?? priceDecimals(price);
 export const titleOf = (a: { market: string; condition: AlertCondition; price: number }): string => alertTitle(a, digitsFor(a.market, a.price));
 
-const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tradoor-alerts') : null;
+const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('muara-alerts') : null;
 /** Tells the other tabs the list changed. */
 const changed = () => channel?.postMessage('changed');
 
@@ -230,7 +230,7 @@ function announce(a: Alert, value: number, from: number | null): void {
   // A notice from the system too when the page is out of sight.
   if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
     try {
-      const n = new Notification(title, { body, tag: `tradoor-alert-${a.id}` });
+      const n = new Notification(title, { body, tag: `muara-alert-${a.id}` });
       n.onclick = () => {
         window.focus();
         openMarket(a.market);
@@ -293,7 +293,7 @@ export function startAlerts(): void {
   if (channel) channel.onmessage = () => void loadAlerts();
   if (navigator.locks) {
     // Held until the tab closes; the next tab in line then takes over watching.
-    void navigator.locks.request('tradoor-alerts', () => {
+    void navigator.locks.request('muara-alerts', () => {
       watch();
       return new Promise<void>(() => {});
     });

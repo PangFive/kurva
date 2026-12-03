@@ -12,6 +12,11 @@ use sha1::Sha1;
 use tokio::sync::Mutex;
 
 const CACHE_SHORT_MS: i64 = 15_000;
+/// The most answers held at once, the oldest let go first past it: each is a parsed page,
+/// a footprint's tens of megabytes, and every paged or timed request has a key of its own.
+const CACHE_MOST: usize = 256;
+/// The most bytes of footprint pages held, as the JSON sent: a page is about 1.7 MB.
+const PAGES_MOST_BYTES: usize = 48 * 1024 * 1024;
 const TOTP_SECRET_B32: &str = "I65VU7K5ZQL7WB4E";
 const LIQ_AES_KEY: &[u8; 32] = b"1f68efd73f8d4921acc0dead41dd39bc";
 
@@ -375,7 +380,49 @@ fn norm_ts_ms(ts: i64) -> i64 {
 #[derive(Clone)]
 struct CachedJson {
     at: i64,
+    /// How long it is served for: past it, it is let go.
+    keep: i64,
     val: Value,
+}
+
+/// A footprint page as the JSON sent.
+struct CachedPage {
+    at: i64,
+    keep: i64,
+    body: std::sync::Arc<[u8]>,
+}
+
+/// The pages no request will be served again let go, and the oldest past
+/// `PAGES_MOST_BYTES`, room left for `incoming` bytes more.
+fn trim_pages(pages: &mut HashMap<String, CachedPage>, now: i64, incoming: usize) {
+    pages.retain(|_, c| now - c.at < c.keep);
+    let mut total: usize = pages.values().map(|c| c.body.len()).sum::<usize>() + incoming;
+    if total > PAGES_MOST_BYTES {
+        let mut by_age: Vec<(i64, String)> = pages.iter().map(|(k, c)| (c.at, k.clone())).collect();
+        by_age.sort_unstable();
+        for (_, key) in by_age {
+            if total <= PAGES_MOST_BYTES {
+                break;
+            }
+            if let Some(c) = pages.remove(&key) {
+                total -= c.body.len();
+            }
+        }
+    }
+}
+
+/// The answers no request will be served again let go, and the oldest past
+/// `CACHE_MOST`, room left for the one about to go in.
+fn trim_cache(cache: &mut HashMap<String, CachedJson>, now: i64) {
+    cache.retain(|_, c| now - c.at < c.keep);
+    if cache.len() >= CACHE_MOST {
+        let mut by_age: Vec<(i64, String)> = cache.iter().map(|(k, c)| (c.at, k.clone())).collect();
+        by_age.sort_unstable();
+        let extra = cache.len() + 1 - CACHE_MOST;
+        for (_, key) in by_age.into_iter().take(extra) {
+            cache.remove(&key);
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -383,6 +430,119 @@ pub struct FeedKlineQuery {
     pub symbol: Option<String>,
     pub interval: Option<String>,
     pub kind: Option<String>,
+}
+
+/// The market list, as the reference asks for it: every coin across all
+/// exchanges (`mode=coins`), or one row per instrument (`mode=tickers`).
+#[derive(Deserialize, Default)]
+pub struct MarketListQuery {
+    pub mode: Option<String>,
+    pub sort: Option<String>,
+    pub order: Option<String>,
+    pub page: Option<u32>,
+    pub size: Option<u32>,
+    /// Coins: the tags to list (`assetClass:crypto`).
+    pub tags: Option<String>,
+    /// Tickers: `PERPETUAL`, `DELIVERY` or `SPOT`.
+    pub kind: Option<String>,
+    pub ex: Option<String>,
+    pub keyword: Option<String>,
+    pub asset: Option<String>,
+}
+
+/// The large trades of one instrument (`Binance_BTCUSDT`), or of the one
+/// that stands for a market of this app's (`okx-perp:BTCUSDT`), over a span in seconds.
+#[derive(Deserialize)]
+pub struct LargeTradesQuery {
+    pub symbol: Option<String>,
+    pub market: Option<String>,
+    pub interval: Option<String>,
+    #[serde(rename = "startTime")]
+    pub start_time: i64,
+    #[serde(rename = "endTime")]
+    pub end_time: i64,
+}
+
+/// The feed's instrument for a market of this app's (`okx-perp:BTCUSDT`): its
+/// own exchange's where the feed lists large trades for it (the Binance, OKX,
+/// Bybit and Gate perpetuals), else the Binance perpetual of the same coin.
+pub fn large_trades_instrument(market: &str) -> String {
+    let (venue, sym) = market.split_once(':').unwrap_or(("binance-perp", market));
+    let flat: String = sym.to_uppercase().replace("-SWAP", "").chars().filter(char::is_ascii_alphanumeric).collect();
+    let base = ["USDT", "USDC", "USD"].iter().find_map(|q| flat.strip_suffix(q)).filter(|b| !b.is_empty()).unwrap_or(&flat).to_string();
+    match venue {
+        "binance-perp" => format!("Binance_{flat}"),
+        "bybit-perp" => format!("Bybit_{flat}"),
+        "okx-perp" => format!("OKX_{base}-USDT-SWAP"),
+        "gate-perp" => format!("Gate_{base}_USDT"),
+        _ => format!("Binance_{base}USDT"),
+    }
+}
+
+/// One market-list row's derivatives figure: its instrument's key
+/// (`Binance_BTCUSDT`) and the column (`d_fr`, `d_oi1`…).
+#[derive(Deserialize)]
+pub struct MarketDerivedQuery {
+    pub symbol: String,
+    pub col: String,
+}
+
+/// What a derivatives column reads: the feed channel, its bars, how many, and how they are summed up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Derive {
+    /// The last bar's close.
+    Last,
+    /// The change from the first bar's open to the last close, in percent.
+    Change,
+    /// The sum of a column over the bars.
+    Sum(usize),
+    /// Both liquidation columns summed.
+    SumBoth,
+    /// Column 1 over column 2, summed.
+    Ratio,
+    /// Column 1 less column 2, summed.
+    Net,
+}
+
+/// The reference's derivatives columns: channel, interval, bars, and the figure.
+fn derived_column(col: &str) -> Option<(&'static str, &'static str, usize, Derive)> {
+    Some(match col {
+        "d_fr" => ("fr_kline", "h1", 2, Derive::Last),
+        "d_oi1" => ("usd#oi_kline", "m5", 12, Derive::Change),
+        "d_oi4" => ("usd#oi_kline", "h1", 4, Derive::Change),
+        "d_oi" => ("usd#oi_kline", "h1", 24, Derive::Change),
+        "d_liq" => ("liq_kline", "h1", 24, Derive::SumBoth),
+        "d_liql" => ("liq_kline", "h1", 24, Derive::Sum(1)),
+        "d_liqs" => ("liq_kline", "h1", 24, Derive::Sum(2)),
+        "d_lsa" => ("global_account_ohlc", "h1", 2, Derive::Last),
+        "d_lst" => ("top_position_ohlc", "h1", 2, Derive::Last),
+        "d_lsta" => ("top_account_ohlc", "h1", 2, Derive::Last),
+        "d_tk" => ("buy_sell_vol_kline", "h1", 24, Derive::Ratio),
+        "d_net" => ("buy_sell_vol_kline", "h1", 24, Derive::Net),
+        "d_basis" => ("spread_index", "h1", 2, Derive::Last),
+        _ => return None,
+    })
+}
+
+/// A column's figure over `rows` (each `[time, open, high, low, close…]`), oldest first; none where the bars say nothing.
+fn derive(rows: &[Value], how: Derive) -> Option<f64> {
+    let at = |r: &Value, i: usize| r.get(i).map(num_val).filter(|v| v.is_finite());
+    let sum = |i: usize| rows.iter().map(|r| at(r, i).unwrap_or(0.0)).sum::<f64>();
+    let last = |i: usize| rows.iter().rev().find_map(|r| at(r, i));
+    match how {
+        Derive::Last => last(4),
+        Derive::Change => {
+            let first = rows.first().and_then(|r| at(r, 1)).filter(|v| *v > 0.0)?;
+            Some((last(4)? - first) / first * 100.0)
+        }
+        Derive::Sum(i) => (!rows.is_empty()).then(|| sum(i)),
+        Derive::SumBoth => (!rows.is_empty()).then(|| sum(1) + sum(2)),
+        Derive::Ratio => {
+            let sells = sum(2);
+            (sells > 0.0).then(|| sum(1) / sells)
+        }
+        Derive::Net => (!rows.is_empty()).then(|| sum(1) - sum(2)),
+    }
 }
 
 #[derive(Deserialize)]
@@ -429,6 +589,8 @@ pub fn heatmap_bytes(v: &Value) -> Vec<u8> {
 #[derive(Deserialize)]
 pub struct FeedOrderFlowQuery {
     pub symbol: Option<String>,
+    /// A market of this app's (`bybit-perp:BTCUSDT`): its own exchange's footprint where the feed has one.
+    pub market: Option<String>,
     pub interval: Option<String>,
     #[serde(rename = "endTime")]
     pub end_time: Option<i64>,
@@ -437,6 +599,8 @@ pub struct FeedOrderFlowQuery {
 pub struct FeedClient {
     http: reqwest::Client,
     cache: Mutex<HashMap<String, CachedJson>>,
+    /// Footprint pages as the JSON sent: held as text, a tenth of what they take parsed.
+    pages: Mutex<HashMap<String, CachedPage>>,
 }
 
 impl FeedClient {
@@ -444,6 +608,7 @@ impl FeedClient {
         Self {
             http,
             cache: Mutex::new(HashMap::new()),
+            pages: Mutex::new(HashMap::new()),
         }
     }
 
@@ -456,13 +621,125 @@ impl FeedClient {
     }
 
     async fn set_cached(&self, key: String, val: Value) {
-        self.cache.lock().await.insert(
-            key,
-            CachedJson {
-                at: now_ms(),
-                val,
-            },
+        self.set_cached_for(key, val, CACHE_SHORT_MS).await;
+    }
+
+    /// Kept to be served for `keep` ms.
+    async fn set_cached_for(&self, key: String, val: Value, keep: i64) {
+        let now = now_ms();
+        let mut g = self.cache.lock().await;
+        trim_cache(&mut g, now);
+        g.insert(key, CachedJson { at: now, keep, val });
+    }
+
+    /// A page of the market list: the reference's coin list (every exchange
+    /// combined) or its instruments, as the feed sends them, `{ list, total }`.
+    pub async fn market_list(&self, q: MarketListQuery) -> Value {
+        let page = q.page.unwrap_or(1).max(1);
+        let size = q.size.unwrap_or(50).clamp(1, 100);
+        let coins = q.mode.as_deref() == Some("coins");
+        let mut params: Vec<(&str, String)> = vec![("pageNum", page.to_string()), ("pageSize", size.to_string())];
+        let mut put = |k: &'static str, v: Option<String>| {
+            if let Some(v) = v.filter(|v| !v.is_empty()) {
+                params.push((k, v));
+            }
+        };
+        let base = if coins {
+            put("sort", Some(q.sort.unwrap_or_else(|| "volUsd".into())));
+            put("order", Some(q.order.unwrap_or_else(|| "desc".into())));
+            put("ex", Some("all".into()));
+            put("includeSparkline", Some("true".into()));
+            put("tags", Some(q.tags.unwrap_or_else(|| "assetClass:crypto".into())));
+            "https://capi.coinglass.com/api/home/v2/coinMarkets"
+        } else {
+            put("type", q.kind);
+            put("exName", q.ex);
+            put("keyword", q.keyword);
+            put("assetClass", q.asset);
+            put("sort", q.sort);
+            put("order", q.order);
+            put("includeSparkline", Some("true".into()));
+            "https://fapi.coinglass.com/api/select/coins/tickers"
+        };
+        let query = params.iter().map(|(k, v)| format!("{k}={}", url_enc(v))).collect::<Vec<_>>().join("&");
+        let url = format!("{base}?{query}");
+        let key = format!("mkt|{url}");
+        if let Some(c) = self.get_cached(&key).await {
+            return c;
+        }
+        let out = match self.feed_get_decrypted(&url).await {
+            Some(Value::Array(list)) => json!({ "total": list.len(), "list": list }),
+            Some(v @ Value::Object(_)) => v,
+            _ => return json!({ "total": 0, "list": [], "error": "the market list did not answer" }),
+        };
+        self.set_cached(key, out.clone()).await;
+        out
+    }
+
+    /// The exchanges the market list offers, `{ futures: [{ exchangeName, exchangeLogo }], spot: [...] }`.
+    pub async fn market_exchanges(&self) -> Value {
+        let key = "mktx".to_string();
+        if let Some(c) = self.get_cached(&key).await {
+            return c;
+        }
+        let Some(out) = self.feed_get_decrypted("https://fapi.coinglass.com/api/exchange/support").await else { return json!({ "futures": [], "spot": [] }) };
+        self.set_cached(key, out.clone()).await;
+        out
+    }
+
+    /// The feed's large trades of one instrument from `startTime` to `endTime`
+    /// (seconds), as it sends them: `{ list }`, each `{ id, turnoverTime, price,
+    /// volUsd, side }` (side 2 is a buy). The feed sends at most 2000 a call,
+    /// oldest first; the caller pages on from the last one's time.
+    pub async fn large_trades(&self, q: LargeTradesQuery) -> Value {
+        let interval = q.interval.filter(|i| !i.is_empty()).unwrap_or_else(|| "m5".into());
+        let instrument = match (q.market.filter(|m| !m.is_empty()), q.symbol) {
+            (Some(market), _) => large_trades_instrument(&market),
+            (None, Some(symbol)) => symbol.split('#').next().unwrap_or_default().to_string(),
+            (None, None) => return json!({ "list": [], "error": "no market" }),
+        };
+        let url = format!(
+            "https://capi.coinglass.com/api/largeOrder/v2?symbol={}&interval={}&startTime={}&endTime={}",
+            url_enc(&instrument),
+            url_enc(&interval),
+            q.start_time,
+            q.end_time
         );
+        let key = format!("lo|{url}");
+        if let Some(c) = self.get_cached(&key).await {
+            return c;
+        }
+        let out = match self.feed_get_decrypted(&url).await {
+            Some(Value::Array(list)) => json!({ "instrument": instrument, "list": list }),
+            Some(Value::Object(mut o)) => {
+                let list = o.remove("list").or_else(|| o.remove("data")).unwrap_or_else(|| json!([]));
+                json!({ "instrument": instrument, "list": list })
+            }
+            _ => return json!({ "instrument": instrument, "list": [], "error": "the large trades did not answer" }),
+        };
+        self.set_cached(key, out.clone()).await;
+        out
+    }
+
+    /// One market-list row's derivatives figure, `{ value }` (null where there is none).
+    pub async fn market_derived(&self, q: MarketDerivedQuery) -> Value {
+        let Some((channel, interval, limit, how)) = derived_column(&q.col) else { return json!({ "value": null }) };
+        let key = format!("mktd|{}|{}", q.symbol, q.col);
+        if let Some(c) = self.get_cached(&key).await {
+            return c;
+        }
+        let url = format!(
+            "https://fapi.coinglass.com/api/v2/kline?symbol={}&interval={interval}&limit={limit}&minLimit=false",
+            url_enc(&format!("{}#{channel}", q.symbol))
+        );
+        let rows = match self.feed_get_decrypted(&url).await {
+            Some(Value::Array(rows)) => rows.into_iter().filter(Value::is_array).collect::<Vec<_>>(),
+            _ => Vec::new(),
+        };
+        let tail = &rows[rows.len().saturating_sub(limit)..];
+        let out = json!({ "value": derive(tail, how) });
+        self.set_cached(key, out.clone()).await;
+        out
     }
 
     /// Performs an encrypted CoinGlass GET request and natively decrypts `user` + `data`.
@@ -904,7 +1181,7 @@ impl FeedClient {
     /// CoinGlass Footprint OrderFlow levels (`fapi.coinglass.com/api/orderFlow`),
     /// returning up to 1000 bars per page with optional `endTime` (seconds or ms)
     /// and all 8 columns `[lo, hi, buyQty, sellQty, buyUsd, sellUsd, buyTrades, sellTrades]`.
-    pub async fn orderflow(&self, q: FeedOrderFlowQuery) -> Value {
+    pub async fn orderflow(&self, q: FeedOrderFlowQuery) -> std::sync::Arc<[u8]> {
         let sym = q.symbol.unwrap_or_else(|| "BTCUSDT".into()).to_uppercase();
         let iv_raw = q.interval.unwrap_or_else(|| "1h".into());
         let is_weekly = matches!(iv_raw.as_str(), "1w" | "1W" | "w1");
@@ -913,18 +1190,20 @@ impl FeedClient {
             .end_time
             .filter(|&v| v > 0)
             .map(|v| if v > 10_000_000_000 { v / 1000 } else { v });
-        let key = format!("of|{sym}|{iv_raw}|{}", end_sec.unwrap_or(0));
+        // The chart's own exchange where the page names its market, else Binance's, as before.
+        let instrument = q.market.as_deref().filter(|m| !m.is_empty()).map(large_trades_instrument).unwrap_or_else(|| format!("Binance_{sym}"));
+        let key = format!("of|{instrument}|{iv_raw}|{}", end_sec.unwrap_or(0));
         let ttl = if end_sec.is_some() { 600_000 } else { 15_000 };
         {
             let now = now_ms();
-            let g = self.cache.lock().await;
-            if let Some(c) = g.get(&key).filter(|c| now - c.at < ttl) {
-                return c.val.clone();
+            let g = self.pages.lock().await;
+            if let Some(c) = g.get(&key).filter(|c| now - c.at < c.keep) {
+                return c.body.clone();
             }
         }
         let mut url = format!(
             "https://fapi.coinglass.com/api/orderFlow?symbol={}&interval={}&minLimit=false",
-            url_enc(&format!("Binance_{sym}#order_flow")),
+            url_enc(&format!("{instrument}#order_flow")),
             feed_iv
         );
         if let Some(et) = end_sec {
@@ -940,12 +1219,18 @@ impl FeedClient {
         let oldest = bars.first().and_then(|b| b["t"].as_i64());
         let res = json!({
             "ok": !bars.is_empty(),
+            "instrument": instrument,
             "intervalMs": if is_weekly { 7 * 86_400_000 } else { interval_ms(&iv_raw) },
             "oldest": oldest,
             "bars": bars,
         });
-        self.set_cached(key, res.clone()).await;
-        res
+        let body: std::sync::Arc<[u8]> = serde_json::to_vec(&res).unwrap_or_default().into();
+        drop(res);
+        let now = now_ms();
+        let mut g = self.pages.lock().await;
+        trim_pages(&mut g, now, body.len());
+        g.insert(key, CachedPage { at: now, keep: ttl, body: body.clone() });
+        body
     }
 }
 
@@ -1291,6 +1576,67 @@ mod tests {
         let (_, net, all) = binance_taker_rows(&rows, true);
         assert_eq!(net, vec![3.0], "quote: 9 bought of 15 is 9 less 6");
         assert_eq!(all, vec![15.0]);
+    }
+
+    #[test]
+    fn footprint_pages_are_held_to_a_number_of_bytes_the_oldest_let_go() {
+        let mut pages: HashMap<String, CachedPage> = HashMap::new();
+        let now = 1_000_000;
+        let page = |at: i64, mb: usize| CachedPage { at, keep: 600_000, body: vec![0u8; mb * 1024 * 1024].into() };
+        pages.insert("gone".into(), CachedPage { at: now - 20_000, keep: 15_000, body: vec![0u8; 10].into() });
+        for i in 0..30 {
+            pages.insert(format!("p{i}"), page(now - 1_000 + i, 2));
+        }
+        trim_pages(&mut pages, now, 2 * 1024 * 1024);
+        let total: usize = pages.values().map(|c| c.body.len()).sum();
+        assert!(!pages.contains_key("gone"), "past its own time");
+        assert!(total + 2 * 1024 * 1024 <= PAGES_MOST_BYTES, "room for the one coming in");
+        assert!(pages.contains_key("p29") && !pages.contains_key("p0"), "the newest kept, the oldest let go");
+    }
+
+    #[test]
+    fn the_cache_lets_go_of_answers_past_their_time_and_the_oldest_past_its_size() {
+        let mut cache: HashMap<String, CachedJson> = HashMap::new();
+        let now = 10_000_000;
+        cache.insert("stale".into(), CachedJson { at: now - CACHE_SHORT_MS, keep: CACHE_SHORT_MS, val: json!(1) });
+        cache.insert("page".into(), CachedJson { at: now - CACHE_SHORT_MS, keep: 600_000, val: json!(2) });
+        cache.insert("fresh".into(), CachedJson { at: now - 1, keep: CACHE_SHORT_MS, val: json!(3) });
+        trim_cache(&mut cache, now);
+        let mut kept: Vec<&String> = cache.keys().collect();
+        kept.sort();
+        assert_eq!(kept, vec!["fresh", "page"], "each let go past its own time: a paged footprint's is longer");
+        cache.remove("page");
+        for i in 0..CACHE_MOST + 10 {
+            trim_cache(&mut cache, now);
+            cache.insert(format!("k{i}"), CachedJson { at: now - 5_000 + i as i64, keep: CACHE_SHORT_MS, val: json!(i) });
+        }
+        assert_eq!(cache.len(), CACHE_MOST, "never more than the most it holds");
+        assert!(cache.contains_key(&format!("k{}", CACHE_MOST + 9)) && !cache.contains_key("k0"), "the newest kept, the oldest let go");
+    }
+
+    #[test]
+    fn a_market_s_large_trades_come_from_its_own_exchange_where_the_feed_has_them() {
+        assert_eq!(large_trades_instrument("binance-perp:BTCUSDT"), "Binance_BTCUSDT");
+        assert_eq!(large_trades_instrument("bybit-perp:ETHUSDT"), "Bybit_ETHUSDT");
+        assert_eq!(large_trades_instrument("okx-perp:BTC-USDT-SWAP"), "OKX_BTC-USDT-SWAP");
+        assert_eq!(large_trades_instrument("okx-perp:SOLUSDT"), "OKX_SOL-USDT-SWAP");
+        assert_eq!(large_trades_instrument("gate-perp:BTC_USDT"), "Gate_BTC_USDT");
+        assert_eq!(large_trades_instrument("hyperliquid-perp:BTC"), "Binance_BTCUSDT", "elsewhere, the Binance perpetual of the coin");
+        assert_eq!(large_trades_instrument("binance-spot:ETHUSDC"), "Binance_ETHUSDT");
+    }
+
+    #[test]
+    fn a_market_row_s_derivatives_figures_read_as_the_reference_reads_them() {
+        let bars = |rows: &[[f64; 5]]| rows.iter().map(|r| json!(r)).collect::<Vec<Value>>();
+        let oi = bars(&[[0.0, 100.0, 0.0, 0.0, 104.0], [1.0, 104.0, 0.0, 0.0, 110.0]]);
+        assert_eq!(derive(&oi, Derive::Change), Some(10.0), "first open to last close");
+        assert_eq!(derive(&oi, Derive::Last), Some(110.0));
+        let liq = bars(&[[0.0, 5.0, 3.0, 0.0, 0.0], [1.0, 1.0, 2.0, 0.0, 0.0]]);
+        assert_eq!((derive(&liq, Derive::Sum(1)), derive(&liq, Derive::Sum(2)), derive(&liq, Derive::SumBoth)), (Some(6.0), Some(5.0), Some(11.0)));
+        assert_eq!((derive(&liq, Derive::Ratio), derive(&liq, Derive::Net)), (Some(1.2), Some(1.0)));
+        assert_eq!(derive(&[], Derive::Sum(1)), None, "no bars, no figure");
+        assert_eq!(derived_column("d_oi1"), Some(("usd#oi_kline", "m5", 12, Derive::Change)));
+        assert_eq!(derived_column("price"), None);
     }
 
     #[test]

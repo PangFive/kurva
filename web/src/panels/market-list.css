@@ -1,0 +1,116 @@
+/* The Market tab, as the reference's MarketList draws it. */
+.mkl {
+  --mkl-t1: var(--text);
+  --mkl-t2: color-mix(in oklab, var(--text) 78%, var(--surface));
+  --mkl-t3: var(--dim);
+  --mkl-t4: color-mix(in oklab, var(--text) 26%, var(--surface));
+  --mkl-hover: var(--surface-2);
+  --mkl-sel: var(--surface-3);
+  --mkl-line: var(--border);
+  --mkl-line2: color-mix(in oklab, var(--border), var(--text) 14%);
+  display: flex; flex: 1 1; flex-direction: column; min-height: 0; font-feature-settings: "tnum"; font-variant-numeric: tabular-nums; color: var(--mkl-t1);
+}
+.mkl-bar { display: flex; flex: none; align-items: center; gap: 2px; min-width: 0; padding-right: 14px; }
+.mkl-cats { display: flex; flex: 1 1; gap: 2px; min-width: 0; margin: 0 4px 4px 10px; overflow-x: auto; scrollbar-width: none; }
+.mkl-cats::-webkit-scrollbar { display: none; }
+.mkl-cats button { flex: none; height: 26px; padding: 0 9px; border: 0; border-radius: 6px; background: transparent; color: var(--mkl-t3); font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.mkl-cats button:hover { color: var(--mkl-t1); }
+.mkl-cats button[aria-pressed=true] { background: var(--mkl-hover); color: var(--mkl-t1); font-weight: 600; }
+.mkl-drop { display: inline-flex; flex: none; align-items: center; gap: 6px; min-width: 0; height: 26px; margin: 0 0 4px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--mkl-t2); font: inherit; font-size: 13px; cursor: pointer; }
+.mkl-drop:hover, .mkl-drop[aria-expanded=true] { background: var(--mkl-hover); }
+.mkl-drop b { max-width: 96px; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.mkl-chev { display: inline-flex; flex: none; color: var(--mkl-t3); }
+.mkl-drop[data-icon] { position: relative; justify-content: center; width: 28px; padding: 0; color: var(--mkl-t2); }
+.mkl-drop[data-set]::after { content: ""; position: absolute; top: 4px; right: 4px; width: 5px; height: 5px; border-radius: 50%; background: var(--mkl-t1); }
+
+.mkl-th, .mkl-tr { display: grid; align-items: center; gap: 12px; padding: 0 16px; }
+.mkl-th > span, .mkl-tr > span { min-width: 0; white-space: nowrap; }
+.mkl-th > span + span, .mkl-tr > span + span { text-align: right; }
+.mkl-th { flex: none; height: 28px; color: var(--mkl-t3); font-size: 12px; }
+.mkl-th > [data-sort] { cursor: pointer; user-select: none; }
+.mkl-th > [data-sort]:hover { color: var(--mkl-t1); }
+.mkl-rows { flex: 1 1; min-height: 0; overflow-y: auto; outline-offset: -2px; }
+.mkl-tr { position: relative; height: 54px; font-size: 14px; cursor: pointer; }
+.mkl-tr > span { overflow: hidden; }
+.mkl-tr > span:nth-child(2) { font-weight: 500; }
+.mkl-tr > span:nth-child(n+3) { color: var(--mkl-t2); font-weight: 400; }
+.mkl-tr > span[data-sign=up] { color: var(--bull); }
+.mkl-tr > span[data-sign=down] { color: var(--bear); }
+.mkl-tr:hover { background: var(--mkl-hover); }
+.mkl-tr[data-cur] { background: var(--mkl-sel); box-shadow: inset 2px 0 0 var(--mkl-t1); }
+.mkl-tr[data-skeleton] { cursor: default; pointer-events: none; }
+.mkl-tr[data-skeleton]:nth-child(n+6) .mkl-skcoin, .mkl-tr[data-skeleton]:nth-child(n+6) .mkl-sk { opacity: .75; }
+.mkl-tr[data-skeleton]:nth-child(n+10) .mkl-skcoin, .mkl-tr[data-skeleton]:nth-child(n+10) .mkl-sk { opacity: .5; }
+.mkl-sym { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 6px 0; overflow: hidden; }
+.mkl-ico { position: relative; flex: none; width: 30px; height: 30px; }
+.mkl-ico > .mkl-logo, .mkl-ico > .mkl-logo-fb { display: block; width: 100%; height: 100%; }
+.mkl-exi { position: absolute; right: -4px; bottom: -4px; display: inline-flex; border-radius: 50%; background: var(--bg); box-shadow: 0 0 0 2px var(--bg); }
+.mkl-exi > * { border-radius: 50% !important; }
+.mkl-logo { display: block; object-fit: cover; }
+.mkl-logo-fb { display: inline-grid; place-content: center; flex: none; background: var(--surface-3); color: var(--mkl-t2); font-weight: 600; line-height: 1; }
+.mkl-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; line-height: 1.2; }
+.mkl-l1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.mkl-l1 > b { min-width: 0; overflow: hidden; font-size: 14px; font-weight: 500; text-overflow: ellipsis; }
+.mkl-quote { flex: none; }
+.mkl-l2, .mkl-quote { color: var(--mkl-t3); font-size: 12px; }
+.mkl-l2 { overflow: hidden; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.mkl-star { display: inline-grid; flex: none; place-content: center; width: 18px; height: 18px; padding: 0; border: 0; background: transparent; color: var(--mkl-t3); cursor: pointer; opacity: 0; }
+.mkl-star:focus-visible, .mkl-star[aria-pressed=true], .mkl-tr:hover .mkl-star { opacity: 1; }
+.mkl-star:hover { color: var(--mkl-t1); }
+.mkl-star[aria-pressed=true] { color: #f0b90b; }
+.mkl-pxv { display: inline-block; margin: -2px -6px -2px 0; padding: 2px 6px; border-radius: 5px; font-style: normal; }
+.mkl-spark { display: block; flex: none; margin-left: auto; color: var(--mkl-t2); }
+.mkl-spark[data-sign=up] { color: var(--bull); }
+.mkl-spark[data-sign=down] { color: var(--bear); }
+.mkl-note { color: var(--mkl-t3); font-size: 12px; padding: 14px 12px; }
+.mkl-sk, .mkl-skcoin { display: inline-block; height: 12px; border-radius: 4px; background: var(--mkl-sel); vertical-align: middle; }
+.mkl-skcoin { flex: none; width: 30px; height: 30px; border-radius: 50%; }
+
+.mkl[data-size=mid] .mkl-th, .mkl[data-size=mid] .mkl-tr { gap: 8px; padding: 0 12px; }
+.mkl[data-size=mid] .mkl-sym { gap: 8px; }
+.mkl[data-size=mid] .mkl-l2 { font-size: 11px; }
+.mkl[data-size=nar] .mkl-th, .mkl[data-size=nar] .mkl-tr { gap: 8px; padding: 0 10px 0 12px; }
+.mkl[data-size=nar] .mkl-sym { gap: 6px; }
+.mkl[data-size=nar] .mkl-ico { width: 26px; height: 26px; }
+.mkl[data-size=nar] .mkl-l2 { font-size: 11px; }
+
+/* Menus: exchanges, contract types, and the Columns picker. */
+.mkl-menu { position: fixed; z-index: 80; display: flex; flex-direction: column; max-height: min(520px, 70vh); padding: 6px; overflow-y: auto; border: 1px solid var(--mkl-line); border-radius: 10px; background: var(--surface); box-shadow: 0 12px 36px #000b; min-width: 140px; }
+.mkl-menu.wide { width: 320px; }
+.mkl-menu.cols { width: auto; }
+.mkl-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 30px; padding: 4px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--mkl-t1); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.mkl-item:hover { background: var(--mkl-hover); }
+.mkl-item-label { display: inline-flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mkl-sep { height: 1px; margin: 4px 2px; background: var(--mkl-line); }
+.mkl-cap { padding: 6px 8px 4px; color: var(--mkl-t3); font-size: 12px; }
+.mkl-exgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.mkl-exitem { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.mkl-picker { width: 440px; max-width: calc(100vw - 28px); padding: 2px 3px 4px; }
+.mkl-picker-head { display: flex; align-items: center; justify-content: space-between; height: 30px; padding: 0 4px 0 7px; }
+.mkl-picker-head b { font-size: 14px; font-weight: 600; }
+.mkl-reset { height: 24px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--mkl-t2); font: inherit; font-size: 12px; cursor: pointer; }
+.mkl-reset:hover:not(:disabled) { background: var(--mkl-hover); }
+.mkl-reset:disabled { color: var(--mkl-t4); cursor: default; }
+.mkl-lab { display: flex; align-items: baseline; gap: 8px; padding: 10px 7px 5px; color: var(--mkl-t3); font-size: 12px; }
+.mkl-lab span { overflow: hidden; color: var(--mkl-t4); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.mkl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+.mkl-chip { display: flex; align-items: center; gap: 7px; min-width: 0; height: 32px; padding: 0 8px; border: 1px solid var(--mkl-line); border-radius: 6px; background: transparent; color: var(--mkl-t2); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.mkl-chip:hover, .mkl-chip[aria-checked=true] { border-color: var(--mkl-line2); background: var(--mkl-hover); color: var(--mkl-t1); }
+.mkl-box { display: inline-grid; flex: none; place-content: center; width: 14px; height: 14px; border: 1.3px solid var(--mkl-t3); border-radius: 4px; }
+.mkl-chip[aria-checked=true] .mkl-box { border-color: var(--mkl-t1); background: var(--mkl-t1); color: var(--surface); }
+.mkl-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mkl-why { flex: none; margin-left: auto; color: var(--mkl-t3); font-size: 11px; font-style: normal; }
+.mkl-foot { margin-top: 10px; padding: 8px 7px 2px; border-top: 1px solid var(--mkl-line); color: var(--mkl-t3); font-size: 12px; line-height: 1.5; }
+.mkl-iconpick { display: flex; flex-direction: column; gap: 6px; padding: 4px 6px 8px; }
+.mkl-iconcap { color: var(--mkl-t3); font-size: 11px; font-weight: 600; letter-spacing: .04em; }
+.mkl-iconopts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.mkl-iconopt { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; padding: 8px 4px 6px; border: 1px solid var(--mkl-line); border-radius: 8px; background: transparent; color: var(--mkl-t2); font: inherit; font-size: 11.5px; cursor: pointer; }
+.mkl-iconopt:hover { background: var(--mkl-hover); color: var(--mkl-t1); }
+.mkl-iconopt[aria-checked=true] { border-color: var(--mkl-t1); color: var(--mkl-t1); font-weight: 600; }
+.mkl-iconname { max-width: 100%; line-height: 1.25; text-align: center; overflow-wrap: anywhere; }
+.mkl-preview { position: relative; display: inline-flex; width: 24px; height: 24px; }
+.mkl-preview > .pv-coin, .mkl-preview > .pv-ex { width: 24px; height: 24px; }
+.pv-coin { display: block; border-radius: 50%; background: var(--mkl-t2); }
+.pv-ex { display: block; border-radius: 6px; background: var(--mkl-t4); }
+.pv-badge { position: absolute; right: -4px; bottom: -4px; display: inline-flex; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface); }
+.pv-badge > .pv-coin, .pv-badge > .pv-ex { width: 12px; height: 12px; border-radius: 50%; }

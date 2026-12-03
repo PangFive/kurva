@@ -1,9 +1,9 @@
-# One image for tradoor-server, tradoor-recorder and tradoor-backfill, with the
+# One image for muara-server, muara-recorder and muara-backfill, with the
 # web app built in and served by nginx or the server.
 #
-#   docker build -t tradoor:latest .
+#   docker build -t muara:latest .
 #
-# Dependencies compile in their own layer (cargo-chef), so a change to tradoor's
+# Dependencies compile in their own layer (cargo-chef), so a change to muara's
 # code rebuilds in minutes when that layer is cached, as it is in CI. Written for
 # the classic builder too, so it needs no BuildKit features.
 
@@ -39,8 +39,8 @@ RUN cargo chef prepare --recipe-path recipe.json
 FROM toolchain AS build
 # Dependencies only: reused until Cargo.lock or a manifest changes.
 COPY --from=planner /src/recipe.json recipe.json
-RUN cargo chef cook --release --locked --recipe-path recipe.json -p tradoor-server -p tradoor-recorder -p tradoor-backfill \
- && cargo chef cook --profile wasm --locked --target wasm32-unknown-unknown --recipe-path recipe.json -p tradoor-wasm
+RUN cargo chef cook --release --locked --recipe-path recipe.json -p muara-server -p muara-recorder -p muara-backfill \
+ && cargo chef cook --profile wasm --locked --target wasm32-unknown-unknown --recipe-path recipe.json -p muara-wasm
 COPY web/package.json web/deno.json web/deno.lock web/
 RUN cd web && deno install
 COPY Cargo.toml Cargo.lock ./
@@ -50,7 +50,7 @@ COPY migrations migrations
 COPY scripts scripts
 COPY signers signers
 COPY web web
-RUN cargo build --release --locked -p tradoor-server -p tradoor-recorder -p tradoor-backfill
+RUN cargo build --release --locked -p muara-server -p muara-recorder -p muara-backfill
 RUN ./scripts/build-wasm.sh
 # The site's public address, for its canonical URL, preview image and sitemap (web/site.ts).
 ARG SITE_URL=""
@@ -60,14 +60,14 @@ FROM debian:trixie-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
- && useradd --system --uid 10001 --user-group --home-dir /nonexistent --shell /usr/sbin/nologin tradoor \
- && mkdir /data && chown tradoor:tradoor /data
-COPY --from=build /src/target/release/tradoor-server /src/target/release/tradoor-recorder /src/target/release/tradoor-backfill /usr/local/bin/
+ && useradd --system --uid 10001 --user-group --home-dir /nonexistent --shell /usr/sbin/nologin muara \
+ && mkdir /data && chown muara:muara /data
+COPY --from=build /src/target/release/muara-server /src/target/release/muara-recorder /src/target/release/muara-backfill /usr/local/bin/
 COPY --from=build /src/web/dist /app/web
-ENV TRADOOR_BIND=0.0.0.0:8080 \
-    TRADOOR_DATA_DIR=/data \
-    TRADOOR_WEB_DIR=/app/web
-USER tradoor
+ENV MUARA_BIND=0.0.0.0:8080 \
+    MUARA_DATA_DIR=/data \
+    MUARA_WEB_DIR=/app/web
+USER muara
 VOLUME /data
 EXPOSE 8080
-CMD ["tradoor-server"]
+CMD ["muara-server"]

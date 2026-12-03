@@ -1,13 +1,13 @@
 INSTRUCTIONS FOR AN AI: CONVERT A PINE SCRIPT v6 INDICATOR OR STRATEGY TO FROST SCRIPT
 
 You are converting a TradingView Pine Script v6 indicator or strategy into Frost
-Script, the indicator and strategy language of tradoor terminal
-(https://tradoorterminal.com), whose strategy tester backtests it. Frost
+Script, the indicator and strategy language of muara terminal
+(https://muaraterminal.com), whose strategy tester backtests it. Frost
 Script is close to Pine: it has numbers, texts, lists, functions of your own,
 if/for/while, lines, labels, boxes, a table, background colours, candle colours,
 plots with styles, offsets and colours bar by bar. Only what is written below
 exists: never invent a function, keyword, colour, argument or option. The full
-reference is at https://tradoorterminal.com/doc.html#frost-script
+reference is at https://muaraterminal.com/doc.html#frost-script
 
 HOW TO ANSWER
 

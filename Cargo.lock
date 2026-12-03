@@ -1381,6 +1381,205 @@ dependencies = [
 ]
 
 [[package]]
+name = "muara-backfill"
+version = "0.9.1"
+dependencies = [
+ "anyhow",
+ "clap",
+ "muara-core",
+ "muara-ingest",
+ "muara-store",
+ "muara-venues",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "muara-codec"
+version = "0.9.1"
+dependencies = [
+ "flate2",
+ "muara-core",
+ "serde",
+]
+
+[[package]]
+name = "muara-core"
+version = "0.9.1"
+
+[[package]]
+name = "muara-footprint-wasm"
+version = "0.9.1"
+dependencies = [
+ "muara-core",
+]
+
+[[package]]
+name = "muara-frost-script"
+version = "0.9.1"
+dependencies = [
+ "muara-core",
+]
+
+[[package]]
+name = "muara-frost-script-wasm"
+version = "0.9.1"
+dependencies = [
+ "muara-core",
+ "muara-frost-script",
+]
+
+[[package]]
+name = "muara-ingest"
+version = "0.9.1"
+dependencies = [
+ "muara-codec",
+ "muara-core",
+ "muara-store",
+ "muara-venues",
+ "reqwest",
+ "serde",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "zip",
+]
+
+[[package]]
+name = "muara-local-server"
+version = "0.9.1"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "brotli",
+ "clap",
+ "flate2",
+ "futures-util",
+ "hmac 0.12.1",
+ "muara-core",
+ "muara-frost-script",
+ "muara-venues",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha1",
+ "tokio",
+ "tokio-tungstenite 0.28.0",
+ "tower-http 0.7.1",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "muara-recorder"
+version = "0.9.1"
+dependencies = [
+ "anyhow",
+ "clap",
+ "muara-core",
+ "muara-ingest",
+ "muara-store",
+ "muara-venues",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "muara-render"
+version = "0.9.1"
+dependencies = [
+ "muara-core",
+]
+
+[[package]]
+name = "muara-server"
+version = "0.9.1"
+dependencies = [
+ "anyhow",
+ "axum",
+ "brotli",
+ "clap",
+ "deadpool-postgres",
+ "flate2",
+ "futures-util",
+ "getrandom 0.3.4",
+ "muara-codec",
+ "muara-core",
+ "muara-frost-script",
+ "muara-store",
+ "muara-venues",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tokio",
+ "tokio-postgres",
+ "tokio-tungstenite 0.28.0",
+ "tower-http 0.7.1",
+ "tracing",
+ "tracing-subscriber",
+ "zip",
+]
+
+[[package]]
+name = "muara-store"
+version = "0.9.1"
+dependencies = [
+ "muara-codec",
+ "muara-core",
+ "muara-venues",
+ "refinery",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror",
+ "tokio",
+ "tokio-postgres",
+ "tracing",
+]
+
+[[package]]
+name = "muara-trade"
+version = "0.9.1"
+dependencies = [
+ "k256",
+ "sha3",
+]
+
+[[package]]
+name = "muara-trade-wasm"
+version = "0.9.1"
+dependencies = [
+ "muara-trade",
+]
+
+[[package]]
+name = "muara-venues"
+version = "0.9.1"
+dependencies = [
+ "muara-codec",
+ "muara-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "muara-wasm"
+version = "0.9.1"
+dependencies = [
+ "js-sys",
+ "muara-codec",
+ "muara-core",
+ "muara-render",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "multiversion_no_op"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2769,205 +2968,6 @@ dependencies = [
  "thread_local",
  "tracing-core",
  "tracing-log",
-]
-
-[[package]]
-name = "tradoor-backfill"
-version = "0.9.1"
-dependencies = [
- "anyhow",
- "clap",
- "serde_json",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "tradoor-core",
- "tradoor-ingest",
- "tradoor-store",
- "tradoor-venues",
-]
-
-[[package]]
-name = "tradoor-codec"
-version = "0.9.1"
-dependencies = [
- "flate2",
- "serde",
- "tradoor-core",
-]
-
-[[package]]
-name = "tradoor-core"
-version = "0.9.1"
-
-[[package]]
-name = "tradoor-footprint-wasm"
-version = "0.9.1"
-dependencies = [
- "tradoor-core",
-]
-
-[[package]]
-name = "tradoor-frost-script"
-version = "0.9.1"
-dependencies = [
- "tradoor-core",
-]
-
-[[package]]
-name = "tradoor-frost-script-wasm"
-version = "0.9.1"
-dependencies = [
- "tradoor-core",
- "tradoor-frost-script",
-]
-
-[[package]]
-name = "tradoor-ingest"
-version = "0.9.1"
-dependencies = [
- "reqwest",
- "serde",
- "thiserror",
- "tokio",
- "tracing",
- "tradoor-codec",
- "tradoor-core",
- "tradoor-store",
- "tradoor-venues",
- "zip",
-]
-
-[[package]]
-name = "tradoor-local-server"
-version = "0.9.1"
-dependencies = [
- "anyhow",
- "axum",
- "base64 0.22.1",
- "brotli",
- "clap",
- "flate2",
- "futures-util",
- "hmac 0.12.1",
- "reqwest",
- "serde",
- "serde_json",
- "sha1",
- "tokio",
- "tokio-tungstenite 0.28.0",
- "tower-http 0.7.1",
- "tracing",
- "tracing-subscriber",
- "tradoor-core",
- "tradoor-frost-script",
- "tradoor-venues",
-]
-
-[[package]]
-name = "tradoor-recorder"
-version = "0.9.1"
-dependencies = [
- "anyhow",
- "clap",
- "serde_json",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "tradoor-core",
- "tradoor-ingest",
- "tradoor-store",
- "tradoor-venues",
-]
-
-[[package]]
-name = "tradoor-render"
-version = "0.9.1"
-dependencies = [
- "tradoor-core",
-]
-
-[[package]]
-name = "tradoor-server"
-version = "0.9.1"
-dependencies = [
- "anyhow",
- "axum",
- "brotli",
- "clap",
- "deadpool-postgres",
- "flate2",
- "futures-util",
- "getrandom 0.3.4",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tokio",
- "tokio-postgres",
- "tokio-tungstenite 0.28.0",
- "tower-http 0.7.1",
- "tracing",
- "tracing-subscriber",
- "tradoor-codec",
- "tradoor-core",
- "tradoor-frost-script",
- "tradoor-store",
- "tradoor-venues",
- "zip",
-]
-
-[[package]]
-name = "tradoor-store"
-version = "0.9.1"
-dependencies = [
- "refinery",
- "serde_json",
- "sha2 0.11.1",
- "thiserror",
- "tokio",
- "tokio-postgres",
- "tracing",
- "tradoor-codec",
- "tradoor-core",
- "tradoor-venues",
-]
-
-[[package]]
-name = "tradoor-trade"
-version = "0.9.1"
-dependencies = [
- "k256",
- "sha3",
-]
-
-[[package]]
-name = "tradoor-trade-wasm"
-version = "0.9.1"
-dependencies = [
- "tradoor-trade",
-]
-
-[[package]]
-name = "tradoor-venues"
-version = "0.9.1"
-dependencies = [
- "serde",
- "serde_json",
- "tradoor-codec",
- "tradoor-core",
-]
-
-[[package]]
-name = "tradoor-wasm"
-version = "0.9.1"
-dependencies = [
- "js-sys",
- "tradoor-codec",
- "tradoor-core",
- "tradoor-render",
- "wasm-bindgen",
- "web-sys",
 ]
 
 [[package]]

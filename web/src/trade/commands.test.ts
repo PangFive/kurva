@@ -118,7 +118,7 @@ Deno.test('held until conditions are met: price, a ratio, a candle, a time', () 
   assert(err('when 2w btc close > 1: buy 1 btc')?.includes('timeframe'));
 });
 
-Deno.test('what cannot be done says why; keys that are tradoor’s own are not taken', () => {
+Deno.test('what cannot be done says why; keys that are Muara’s own are not taken', () => {
   assert(err('fly 1 btc')?.includes('not a command'));
   assert(err('buy btc')?.includes('<size>'));
   assert(err('buy 0.1 btc on nobody')?.includes('No account'));

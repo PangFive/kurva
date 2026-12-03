@@ -6,7 +6,7 @@
 //! a day of hours twenty-four.
 //!
 //! Hours from before the server recorded are read from Binance's archive of
-//! every trade (data.binance.vision, aggTrades). `TRADOOR_FOOTPRINT_HISTORY`
+//! every trade (data.binance.vision, aggTrades). `MUARA_FOOTPRINT_HISTORY`
 //! names a market and a first day — `binance-perp:BTCUSDT@2026-01-01` — and the
 //! server reads each month since, then each day of this one: one file at a
 //! time, downloaded beside the data, checked against its checksum, added up,
@@ -29,8 +29,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::time::sleep;
-use tradoor_store::now_ms;
-use tradoor_venues::{MarketRef, Venue};
+use muara_store::now_ms;
+use muara_venues::{MarketRef, Venue};
 
 use crate::api::{ApiError, ApiResult, AppState};
 use crate::dns::Doh;
@@ -124,7 +124,7 @@ pub fn start(pool: deadpool_postgres::Pool, doh: &Arc<Doh>, data_dir: PathBuf, h
     }
     let http = reqwest::Client::builder()
         .dns_resolver(doh.resolver())
-        .user_agent(concat!("tradoor/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("muara/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(1_800))
         .build()?;
     tracing::info!(?asked, "reading footprint history from the archive");
@@ -143,12 +143,12 @@ pub fn start(pool: deadpool_postgres::Pool, doh: &Arc<Doh>, data_dir: PathBuf, h
 
 /// `binance-perp:BTCUSDT@2026-01-01`: a recorded market on Binance, and its first day.
 fn parse_history(raw: &str) -> anyhow::Result<(String, i64)> {
-    let (market, day) = raw.trim().split_once('@').ok_or_else(|| anyhow!("TRADOOR_FOOTPRINT_HISTORY: {raw:?} is not market@YYYY-MM-DD"))?;
-    let parsed = MarketRef::parse(market).ok_or_else(|| anyhow!("TRADOOR_FOOTPRINT_HISTORY: {market:?} is not a market"))?;
+    let (market, day) = raw.trim().split_once('@').ok_or_else(|| anyhow!("MUARA_FOOTPRINT_HISTORY: {raw:?} is not market@YYYY-MM-DD"))?;
+    let parsed = MarketRef::parse(market).ok_or_else(|| anyhow!("MUARA_FOOTPRINT_HISTORY: {market:?} is not a market"))?;
     if !matches!(parsed.venue, Venue::BinancePerp | Venue::BinanceSpot) || tick_of(market).is_none() {
-        bail!("TRADOOR_FOOTPRINT_HISTORY: {market} is not a Binance market whose footprint is recorded");
+        bail!("MUARA_FOOTPRINT_HISTORY: {market} is not a Binance market whose footprint is recorded");
     }
-    Ok((market.to_string(), day_ms(day).ok_or_else(|| anyhow!("TRADOOR_FOOTPRINT_HISTORY: {day:?} is not YYYY-MM-DD"))?))
+    Ok((market.to_string(), day_ms(day).ok_or_else(|| anyhow!("MUARA_FOOTPRINT_HISTORY: {day:?} is not YYYY-MM-DD"))?))
 }
 
 // ---------------------------------------------------------------- recorded minutes into hours
@@ -276,7 +276,7 @@ fn archive_url(market: &str, period: Period) -> Option<String> {
         Period::Month(..) => ("monthly", period.name()),
         Period::Day(..) => ("daily", period.name()),
     };
-    Some(format!("{}/data/{segment}/{frequency}/aggTrades/{s}/{s}-aggTrades-{name}.zip", tradoor_venues::binance::ARCHIVE, s = m.symbol))
+    Some(format!("{}/data/{segment}/{frequency}/aggTrades/{s}/{s}-aggTrades-{name}.zip", muara_venues::binance::ARCHIVE, s = m.symbol))
 }
 
 /// Every period of a market not read yet, one at a time, the oldest first.

@@ -9,7 +9,7 @@
 //! is; one that calls itself, or that grows the script past its limit once
 //! written out, is refused.
 use std::rc::Rc;
-use tradoor_core::num::Within;
+use muara_core::num::Within;
 
 use crate::syntax::{At, Default as Given, Expr, Input, Line, Node, Op, Stmt};
 use crate::{
@@ -441,7 +441,7 @@ pub enum Field {
     Low,
     Close,
     Volume,
-    /// What its market buyers took less what its sellers did: `tradoor_core::indicators::bar_delta`.
+    /// What its market buyers took less what its sellers did: `muara_core::indicators::bar_delta`.
     Delta,
 }
 
@@ -804,8 +804,8 @@ pub fn math(f: Math, v: &[f64]) -> f64 {
             if v.iter().any(|x| !x.is_finite()) || !(1.0..=12.0).contains(&b.unwrap_or(0.0)) || !(1.0..=31.0).contains(&at(2)) {
                 return nan;
             }
-            let days = tradoor_core::time::days_from_civil(a as i64, at(1) as u32, at(2) as u32);
-            (days * tradoor_core::time::DAY) as f64 + at(3) * 3_600_000.0 + at(4) * 60_000.0
+            let days = muara_core::time::days_from_civil(a as i64, at(1) as u32, at(2) as u32);
+            (days * muara_core::time::DAY) as f64 + at(3) * 3_600_000.0 + at(4) * 60_000.0
         }
     }
 }
@@ -1384,7 +1384,7 @@ impl<'a> Compiler<'a> {
     fn fixed_num(&mut self, node: Option<&Node>, otherwise: f64, range: std::ops::RangeInclusive<f64>, what: &str) -> Result<f64, Error> {
         let Some(node) = node else { return Ok(otherwise) };
         let e = self.num(node, true)?;
-        let (lo, hi) = (tradoor_core::format::plain(*range.start()), tradoor_core::format::plain(*range.end()));
+        let (lo, hi) = (muara_core::format::plain(*range.start()), muara_core::format::plain(*range.end()));
         constant(&e).filter(|v| range.contains(v)).ok_or_else(|| Error::at(node.at, format!("{what} is a number from {lo} to {hi}, the same on every bar")))
     }
 

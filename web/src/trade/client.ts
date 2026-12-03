@@ -2,7 +2,7 @@
  * The page's side of the trade worker: started on first use, then every
  * account it follows as signals for the panels, and the asks to it. Which
  * accounts there are lives in the worker's storage, never in the workspace or
- * on tradoor's server; this browser only counts them, to know whether to
+ * on Muara's server; this browser only counts them, to know whether to
  * start the worker on the next visit.
  */
 import { createSignal } from 'solid-js';
@@ -57,7 +57,7 @@ function post(m: ToWorker) {
 /** The worker, started the first time anything asks. */
 export function start(): Worker {
   if (worker) return worker;
-  worker = new Worker(new URL('./trade-worker.ts', import.meta.url), { type: 'module', name: 'tradoor-trade' });
+  worker = new Worker(new URL('./trade-worker.ts', import.meta.url), { type: 'module', name: 'muara-trade' });
   // Keys bound to trading lines listen while the order system runs.
   if ((readJson('tradeBinds') as object | null) && Object.keys(readJson('tradeBinds') as object).length) void import('./hotkeys');
   // Its orders, positions and algorithms on the charts of their own exchange and coin.
@@ -162,7 +162,7 @@ export async function connectHyperliquid(network: Network, days: number, label: 
     if (made.error || !made.data) return made.error ?? 'No key was made';
     const validUntil = Date.now() + days * 86_400_000;
     const nonce = Date.now();
-    const { typed, action } = approveAgent({ network, walletChain: chain, agent: made.data.agent, name: 'tradoor', validUntil, nonce });
+    const { typed, action } = approveAgent({ network, walletChain: chain, agent: made.data.agent, name: 'muara', validUntil, nonce });
     const sig = splitSignature(await signTyped(w.provider, owner, typed));
     return await err(ask((id) => ({ t: 'approveAgent', id, network, owner, label, agent: made.data!.agent, action, nonce, signature: sig.hex })));
   } catch (e) {

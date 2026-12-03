@@ -1,0 +1,23 @@
+[Unit]
+Description=muara server
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=simple
+User=muara
+Group=muara
+WorkingDirectory=/var/www/muara
+EnvironmentFile=/var/www/muara/.env
+Environment=MUARA_DATA_DIR=/var/www/muara/data
+ExecStart=/var/www/muara/bin/muara-server
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/var/www/muara
+
+[Install]
+WantedBy=multi-user.target

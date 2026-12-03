@@ -172,7 +172,7 @@ async function fill(
       await new Promise((resolve) => setTimeout(resolve, BACKFILL_PACE[venue]));
       return call();
     };
-    return typeof navigator !== 'undefined' && navigator.locks ? navigator.locks.request(`tradoor-fill:${venue}`, { signal }, run) : run();
+    return typeof navigator !== 'undefined' && navigator.locks ? navigator.locks.request(`muara-fill:${venue}`, { signal }, run) : run();
   };
   const ask = async (query: string): Promise<ReturnType<typeof readAggTrades> | null> => {
     for (const host of hosts) {

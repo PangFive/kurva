@@ -1,16 +1,16 @@
 //! The chart: data, view, interaction, and the frame that draws them.
 
 
-use tradoor_core::num::Within;
-use tradoor_core::chart::{engine_series_with, EngineSeries};
-use tradoor_core::indicators::Series;
-use tradoor_core::format::{format_compact, format_countdown, format_price, format_turnover, price_precision};
-use tradoor_core::live::LiveBar;
-use tradoor_core::indicators::profile::value_area;
-use tradoor_core::studies::{anchor_period, compute_study_with, idle_study, open_interest_live, parse_studies, ComputedStudy, ExternalFeed, Group, LineStyle, LineType, Pattern, StudyFill, StudyInputs, StudyKind, StudySpec, Tone};
-use tradoor_core::time::DAY;
-use tradoor_core::{Candle, ChartTimeframe, Interval};
-use tradoor_core::timeframe::Source;
+use muara_core::num::Within;
+use muara_core::chart::{engine_series_with, EngineSeries};
+use muara_core::indicators::Series;
+use muara_core::format::{format_compact, format_countdown, format_price, format_turnover, price_precision};
+use muara_core::live::LiveBar;
+use muara_core::indicators::profile::value_area;
+use muara_core::studies::{anchor_period, compute_study_with, idle_study, open_interest_live, parse_studies, ComputedStudy, ExternalFeed, Group, LineStyle, LineType, Pattern, StudyFill, StudyInputs, StudyKind, StudySpec, Tone};
+use muara_core::time::DAY;
+use muara_core::{Candle, ChartTimeframe, Interval};
+use muara_core::timeframe::Source;
 
 use crate::color::Color;
 use crate::drawings::{self, Anchor, Dash, DrawingKind, DrawingShape, DrawingStyle, Placed, VolumeProfileData, VpRow, MAX_POINTS};
@@ -23,6 +23,8 @@ use crate::theme::Theme;
 use crate::ticks;
 
 const TIME_AXIS_HEIGHT: f32 = 22.0;
+/// The most live orders the Big traders study holds: a day and more of a busy market's, over its floor.
+const BIG_LIVE_KEEP: usize = 300_000;
 const MIN_AXIS_WIDTH: f32 = 56.0;
 const MIN_PANE_HEIGHT: f32 = 40.0;
 const SEPARATOR_GRAB: f32 = 4.0;
@@ -38,14 +40,14 @@ const DEFAULT_VISIBLE_BARS: f64 = 150.0;
 const MAX_SHOWN_SHORT_BARS: f64 = 1_500.0;
 const SHORT_BAR_MS: i64 = 15 * 60_000;
 const RIGHT_MARGIN_BARS: f64 = 2.0;
-/// The tradoor mark's size, in CSS pixels.
+/// The muara mark's size, in CSS pixels.
 const MARK: f32 = 34.0;
 
 /// Whether a study's figures move with the forming bar. VWAP levels read their
 /// own hourly and daily bars; volume delta waits for a bar's buyers, which only
 /// a closed one reports.
 fn reads_bars(kind: StudyKind) -> bool {
-    !matches!(kind, StudyKind::VwapLevels | StudyKind::VolumeDelta | StudyKind::VisibleProfile | StudyKind::Flow | StudyKind::Formula | StudyKind::LiqHeat | StudyKind::BookHeat | StudyKind::Gex)
+    !matches!(kind, StudyKind::VwapLevels | StudyKind::VolumeDelta | StudyKind::VisibleProfile | StudyKind::Flow | StudyKind::Formula | StudyKind::LiqHeat | StudyKind::BookHeat | StudyKind::Gex | StudyKind::BigTraders | StudyKind::VolumeBubbles)
 }
 
 /// The bars a study is worked out over: the closed ones and the forming one,
@@ -236,7 +238,7 @@ pub struct Legend {
     pub footprint: Option<FootprintCell>,
     /// The TPO profile under the pointer, for the page's menu on it.
     pub tpo: Option<tpo::Hover>,
-    /// The tradoor mark's top left and its inks, where the page draws it over a
+    /// The muara mark's top left and its inks, where the page draws it over a
     /// live chart (`set_page_mark`).
     pub mark: Option<(f32, f32, Color, Color)>,
     /// Each pane below the price pane, by its group, and where its top stands:
@@ -341,7 +343,7 @@ impl Styles {
             let mut parts = value.split(',');
             let first = parts.next().unwrap_or_default();
             let style = match parts.next() {
-                Some(width) => PlotStyle { color: Color::parse(first), width: tradoor_core::format::parse_number(width).map(|w| w as f32).filter(|w| (0.5..=8.0).contains(w)), off: parts.next() == Some("1"),
+                Some(width) => PlotStyle { color: Color::parse(first), width: muara_core::format::parse_number(width).map(|w| w as f32).filter(|w| (0.5..=8.0).contains(w)), off: parts.next() == Some("1"),
                     pattern: match parts.next() {
                         Some("0") => Some(Pattern::Solid),
                         Some("1") => Some(Pattern::Dashed),
@@ -350,7 +352,7 @@ impl Styles {
                     },
                     number: None,
                 },
-                None => PlotStyle { number: tradoor_core::format::parse_number(first).filter(|n| n.is_finite()), ..PlotStyle::default() },
+                None => PlotStyle { number: muara_core::format::parse_number(first).filter(|n| n.is_finite()), ..PlotStyle::default() },
             };
             out.push((owner.to_string(), plot.to_string(), style));
         }
@@ -613,8 +615,10 @@ pub struct Chart {
     heat_rasters: [std::cell::RefCell<crate::heatmap::Raster>; 2],
     /// The wall walk over the book's settled columns, kept between frames.
     walls_kept: std::cell::RefCell<crate::walls::Kept>,
+    /// The footprint side panel's report, kept while what it was read from stays.
+    footprint_report_kept: std::cell::RefCell<(String, String)>,
     /// Gamma exposure raw levels & spot price from the page.
-    gex_raw: Vec<(tradoor_core::gex::GexLevel, String, u8)>,
+    gex_raw: Vec<(muara_core::gex::GexLevel, String, u8)>,
     gex_spot: Option<f64>,
     /// The market the liquidity heatmap is for: its coin sets the wall floor.
     wall_symbol: String,
@@ -650,6 +654,19 @@ pub struct Chart {
     wall_boxes: std::cell::RefCell<Vec<(Rect, f64, crate::walls::Side)>>,
     /// Minutes whose flow ran hard, oldest first, as the page sent them.
     flow: Vec<FlowMark>,
+    /// The large trades the page loaded for the Big traders study, oldest first.
+    big_trades: Vec<muara_core::indicators::big_traders::Trade>,
+    /// The market's live fills, as this page hears them, joined into orders.
+    big_live: muara_core::indicators::big_traders::Aggregator,
+    /// Counts what came into `big_live`, so the study works it out again.
+    big_live_rev: u64,
+    /// The exchange's own price step, 0 where the page has not said it.
+    price_tick: f64,
+    /// Volume Bubble Delta's own bins, at the reference's row size, where the page has them; and that size.
+    bubble_bins: Vec<footprint::Bar>,
+    bubble_bin: f64,
+    /// The Big traders study as last worked out, and what it was worked out from.
+    big_traders_kept: std::cell::RefCell<Option<(String, std::rc::Rc<muara_core::indicators::big_traders::Output>)>>,
     /// Another market's candles are on the way; these are the last one's.
     loading: bool,
     drag: Drag,
@@ -737,6 +754,7 @@ impl Chart {
             heat_generation: [1, 1],
             heat_rasters: Default::default(),
             walls_kept: Default::default(),
+            footprint_report_kept: Default::default(),
             gex_raw: Vec::new(),
             gex_spot: None,
             wall_symbol: String::new(),
@@ -757,6 +775,13 @@ impl Chart {
             linked_cross: None,
             alerts: Vec::new(),
             flow: Vec::new(),
+            big_trades: Vec::new(),
+            big_live: muara_core::indicators::big_traders::Aggregator::new(BIG_LIVE_KEEP, 20.0),
+            big_live_rev: 0,
+            price_tick: 0.0,
+            big_traders_kept: Default::default(),
+            bubble_bins: Vec::new(),
+            bubble_bin: 0.0,
             loading: false,
             drag: Drag::None,
             drawings: Vec::new(),
@@ -1081,7 +1106,7 @@ impl Chart {
     /// over the forming bar too, one value more a series. Values for other bars
     /// than these — the window moved since — are let go.
     pub fn set_formula(&mut self, id: &str, label: &str, meta: &str, values: &[f64], live: bool) {
-        use tradoor_core::studies::{ArtBox, ArtCell, ArtLabel, ArtLine, FormulaArt, StudyLine, StudyMarker, FORMULA_FILLS, FORMULA_LINES, FORMULA_MARKS};
+        use muara_core::studies::{ArtBox, ArtCell, ArtLabel, ArtLine, FormulaArt, StudyLine, StudyMarker, FORMULA_FILLS, FORMULA_LINES, FORMULA_MARKS};
         let n = self.candles.len() + usize::from(live);
         let place = self.formulas.iter().position(|s| s.id == id).unwrap_or(self.formulas.len());
         let mut study = ComputedStudy {
@@ -1467,7 +1492,7 @@ impl Chart {
             stats: on(parts.next()),
             profile: on(parts.next()),
         };
-        let row = parts.next().and_then(tradoor_core::format::parse_number).map_or(footprint::TABLE_ROW, |v| footprint::table_row(v as f32));
+        let row = parts.next().and_then(muara_core::format::parse_number).map_or(footprint::TABLE_ROW, |v| footprint::table_row(v as f32));
         let signals = parts.next() == Some("1");
         let naked_poc = parts.next() == Some("1");
         let kinds = parts.next().and_then(|v| v.parse::<u8>().ok()).map_or(crate::fp_signals::DEFAULT_KINDS, |v| v & 31);
@@ -1485,7 +1510,7 @@ impl Chart {
     pub fn set_footprint_config(&mut self, raw: &str) {
         let p: Vec<&str> = raw.split(';').collect();
         let flag = |i: usize, def: bool| p.get(i).map_or(def, |v| *v != "0");
-        let num = |i: usize, def: f64| p.get(i).and_then(|s| tradoor_core::format::parse_number(s)).unwrap_or(def);
+        let num = |i: usize, def: f64| p.get(i).and_then(|s| muara_core::format::parse_number(s)).unwrap_or(def);
         let cfg = footprint::Config {
             unit: footprint::Unit::parse(p.first().copied().unwrap_or("coin")),
             shading: footprint::Shading::parse(p.get(1).copied().unwrap_or("delta")),
@@ -1518,26 +1543,169 @@ impl Chart {
         }
     }
 
-    /// Legend Alt+D footprint bar detail JSON at canvas `x`.
-    pub fn footprint_detail(&self, x: f32) -> String {
+    /// Every chart bar from the oldest with a footprint to the newest, as one
+    /// window: what the footprint side panel lists signals and zones over.
+    fn footprint_window_all(&self, step: f64, cfg: &footprint::Config) -> crate::fp_signals::Window {
+        let total = self.total_bars();
+        let Some(oldest) = self.footprint.first().map(|b| b.time) else { return Default::default() };
+        if total == 0 {
+            return Default::default();
+        }
+        let from = self.candles.partition_point(|c| c.open_time < oldest).min(total - 1);
+        let (last, base) = (total - 1, from.saturating_sub(10));
+        let mut w = crate::fp_signals::Window { from, first: from, last, base, ..Default::default() };
+        for i in base..=last {
+            let bar = self.bar(i);
+            w.open.push(bar.map_or(f64::NAN, |b| b.open));
+            w.high.push(bar.map_or(f64::NAN, |b| b.high));
+            w.low.push(bar.map_or(f64::NAN, |b| b.low));
+            w.close.push(bar.map_or(f64::NAN, |b| b.close));
+            if i >= from {
+                let fp = bar.and_then(|b| self.footprint.binary_search_by_key(&b.time, |f| f.time).ok()).map(|k| &self.footprint[k]);
+                w.bars.push(fp.and_then(|fp| crate::fp_signals::analyse(fp, step, cfg)));
+            }
+        }
+        w
+    }
+
+    /// The footprint side panel's report, as JSON: every signal over the bars
+    /// with a footprint, each with the numbers it stands on, and every stacked
+    /// imbalance zone with the bar that filled it. Rows as the chart shows them.
+    pub fn footprint_report(&self) -> String {
+        let Some(pane) = self.panes.first() else { return String::new() };
+        if self.footprint.is_empty() || self.total_bars() == 0 {
+            return String::new();
+        }
+        let step = self.footprint_step(pane);
+        let cfg = self.footprint_config;
+        let newest = self.bar(self.total_bars() - 1);
+        let last = self.footprint.last();
+        let key = format!(
+            "{}|{}|{}|{}|{:?}|{}|{:?}|{}|{}|{}",
+            self.footprint.len(),
+            last.map_or(0, |b| b.time),
+            last.map_or(0.0, |b| b.levels.iter().map(|l| l.1 + l.2).sum::<f64>()).to_bits(),
+            self.total_bars(),
+            newest.map(|b| (b.high.to_bits(), b.low.to_bits(), b.close.to_bits())),
+            step.to_bits(),
+            cfg.unit,
+            cfg.imbalance_ratio.to_bits(),
+            cfg.stacked_rows,
+            cfg.grid.to_bits()
+        );
+        {
+            let kept = self.footprint_report_kept.borrow();
+            if kept.0 == key {
+                return kept.1.clone();
+            }
+        }
+        let w = self.footprint_window_all(step, &cfg);
+        let time = |i: usize| self.bar(i).map_or(0, |b| b.time);
+        let js = |v: f64| if v.is_finite() { format!("{v}") } else { "null".to_string() };
+        let at = |i: Option<usize>| i.map_or("null".to_string(), |i| time(i).to_string());
+        let signals: Vec<String> = crate::fp_signals::signals(&w, 31)
+            .iter()
+            .map(|s| {
+                let why = crate::fp_signals::explain(&w, s);
+                let kind = match s.kind {
+                    crate::fp_signals::Kind::Absorption => "absorption",
+                    crate::fp_signals::Kind::Exhaustion => "exhaustion",
+                    crate::fp_signals::Kind::BarDivergence => "bardiv",
+                    crate::fp_signals::Kind::Trapped => "trapped",
+                    crate::fp_signals::Kind::Divergence => "divergence",
+                };
+                let (lo, hi) = s.zone.map_or((f64::NAN, f64::NAN), |z| (z.1, z.2));
+                format!(
+                    "{{\"t\":{},\"kind\":\"{kind}\",\"bull\":{},\"price\":{},\"low\":{},\"high\":{},\"amount\":{},\"share\":{},\"back\":{},\"backPrice\":{}}}",
+                    time(s.index),
+                    s.bull,
+                    js(s.price),
+                    js(lo),
+                    js(hi),
+                    js(why.amount),
+                    js(why.share),
+                    at(why.back),
+                    js(s.from.map_or(f64::NAN, |f| f.1))
+                )
+            })
+            .collect();
+        let zones: Vec<String> = crate::fp_signals::zones(&w)
+            .iter()
+            .map(|z| format!("{{\"t\":{},\"buy\":{},\"low\":{},\"high\":{},\"rows\":{},\"filled\":{}}}", time(z.index), z.buyers, js(z.low), js(z.high), z.rows, at(z.filled)))
+            .collect();
+        let unit = match cfg.unit {
+            footprint::Unit::Coin => "coin",
+            footprint::Unit::Usd => "usd",
+            footprint::Unit::Trades => "trades",
+        };
+        let bars = w.bars.iter().filter(|b| b.is_some()).count();
+        let out = format!("{{\"step\":{},\"unit\":\"{unit}\",\"bars\":{bars},\"from\":{},\"signals\":[{}],\"zones\":[{}]}}", js(step), time(w.from), signals.join(","), zones.join(","));
+        *self.footprint_report_kept.borrow_mut() = (key, out.clone());
+        out
+    }
+
+    /// One footprint bar's facts for the side panel, by its open time: empty where it has none.
+    pub fn footprint_bar(&self, time: f64) -> String {
+        let Some(pane) = self.panes.first() else { return String::new() };
+        let t = time as i64;
+        let Ok(k) = self.footprint.binary_search_by_key(&t, |f| f.time) else { return String::new() };
+        let cfg = self.footprint_config;
+        let Some(a) = crate::fp_signals::analyse(&self.footprint[k], self.footprint_step(pane), &cfg) else { return String::new() };
+        let f = crate::fp_signals::facts(&a);
+        let index = self.candles.partition_point(|c| c.open_time < t);
+        let bar = self.bar(index).filter(|b| b.time == t);
+        let js = |v: f64| if v.is_finite() { format!("{v}") } else { "null".to_string() };
+        let latest = index + 1 >= self.total_bars();
+        format!(
+            "{{\"time\":{t},\"latest\":{latest},\"open\":{},\"high\":{},\"low\":{},\"close\":{},\"volume\":{},\"delta\":{},\"buy\":{},\"sell\":{},\"trades\":{},\"avg\":{},\"poc\":{},\"vaLow\":{},\"vaHigh\":{},\"buyImbalances\":{},\"sellImbalances\":{},\"bigCells\":{},\"unfinishedTop\":{},\"unfinishedBottom\":{}}}",
+            js(bar.map_or(f64::NAN, |b| b.open)),
+            js(bar.map_or(f64::NAN, |b| b.high)),
+            js(bar.map_or(f64::NAN, |b| b.low)),
+            js(bar.map_or(f64::NAN, |b| b.close)),
+            js(f.volume),
+            js(f.delta),
+            js(f.buy),
+            js(f.sell),
+            js(f.trades),
+            js(f.avg),
+            js(f.poc),
+            js(f.va_low),
+            js(f.va_high),
+            f.buy_imbalances,
+            f.sell_imbalances,
+            f.big_cells,
+            f.unfinished_top,
+            f.unfinished_bottom
+        )
+    }
+
+    /// The footprint bar under the pointer at canvas `(x, y)`, as the hover
+    /// card's JSON: only over a bar's own cells, nothing beside or past them.
+    pub fn footprint_detail(&self, x: f32, y: f32) -> String {
         if !self.footprint_drawn() {
+            return String::new();
+        }
+        // A big trade under the pointer has a card of its own, which this one gives way to.
+        if self.big_trade_at(x, y).is_some() {
             return String::new();
         }
         let Some(pane) = self.panes.first() else { return String::new() };
         let slot = self.time.logical(f64::from(x)).round() as i64;
-        let bar = self
-            .slot_time(slot)
-            .and_then(|t| self.footprint.iter().find(|b| b.time == t))
-            .or_else(|| self.footprint.last());
-        let Some(bar) = bar else { return String::new() };
+        let Some(bar) = self.slot_time(slot).and_then(|t| self.footprint.iter().find(|b| b.time == t)) else { return String::new() };
         let step = footprint::own_step(bar, self.footprint_step(pane), self.footprint_base());
+        let rows = footprint::grouped(bar, step);
+        let (Some(low), Some(top)) = (rows.levels.first().map(|r| r.0), rows.levels.last().map(|r| r.0)) else { return String::new() };
+        let price = pane.scale.price(f64::from(y));
+        if price < low || price >= top + step.max(0.0) {
+            return String::new();
+        }
         footprint::bar_detail_json(bar, step, self.footprint_options.mode, self.footprint_config)
     }
 
     /// A CoinGlass series for the study of `kind` (its id, `funding`…), oldest first.
     /// `fallback` names the stand-in when the main source had nothing; empty otherwise.
     pub fn set_external_series(&mut self, kind: &str, time: Vec<i64>, primary: Vec<f64>, secondary: Vec<f64>, fallback: String) {
-        let Some(kind) = tradoor_core::studies::definition(kind).map(|d| d.kind) else { return };
+        let Some(kind) = muara_core::studies::definition(kind).map(|d| d.kind) else { return };
         let feed = ExternalFeed { kind, time, primary, secondary, fallback };
         match self.external.iter_mut().find(|f| f.kind == kind) {
             Some(f) if *f == feed => return,
@@ -1600,15 +1768,15 @@ impl Chart {
 
     /// The session TPO study's profiles for the bars on the chart, how they are drawn, in what colours, and the length of a bar,
     /// where the study is on.
-    fn session_tpo_state(&self) -> Option<(tradoor_core::indicators::session_tpo::Profiles, crate::session_tpo::Look, crate::session_tpo::Palette, i64)> {
+    fn session_tpo_state(&self) -> Option<(muara_core::indicators::session_tpo::Profiles, crate::session_tpo::Look, crate::session_tpo::Palette, i64)> {
         let spec = self.shown_spec(StudyKind::SessionTpo)?;
         let candles: Vec<Candle> = (0..self.total_bars()).filter_map(|i| self.bar(i)).map(|b| Candle { open_time: b.time, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume, quote_volume: None, taker_buy: None }).collect();
         let first = candles.first()?;
         let chart_ms = self.timeframe.end(first.open_time) - first.open_time;
         let (options, look) = crate::session_tpo::settings(&spec.params);
         let tick = tpo::infer_tick(&candles, self.precision());
-        let flow: Vec<tradoor_core::indicators::session_tpo::Flow<'_>> = self.footprint.iter().map(|b| tradoor_core::indicators::session_tpo::Flow { time: b.time, levels: &b.levels }).collect();
-        let profiles = tradoor_core::indicators::session_tpo::build(&candles, chart_ms, tick, &flow, &options)?;
+        let flow: Vec<muara_core::indicators::session_tpo::Flow<'_>> = self.footprint.iter().map(|b| muara_core::indicators::session_tpo::Flow { time: b.time, levels: &b.levels }).collect();
+        let profiles = muara_core::indicators::session_tpo::build(&candles, chart_ms, tick, &flow, &options)?;
         let bg = self.theme.background;
         let dark = (0.2126 * f32::from(bg.r) + 0.7152 * f32::from(bg.g) + 0.0722 * f32::from(bg.b)) / 255.0 < 0.5;
         let base = crate::session_tpo::Palette::themed(dark);
@@ -1649,6 +1817,9 @@ impl Chart {
 
     /// Hover magnifier card for the cell under (x, y): the liquidity heatmap's where it is shown, else the liquidation heatmap's. JSON, or empty.
     pub fn heatmap_matrix(&self, x: f32, y: f32) -> String {
+        if self.big_trade_at(x, y).is_some() {
+            return String::new();
+        }
         let Some(pane) = self.panes.first() else { return String::new() };
         if x < 0.0 || x >= pane.plot.w || y < pane.plot.y || y > pane.plot.bottom() {
             return String::new();
@@ -1717,8 +1888,8 @@ impl Chart {
                 return format!(
                     "{trimmed},\"colors\":[{}],\"latestTime\":{latest_time},\"barClose\":{},\"barPct\":{bar_pct:.4},\"curPrice\":{},\"sellSum\":{sell_sum:.2},\"buySum\":{buy_sum:.2}}}",
                     color_rows.join(","),
-                    tradoor_core::format::plain(bar_close),
-                    tradoor_core::format::plain(cur_price)
+                    muara_core::format::plain(bar_close),
+                    muara_core::format::plain(cur_price)
                 );
             }
         }
@@ -1796,17 +1967,17 @@ impl Chart {
             .iter()
             .map(|w| {
                 let side = if w.side == crate::walls::Side::Bid { "bid" } else { "ask" };
-                format!("{{\"price\":{},\"side\":\"{side}\",\"usd\":{:.2},\"since\":{}}}", tradoor_core::format::plain(w.price), w.usd, w.since)
+                format!("{{\"price\":{},\"side\":\"{side}\",\"usd\":{:.2},\"since\":{}}}", muara_core::format::plain(w.price), w.usd, w.since)
             })
             .collect();
         let sel = match self.selected_wall {
-            Some((p, s)) => format!("{{\"price\":{},\"side\":\"{}\"}}", tradoor_core::format::plain(p), if s == crate::walls::Side::Bid { "bid" } else { "ask" }),
+            Some((p, s)) => format!("{{\"price\":{},\"side\":\"{}\"}}", muara_core::format::plain(p), if s == crate::walls::Side::Bid { "bid" } else { "ask" }),
             None => "null".to_string(),
         };
         format!(
             "{{\"threshold\":{:.2},\"mid\":{},\"now\":{now_ms},\"walls\":[{}],\"selected\":{sel}}}",
             base,
-            tradoor_core::format::plain(mid),
+            muara_core::format::plain(mid),
             rows.join(",")
         )
     }
@@ -1830,11 +2001,149 @@ impl Chart {
         }
     }
 
+    /// Volume Bubble Delta's own bins, oldest first, each row `bin` wide.
+    pub fn set_bubble_bins(&mut self, bars: Vec<footprint::Bar>, bin: f64) {
+        if self.bubble_bins != bars || self.bubble_bin != bin {
+            self.bubble_bins = bars;
+            self.bubble_bin = bin;
+            self.touch();
+        }
+    }
+
+    /// The large trades for the Big traders study, oldest first.
+    pub fn set_big_trades(&mut self, trades: Vec<muara_core::indicators::big_traders::Trade>) {
+        if self.big_trades != trades {
+            self.big_trades = trades;
+            self.touch();
+        }
+    }
+
+    /// Live fills, `(time, price, coins, bought)` oldest first, joined into orders as they come.
+    pub fn push_big_fills(&mut self, fills: &[(i64, f64, f64, bool)]) {
+        if fills.is_empty() {
+            return;
+        }
+        for &(time, price, qty, buy) in fills {
+            self.big_live.push(time, price, qty, buy);
+        }
+        self.big_live_rev += 1;
+        self.touch();
+    }
+
+    /// The exchange's own price step for the market; 0 for unknown.
+    pub fn set_price_tick(&mut self, tick: f64) {
+        let tick = if tick.is_finite() && tick > 0.0 { tick } else { 0.0 };
+        if self.price_tick != tick {
+            self.price_tick = tick;
+            self.touch();
+        }
+    }
+
+    /// Lets go of the live orders: another market, or the study off.
+    pub fn clear_big_fills(&mut self) {
+        self.big_live.clear();
+        self.big_live_rev += 1;
+        self.touch();
+    }
+
+    /// The Big traders study worked out over the bars on the chart, and how it
+    /// is drawn, where the study is on. Kept until the bars, the trades or the
+    /// settings change: a frame only places it.
+    fn big_traders_state(&self) -> Option<(std::rc::Rc<muara_core::indicators::big_traders::Output>, crate::big_traders::Look)> {
+        let spec = self.shown_spec(StudyKind::BigTraders)?;
+        let (options, look) = crate::big_traders::settings(&spec.params);
+        let total = self.total_bars();
+        let (first, last) = (self.bar(0)?, self.bar(total.checked_sub(1)?)?);
+        // Sized against a window of bars, the bars on screen are part of what it is worked out from.
+        let (scale, scale_method) = crate::big_traders::size_scale(&spec.params);
+        let shown = {
+            let (from, to) = self.time.visible();
+            let a = from.floor().max(0.0) as usize;
+            let z = (to.ceil().max(0.0) as usize + 1).min(total);
+            a.min(z)..z
+        };
+        let view = if matches!(scale, muara_core::indicators::big_traders::SizeScale::Visible | muara_core::indicators::big_traders::SizeScale::Lookback(_)) {
+            format!("{}-{}", shown.start, shown.end)
+        } else {
+            String::new()
+        };
+        // Worked out again only when the settings, the bars or the trades (the feed's, or the
+        // live ones as they come) change: a frame only places what is kept.
+        let key = format!(
+            "{:?}|{view}|{}|{}|{}|{}|{total}|{}|{}|{}|{}|{}|{}|{}",
+            spec.params,
+            self.price_tick,
+            self.big_live_rev,
+            self.big_trades.len(),
+            self.big_trades.last().map_or(0, |t| t.time),
+            self.candles.len(),
+            first.time,
+            last.time,
+            last.open,
+            last.high,
+            last.low,
+            last.close
+        );
+        if let Some((kept, out)) = self.big_traders_kept.borrow().as_ref() {
+            if *kept == key {
+                return Some((out.clone(), look));
+            }
+        }
+        // The feed's trades and the live orders, oldest first; none past the last bar: in a
+        // replay the bars stop at the cursor, and the trades with them.
+        // Of the live orders, only those the filter lets through where nothing joins them first: a
+        // day of a busy market's is hundreds of thousands, copied each time a fill comes in.
+        let floor = if options.input == muara_core::indicators::big_traders::Input::Aggregated { (options.filter_min - 1e-9).max(0.0) } else { 0.0 };
+        let mut all: Vec<_> = self.big_trades.iter().filter(|t| t.qty > floor).copied().collect();
+        all.extend(self.big_live.orders(floor));
+        all.sort_by_key(|t| t.time);
+        let upto = all.partition_point(|t| t.time < self.timeframe.end(last.time));
+        let trades = &all[..upto];
+        let candles: Vec<Candle> = (0..total)
+            .filter_map(|i| self.bar(i))
+            .map(|b| Candle { open_time: b.time, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume, quote_volume: None, taker_buy: None })
+            .collect();
+        // The market's own tick, as the reference rounds an order's price and widens a zone by it:
+        // `price / tick` rounded, which is not always what `price * 10` rounds to.
+        // The exchange's tick where the page told it; else the chart's own decimals, at least two.
+        let tick = if self.price_tick > 0.0 { self.price_tick } else { 10f64.powi(-(self.precision.min(12) as i32)) };
+        let mut built = muara_core::indicators::big_traders::build(&candles, self.candles.len(), tick, trades, &options);
+        muara_core::indicators::big_traders::rescale(&mut built, &candles, scale, scale_method, shown, &options);
+        let out = std::rc::Rc::new(built);
+        *self.big_traders_kept.borrow_mut() = Some((key, out.clone()));
+        Some((out, look))
+    }
+
+    /// The big trade under (x, y) on the price pane, where the study has its card on.
+    fn big_trade_at(&self, x: f32, y: f32) -> Option<usize> {
+        let pane = self.panes.first()?;
+        if x < 0.0 || x >= pane.plot.w || y < pane.plot.y || y > pane.plot.bottom() {
+            return None;
+        }
+        let (out, look) = self.big_traders_state().filter(|s| s.1.tooltip)?;
+        let px = |l: f64| self.time.x(l) as f32;
+        let py = |p: f64| pane.scale.y(p) as f32;
+        let view = crate::big_traders::View { plot: pane.plot, x: &px, y: &py, font: (self.theme.font_px - 1.0).max(9.0), char_width: self.char_width };
+        crate::big_traders::mark_at(&view, &out, &look, x, y)
+    }
+
+    /// The Big traders colours: the reader's, else the theme's buyers and sellers.
+    fn big_traders_palette(&self) -> crate::big_traders::Palette {
+        let t = &self.theme;
+        let key = |name: &str, fallback: Color| self.styles.color("bigtraders", name, fallback);
+        // The reference's ask and bid colours, its theme's strong ones.
+        let (ask, bid) = (Color::hex(0x086c0d), Color::hex(0xa45bf1));
+        crate::big_traders::Palette { buy: key("buy", ask), sell: key("sell", bid), zone_buy: key("zonebuy", ask), zone_sell: key("zonesell", bid), text: key("text", t.text) }
+    }
+
     /// The footprint cell under (x, y): its bar, its level, and where the row
     /// sits — so a reader can put the pointer on a cell and be told what made
     /// it, which is the whole use of the numbers being too small to print.
     pub fn footprint_at(&self, x: f32, y: f32) -> Option<FootprintCell> {
         if !self.footprint_drawn() {
+            return None;
+        }
+        if self.big_trade_at(x, y).is_some() {
             return None;
         }
         let pane = self.panes.first()?;
@@ -2020,16 +2329,16 @@ impl Chart {
                 "cvd" => Group::Cvd,
                 "vol" => Group::Volume,
                 "oi" => Group::Oi,
-                feed if feed.starts_with("fd") || feed.starts_with("cg") => match tradoor_core::studies::feed_pane_index(feed) {
+                feed if feed.starts_with("fd") || feed.starts_with("cg") => match muara_core::studies::feed_pane_index(feed) {
                     Some(n) => Group::Feed(n as u8),
                     None => continue,
                 },
-                fx => match tradoor_core::studies::FORMULA_PANES.iter().position(|p| *p == fx) {
+                fx => match muara_core::studies::FORMULA_PANES.iter().position(|p| *p == fx) {
                     Some(n) => Group::Formula(n as u8),
                     None => continue,
                 },
             };
-            if let Some(w) = tradoor_core::format::parse_number(weight.trim()) {
+            if let Some(w) = muara_core::format::parse_number(weight.trim()) {
                 self.pane_state.entry(group).weight = w.within(0.1, 50.0);
             }
         }
@@ -2037,7 +2346,7 @@ impl Chart {
     }
 
     pub fn pane_weights(&self) -> String {
-        self.panes.iter().map(|p| format!("{}:{}", p.group.as_str(), tradoor_core::format::fixed(self.weight(p.group), 3))).collect::<Vec<_>>().join(",")
+        self.panes.iter().map(|p| format!("{}:{}", p.group.as_str(), muara_core::format::fixed(self.weight(p.group), 3))).collect::<Vec<_>>().join(",")
     }
 
     pub fn set_drawings(&mut self, mut shapes: Vec<DrawingShape>) {
@@ -2671,7 +2980,7 @@ impl Chart {
         profiles.at_bar(bar).map(|k| (k, bar))
     }
 
-    /// The tradoor mark, bottom left of the price pane, drawn on the icon's own
+    /// The muara mark, bottom left of the price pane, drawn on the icon's own
     /// sixteen-unit grid. Part of the frame itself, so every capture of a chart
     /// carries it — the name is not written out; the door is what is known.
     fn paint_watermark(&self, f: &mut Frame, plot: Rect) {
@@ -2695,7 +3004,7 @@ impl Chart {
         }
     }
 
-    fn line_color(&self, owner: &str, line: &tradoor_core::studies::StudyLine, study_index: usize, line_index: usize) -> Color {
+    fn line_color(&self, owner: &str, line: &muara_core::studies::StudyLine, study_index: usize, line_index: usize) -> Color {
         self.styles
             .of(owner, line.key)
             .color
@@ -2734,7 +3043,7 @@ impl Chart {
     }
 
     /// A script's shapes and table, in its pane: lines, boxes, then labels over them, then the table over all.
-    fn paint_art(&self, f: &mut Frame, pane: &PaneView, art: &tradoor_core::studies::FormulaArt) {
+    fn paint_art(&self, f: &mut Frame, pane: &PaneView, art: &muara_core::studies::FormulaArt) {
         let t = &self.theme;
         let x = |l: f64| self.time.x(l) as f32;
         let y = |p: f64| pane.scale.y(p) as f32;
@@ -2987,6 +3296,15 @@ impl Chart {
                 crate::session_tpo::paint(f, &view, &profiles, &look, &palette);
             }
         }
+        // Big traders' zones lie behind the candles as well.
+        if !tpo {
+            if let Some((out, look)) = self.big_traders_state().filter(|(o, _)| !o.zones.is_empty()) {
+                let x = |l: f64| self.time.x(l) as f32;
+                let y = |p: f64| price.scale.y(p) as f32;
+                let view = crate::big_traders::View { plot: price.plot, x: &x, y: &y, font: (t.font_px - 1.0).max(9.0), char_width: self.char_width };
+                crate::big_traders::paint_zones(f, &view, &out, &look, &self.big_traders_palette());
+            }
+        }
         if !tpo && !foot && !self.hidden.contains("ribbon") {
             for run in self.ribbon.iter().filter(|run| !ribbon_style(run.bullish).off) {
                 let pts = visible_slice(&run.points, from - 1.0, to + 1.0);
@@ -3140,7 +3458,7 @@ impl Chart {
             if let Some(spec) = self.shown_spec(StudyKind::Gex) {
                 let p_at = |i: usize, d: f64| spec.params.get(i).copied().unwrap_or(d);
                 let show_bits = p_at(3, 7.0) as u32;
-                let opts = tradoor_core::gex::GexRenderOptions {
+                let opts = muara_core::gex::GexRenderOptions {
                     show_call: (show_bits & 1) != 0,
                     show_flip: (show_bits & 2) != 0,
                     show_put: (show_bits & 4) != 0,
@@ -3148,7 +3466,7 @@ impl Chart {
                     merge_same_price: true,
                     max_dist_pct: p_at(7, 0.0).max(0.0),
                 };
-                let merged = tradoor_core::gex::filter_and_merge_gex(&self.gex_raw, self.gex_spot, opts);
+                let merged = muara_core::gex::filter_and_merge_gex(&self.gex_raw, self.gex_spot, opts);
                 if !merged.is_empty() {
                     let y = |p: f64| price.scale.y(p) as f32;
                     let decimals = self.precision();
@@ -3339,6 +3657,65 @@ impl Chart {
             }
         }
 
+        // ---- big traders: each large trade where it printed, over the candles
+        if !tpo {
+            if let Some((out, look)) = self.big_traders_state().filter(|(o, _)| !o.marks.is_empty()) {
+                f.clip(Some(price.plot));
+                let x = |l: f64| self.time.x(l) as f32;
+                let y = |p: f64| price.scale.y(p) as f32;
+                let view = crate::big_traders::View { plot: price.plot, x: &x, y: &y, font: (t.font_px - 1.0).max(9.0), char_width: self.char_width };
+                let hovered = self
+                    .crosshair
+                    .filter(|(_, cy)| look.tooltip && self.tool.is_none() && self.pane_at(*cy) == Some(0))
+                    .and_then(|(cx, cy)| crate::big_traders::mark_at(&view, &out, &look, cx, cy));
+                crate::big_traders::paint_marks(f, &view, &out, &look, &self.big_traders_palette(), hovered);
+            }
+        }
+
+        // ---- volume bubbles: each price bin that traded enough, over the candles
+        if !tpo {
+            if let Some(spec) = self.shown_spec(StudyKind::VolumeBubbles) {
+                use muara_core::indicators::volume_bubbles::{build, reach_start, regroup, BarBins};
+                let (options, look) = crate::volume_bubbles::settings(&spec.params);
+                let plot = price.plot;
+                let reach = options.size as f32;
+                let newest = self.newest_time();
+                // Its own bins where the page has them, the footprint's for the bars before.
+                let own_from = self.bubble_bins.first().map_or(i64::MAX, |b| b.time);
+                let mut bars: Vec<BarBins<'_>> = self.footprint.iter().filter(|b| b.time < own_from && b.time <= newest).map(|b| BarBins { time: b.time, levels: &b.levels }).collect();
+                let fed = bars.len();
+                bars.extend(self.bubble_bins.iter().filter(|b| b.time <= newest).map(|b| BarBins { time: b.time, levels: &b.levels }));
+                let xs: Vec<Option<f32>> = bars.iter().map(|b| time_to_logical(&self.times, b.time as f64).map(|l| self.time.x(l) as f32)).collect();
+                let first = xs.iter().position(|x| x.is_some_and(|x| x >= plot.x - reach));
+                let last = xs.iter().rposition(|x| x.is_some_and(|x| x <= plot.right() + reach));
+                if let (Some(a), Some(z)) = (first, last.filter(|z| first.is_some_and(|a| a <= *z))) {
+                    // The prices on screen, and as far again as a bubble reaches past them.
+                    let (top, foot) = (price.scale.price(f64::from(plot.y - reach)), price.scale.price(f64::from(plot.bottom() + reach)));
+                    // Bars from the feed with the finer recorded ones anywhere the scale reaches (the bars
+                    // on screen, or the whole day, week or lookback they are weighed against): all on the
+                    // feed's rows, so a bubble weighs the same whichever the bar came from, and zooming
+                    // in on the recorded bars alone does not change the grid the week is weighed on.
+                    let weighed_from = reach_start(&bars, a..z + 1, options.scale);
+                    let coarse = (weighed_from < fed && z >= fed && self.bubble_bin > 0.0 && self.footprint_grid > self.bubble_bin * 1.0001).then_some(self.footprint_grid);
+                    let joined: Vec<Vec<(f64, f64, f64)>> = coarse.map_or_else(Vec::new, |g| bars[fed..].iter().map(|b| regroup(b.levels, g)).collect());
+                    let coarse_bars: Vec<BarBins<'_>> = if coarse.is_some() { bars[..fed].iter().copied().chain(bars[fed..].iter().zip(&joined).map(|(b, l)| BarBins { time: b.time, levels: l })).collect() } else { Vec::new() };
+                    let used = if coarse.is_some() { &coarse_bars } else { &bars };
+                    let bubbles = build(used, a..z + 1, foot.min(top), foot.max(top), &options);
+                    if !bubbles.is_empty() {
+                        f.clip(Some(plot));
+                        let x = |i: usize| xs.get(i).copied().flatten();
+                        let y = |p: f64| price.scale.y(p) as f32;
+                        let (base, width) = (t.font_px.max(1.0), self.char_width);
+                        let digit = move |s: f32| width * s / base;
+                        let view = crate::volume_bubbles::View { plot, x: &x, y: &y, digit: &digit };
+                        let key = |name: &str, fallback: Color| self.styles.color("volbubbles", name, fallback);
+                        let pal = crate::volume_bubbles::Palette { buy: key("buy", Color::hex(0x00ff0a)), sell: key("sell", Color::hex(0x813df6)), volume: key("volume", Color::hex(0x4d99ff)), text: key("text", t.text) };
+                        crate::volume_bubbles::paint(f, &view, &bubbles, options.mode, &look, &pal, 38.0);
+                    }
+                }
+            }
+        }
+
         // ---- ribbon crosses, last price, drawings
         f.clip(Some(price.plot));
         if !tpo && !self.hidden.contains("ribbon") && !self.styles.of("ribbon", "marks").off {
@@ -3434,6 +3811,26 @@ impl Chart {
             }
         }
 
+        // ---- the big trade under the pointer, told
+        if !tpo && self.tool.is_none() && matches!(self.drag, Drag::None) {
+            if let Some((px, py)) = self.crosshair.filter(|(x, y)| *x >= 0.0 && *x < plot_w && *y >= 0.0 && *y < avail && self.pane_at(*y) == Some(0)) {
+                if let Some((out, look)) = self.big_traders_state().filter(|s| s.1.tooltip) {
+                    let x = |l: f64| self.time.x(l) as f32;
+                    let y = |p: f64| price.scale.y(p) as f32;
+                    let view = crate::big_traders::View { plot: price.plot, x: &x, y: &y, font: (t.font_px - 1.0).max(9.0), char_width: self.char_width };
+                    if let Some(i) = crate::big_traders::mark_at(&view, &out, &look, px, py) {
+                        let decimals = self.precision();
+                        // The price as the reference writes it in this card: its decimals, no grouping.
+                        let fmt = |p: f64| muara_core::format::fixed(p, decimals);
+                        let lines = crate::big_traders::card_lines(&out.marks[i], &fmt);
+                        let card = crate::big_traders::Card { background: t.label_background.with_alpha(240), text: t.text, border: t.border };
+                        f.clip(None);
+                        crate::big_traders::paint_card(f, &view, &lines, (px, py), &card);
+                    }
+                }
+            }
+        }
+
         // ---- chrome
         f.vline(plot_w, 0.0, avail, 1.0, t.border);
         f.hline(0.0, self.width, avail, 1.0, t.border);
@@ -3489,7 +3886,7 @@ impl Chart {
                 }
             }
         }
-        tradoor_core::sort::insertion_sort_by(&mut badges, |a, b| (a.pane, a.y) < (b.pane, b.y));
+        muara_core::sort::insertion_sort_by(&mut badges, |a, b| (a.pane, a.y) < (b.pane, b.y));
         let mut previous: Option<(usize, f32)> = None;
         for badge in &mut badges {
             if let Some((pane, y)) = previous.filter(|(pane, _)| *pane == badge.pane) {
@@ -3649,7 +4046,7 @@ impl Chart {
     /// past one above it; where it would stand further from its own price than
     /// that, the two are named together, as `qVAL | pwVWAP`.
     fn paint_tags(&self, f: &mut Frame, pane: &PaneView, mut tags: Vec<(f32, String, Color)>) {
-        tradoor_core::sort::insertion_sort_by(&mut tags, |a, b| a.0 < b.0);
+        muara_core::sort::insertion_sort_by(&mut tags, |a, b| a.0 < b.0);
         let font = self.theme.font_px - 1.0;
         let (stub, line) = (14.0, font + 1.0);
         let mut labels: Vec<(f32, String, Color)> = Vec::new();
@@ -4082,13 +4479,23 @@ impl Chart {
             }
         }
 
-        let flow_bars: Vec<&FrvpFlowBar> = self
-            .frvp_flow
+        // Who traded at each price: the chart's own footprint first, bar by bar
+        // as the TPO reads it, so the two profiles say the same delta; the
+        // separate order-flow feed where the chart has no footprint bar; the
+        // sub-bar candles below only for the minutes neither covers.
+        let own: Vec<FrvpFlowBar> = self
+            .footprint
             .iter()
-            .filter(|f| {
+            .filter(|b| b.time >= t_a_ms && b.time <= t_b_ms && !b.levels.is_empty())
+            .map(|b| FrvpFlowBar { time: b.time, dur_ms: (self.timeframe.end(b.time) - b.time).max(60_000), levels: b.levels.iter().map(|&(p, buy, sell)| (p, p, buy, sell)).collect() })
+            .collect();
+        let owned = |t: i64| own.iter().any(|b| t >= b.time && t < b.time + b.dur_ms);
+        let flow_bars: Vec<&FrvpFlowBar> = own
+            .iter()
+            .chain(self.frvp_flow.iter().filter(|f| {
                 let dur = f.dur_ms.max(300_000);
-                f.time + dur > t_a_ms && f.time <= t_b_ms + 300_000
-            })
+                f.time + dur > t_a_ms && f.time <= t_b_ms + 300_000 && !owned(f.time)
+            }))
             .collect();
 
         let (mut p_min0, mut p_max0) = (f64::INFINITY, f64::NEG_INFINITY);
@@ -4146,7 +4553,7 @@ impl Chart {
         if !flow_bars.is_empty() {
             let mut spans: Vec<(i64, i64)> = flow_bars
                 .iter()
-                .map(|fb| (fb.time, fb.time + fb.dur_ms.max(300_000)))
+                .map(|fb| (fb.time, fb.time + fb.dur_ms.max(60_000)))
                 .collect();
             spans.sort_unstable_by_key(|s| s.0);
             let mut merged: Vec<(i64, i64)> = Vec::with_capacity(spans.len());
@@ -4398,7 +4805,7 @@ impl Chart {
             index: Some(index),
             time: b.time,
             ohlc: format!("O{}  H{}  L{}  C{}", fp(b.open), fp(b.high), fp(b.low), fp(b.close)),
-            change: format!("{sign}{} ({sign}{}%)", fp(diff), tradoor_core::format::fixed(pct, 2)),
+            change: format!("{sign}{} ({sign}{}%)", fp(diff), muara_core::format::fixed(pct, 2)),
             up: diff >= 0.0,
             volume: format!("Vol {}", format_turnover(b.volume)),
             values,
@@ -5507,7 +5914,7 @@ fn vp_nice_step(raw: f64, tick: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tradoor_core::time::HOUR;
+    use muara_core::time::HOUR;
 
     fn candles(n: usize) -> Vec<Candle> {
         (0..n)
@@ -6344,7 +6751,7 @@ mod tests {
         let mut values: Vec<f64> = (0..n).map(|i| -4.2e8 + i as f64).collect();
         values.extend((0..n).map(|i| 1.3e8 - i as f64));
         let meta = "pane\t1\noverlay\t30\t5\nplot\tline\t-\t15\t0\t0\t0\tBinance\nplot\tline\t-\t15\t0\t0\t0\tTotal\n";
-        c.set_formula("fx-tradoor.cvdaggregated", "CVD Aggregated", meta, &values, false);
+        c.set_formula("fx-muara.cvdaggregated", "CVD Aggregated", meta, &values, false);
         let frame = c.render(1_800_000_000_000);
         let (texts, icons) = (frame.texts.iter().map(|t| t.text.clone()).collect::<Vec<_>>(), frame.icons.iter().map(|i| i.mark).collect::<Vec<_>>());
         assert_eq!(c.panes.len(), stacked + 1);
@@ -6359,7 +6766,7 @@ mod tests {
         assert!(texts.iter().any(|t| t == "-420.0M") && texts.iter().any(|t| t.ends_with('M') && t.starts_with("130")), "K, M and B: {texts:?}");
         assert_eq!(icons, [0], "Binance's mark on its badge, none on the total's");
         // Sent to a pane of its own, it stacks again.
-        c.set_formula("fx-tradoor.cvdaggregated", "CVD Aggregated", "pane\t1\nplot\tline\t-\t15\t0\t0\t0\tBinance\nplot\tline\t-\t15\t0\t0\t0\tTotal\n", &values, false);
+        c.set_formula("fx-muara.cvdaggregated", "CVD Aggregated", "pane\t1\nplot\tline\t-\t15\t0\t0\t0\tBinance\nplot\tline\t-\t15\t0\t0\t0\tTotal\n", &values, false);
         c.render(1_800_000_000_000);
         assert!(c.panes.iter().all(|p| !p.over) && c.panes.len() == stacked + 1);
     }
@@ -7087,7 +7494,7 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_that_starts_off_screen_keeps_its_histogram_on_screen() {
+    fn a_profile_s_histogram_grows_from_its_own_start_and_scrolls_with_it() {
         let bars = Color::hex(0x123456).with_alpha(224);
         let style = DrawingStyle::from_pairs([("vpType", "volume"), ("vpVaColor", "#123456"), ("vpOutColor", "#123456"), ("vpPocColor", "#123456")]);
         let mut c = chart();
@@ -7109,11 +7516,15 @@ mod tests {
         assert!(!whole.is_empty(), "a range seen from its start has a histogram");
         assert!(whole.iter().all(|x| *x >= 149.0), "grown from its own start edge");
 
+        // Scrolled on so the start is off screen: the histogram goes with it, as the reference
+        // draws it, not held at the plot's left edge.
         let plot = c.place(&seen(&c, 150.0, 450.0), false).unwrap().plot;
         let cut = on_screen(&c, &seen(&c, -2_000.0, 450.0));
-        assert!(!cut.is_empty(), "the start is off screen, the histogram is not: it was drawn out past the plot's left edge");
-        let (lo, hi) = cut.iter().fold((f32::MAX, f32::MIN), |(lo, hi), x| (lo.min(*x), hi.max(*x)));
-        assert!(lo >= plot.x - 0.01 && hi > plot.x + 10.0, "pinned to the plot's left edge: {lo}..{hi} from {}", plot.x);
+        let hi = cut.iter().fold(f32::MIN, |hi, x| hi.max(*x));
+        assert!(cut.is_empty() || hi < plot.x, "nothing of it on screen: it ends at {hi}, the plot starts at {}", plot.x);
+        let near = on_screen(&c, &seen(&c, 120.0, 450.0));
+        let lo = near.iter().fold(f32::MAX, |lo, x| lo.min(*x));
+        assert!(!near.is_empty() && (119.0..=121.5).contains(&lo), "from its own start: {lo}");
 
         assert!(on_screen(&c, &seen(&c, -3_000.0, -2_500.0)).is_empty(), "a range wholly off screen draws none of it");
     }
@@ -7610,7 +8021,7 @@ mod tests {
         c.set_studies("rsi:14");
         let frame = c.render(1_800_000_000_000).clone();
         let price = c.panes[0].plot;
-        assert!(!frame.texts.iter().any(|t| t.text == "tradoor"), "the mark stands alone; the name is not written out");
+        assert!(!frame.texts.iter().any(|t| t.text == "muara"), "the mark stands alone; the name is not written out");
 
         // The mark is drawn in the accent, and nowhere else is down there.
         let accent = c.theme.ribbon_fast;

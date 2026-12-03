@@ -1,4 +1,4 @@
--- tradoor messenger: one room every reader sees and anyone may write in.
+-- muara messenger: one room every reader sees and anyone may write in.
 -- The newest messages are kept, so one who opens it sees the talk so far; the
 -- server lets the oldest go past a couple of hundred. A message keeps its
 -- sender's browser id, never shown, so the moderator can mute them.

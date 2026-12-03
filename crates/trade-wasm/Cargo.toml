@@ -1,5 +1,5 @@
 [package]
-name = "tradoor-trade-wasm"
+name = "muara-trade-wasm"
 description = "The order system's signer for the browser: the trade crate behind a plain interface of bytes, with no imports, loaded only when someone trades."
 version.workspace = true
 license.workspace = true
@@ -10,4 +10,4 @@ rust-version.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-tradoor-trade = { path = "../trade" }
+muara-trade = { path = "../trade" }

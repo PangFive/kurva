@@ -1,4 +1,4 @@
-import { createResource, createSignal, For, Show } from 'solid-js';
+import { createEffect, createResource, createSignal, For, onCleanup, Show } from 'solid-js';
 import { call } from '../engine/client';
 import type { StudyParam } from '../engine/protocol';
 
@@ -42,10 +42,27 @@ export function HeatmapSettings(props: {
 
   const screenIdx = () => (isBook() ? 10 : 9);
   const screenOn = () => val(screenIdx(), 0) !== 0;
+  const wantUnit = (): 'usd' | 'coin' => (!isBook() || Math.round(val(9, 0)) === 0 ? 'usd' : 'coin');
+  const wantMode = (): 'single' | 'agg' => (Math.round(val(8, 0)) === 1 ? 'agg' : 'single');
+  const wantModel = () => (isBook() ? 0 : Math.round(val(4, 1)));
+  const [pollTick, setPollTick] = createSignal(0);
   const [stats] = createResource(
-    () => ({ id: props.panelId, layer: isBook() ? 1 : 0, screenOnly: screenOn() }),
-    (arg) => call('heatmapStats', arg).catch(() => null),
+    () => ({ id: props.panelId, layer: isBook() ? 1 : 0, screenOnly: screenOn(), unit: wantUnit(), mode: wantMode(), model: wantModel(), tick: pollTick() }),
+    ({ id, layer, screenOnly }) => call('heatmapStats', { id, layer, screenOnly }).catch(() => null),
   );
+  const unitMismatch = () => {
+    if (!isBook()) return false;
+    const s = stats();
+    if (!s) return false;
+    return Boolean(s.pending) || (s.unit !== undefined && s.unit !== wantUnit()) || (s.mode !== undefined && s.mode !== wantMode());
+  };
+  createEffect(() => {
+    const s = stats();
+    const needsWait = isBook() ? (!s || s.max <= 0 || unitMismatch()) : (!s || s.max <= 0);
+    if (!needsWait) return;
+    const timer = window.setTimeout(() => setPollTick((n) => n + 1), 220);
+    onCleanup(() => window.clearTimeout(timer));
+  });
 
   const ceilingIdx = () => (isBook() ? 6 : 5);
   const valuesIdx = () => (isBook() ? 15 : 13);
@@ -53,8 +70,9 @@ export function HeatmapSettings(props: {
   const magIdx = () => (isBook() ? 13 : 11);
   const magSizeIdx = () => (isBook() ? 14 : 12);
 
-  const isUsd = () => !isBook() || Math.round(val(9, 0)) === 0;
+  const isUsd = () => wantUnit() === 'usd';
   const dataMax = () => {
+    if (unitMismatch()) return 0;
     const m = stats()?.max ?? 0;
     return m > 0 ? m : isUsd() ? 63_700_000 : 1080;
   };
@@ -72,7 +90,11 @@ export function HeatmapSettings(props: {
   const ceilPct = () => Math.min(100, Math.max(thrPct() + 0.01, val(ceilingIdx(), isBook() ? 20 : 70)));
   const thrAbs = () => Math.round((dataMax() * thrPct()) / 100);
   const ceilAbs = () => Math.round((dataMax() * ceilPct()) / 100);
+  const thrText = () => (unitMismatch() ? '…' : fmtMetric(thrAbs()));
+  const ceilText = () => (unitMismatch() ? '…' : fmtMetric(ceilAbs()));
+  const maxText = () => (unitMismatch() ? '…' : fmtMetric(dataMax()));
   const setAbsThreshold = (raw: string) => {
+    if (unitMismatch()) return;
     const v = Number(raw);
     if (Number.isFinite(v) && dataMax() > 0) {
       const pct = Math.round(Math.max(0, Math.min(89.99, ceilPct() - 0.01, (v / dataMax()) * 100)) * 100) / 100;
@@ -80,12 +102,50 @@ export function HeatmapSettings(props: {
     }
   };
   const setAbsCeiling = (raw: string) => {
+    if (unitMismatch()) return;
     const v = Number(raw);
     if (Number.isFinite(v) && dataMax() > 0) {
       const pct = Math.round(Math.max(1, thrPct() + 0.01, Math.min(100, (v / dataMax()) * 100)) * 100) / 100;
       set(ceilingIdx(), pct);
     }
   };
+
+  let valsEl: HTMLDivElement | undefined;
+  let thrLblEl: HTMLSpanElement | undefined;
+  let ceilLblEl: HTMLSpanElement | undefined;
+  const [lblPos, setLblPos] = createSignal<{ thr: string; ceil: string }>({ thr: '0%', ceil: '20%' });
+  createEffect(() => {
+    const tp = thrPct();
+    const cp = ceilPct();
+    void thrText();
+    void ceilText();
+    const raf = requestAnimationFrame(() => {
+      const W = valsEl?.clientWidth ?? 0;
+      const w1 = thrLblEl?.offsetWidth ?? 0;
+      const w2 = ceilLblEl?.offsetWidth ?? 0;
+      if (W <= 0 || w1 <= 0 || w2 <= 0) {
+        setLblPos({ thr: `${tp}%`, ceil: `${cp}%` });
+        return;
+      }
+      const clampX = (x: number, w: number) => Math.max(w / 2, Math.min(W - w / 2, x));
+      let x1 = clampX((tp / 100) * W, w1);
+      let x2 = clampX((cp / 100) * W, w2);
+      const minGap = 8;
+      const overlap = (x1 + w1 / 2 + minGap) - (x2 - w2 / 2);
+      if (overlap > 0) {
+        // Push apart minimally around their midpoint while keeping both inside the track.
+        x1 = clampX(x1 - overlap / 2, w1);
+        x2 = clampX(x2 + overlap / 2, w2);
+        const rem = (x1 + w1 / 2 + minGap) - (x2 - w2 / 2);
+        if (rem > 0) {
+          if (x2 + rem <= W - w2 / 2) x2 += rem;
+          else x1 = Math.max(w1 / 2, x1 - rem);
+        }
+      }
+      setLblPos({ thr: `${x1.toFixed(1)}px`, ceil: `${x2.toFixed(1)}px` });
+    });
+    onCleanup(() => cancelAnimationFrame(raf));
+  });
 
   const bins = () => {
     const raw = stats()?.bins ?? [];
@@ -215,9 +275,9 @@ export function HeatmapSettings(props: {
             <div class="hm-thumb" style={{ left: `${thrPct()}%` }} onPointerDown={(e) => dragThumb('thr', e)} title="Threshold" />
             <div class="hm-thumb" style={{ left: `${ceilPct()}%` }} onPointerDown={(e) => dragThumb('ceil', e)} title="Ceiling" />
           </div>
-          <div class="hm-hist-vals">
-            <span style={{ left: `${Math.min(72, thrPct())}%` }}>{fmtMetric(thrAbs())}</span>
-            <span style={{ left: `${Math.min(78, Math.max(thrPct() + 18, ceilPct()))}%` }}>{fmtMetric(ceilAbs())}</span>
+          <div class="hm-hist-vals" ref={valsEl}>
+            <span ref={thrLblEl} style={{ left: lblPos().thr }}>{thrText()}</span>
+            <span ref={ceilLblEl} style={{ left: lblPos().ceil }}>{ceilText()}</span>
           </div>
           <div class="hm-hist-hint">Threshold · drag to adjust · Ceiling</div>
         </div>
@@ -235,7 +295,9 @@ export function HeatmapSettings(props: {
             <span>Threshold</span>
             <input
               type="number"
-              value={thrAbs()}
+              value={unitMismatch() ? '' : thrAbs()}
+              placeholder={unitMismatch() ? '…' : undefined}
+              disabled={unitMismatch()}
               onInput={(e) => setAbsThreshold(e.currentTarget.value)}
               onChange={(e) => setAbsThreshold(e.currentTarget.value)}
             />
@@ -244,7 +306,9 @@ export function HeatmapSettings(props: {
             <span>Ceiling</span>
             <input
               type="number"
-              value={ceilAbs()}
+              value={unitMismatch() ? '' : ceilAbs()}
+              placeholder={unitMismatch() ? '…' : undefined}
+              disabled={unitMismatch()}
               onInput={(e) => setAbsCeiling(e.currentTarget.value)}
               onChange={(e) => setAbsCeiling(e.currentTarget.value)}
             />
@@ -255,7 +319,7 @@ export function HeatmapSettings(props: {
           </div>
           <div class="hm-field ro">
             <span>Data maximum</span>
-            <div class="hm-ro">{fmtMetric(dataMax())}</div>
+            <div class="hm-ro">{maxText()}</div>
           </div>
         </div>
 

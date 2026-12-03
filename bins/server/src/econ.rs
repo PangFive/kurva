@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use serde_json::{json, Value};
 use tokio::time::sleep;
-use tradoor_core::time::{days_from_civil, iso_date, new_york_behind, DAY, MINUTE};
-use tradoor_store::now_ms;
+use muara_core::time::{days_from_civil, iso_date, new_york_behind, DAY, MINUTE};
+use muara_store::now_ms;
 
 use crate::api::AppState;
 use crate::dns::Doh;
@@ -486,7 +486,7 @@ pub async fn calendar(State(state): State<AppState>, Query(ask): Query<Ask>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tradoor_core::time::parse_iso;
+    use muara_core::time::parse_iso;
 
     fn day(iso: &str) -> i64 {
         parse_iso(iso).unwrap()

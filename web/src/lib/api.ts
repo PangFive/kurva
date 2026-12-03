@@ -1,10 +1,11 @@
-/** The tradoor server: the market catalogue, drawings and workspaces. Candles
+/** The Muara server: the market catalogue, drawings and workspaces. Candles
  *  do not come through here — they are files under /data and exchange REST. */
 import type { DrawingPoint } from '../engine/protocol';
 import type { Style } from './drawing-style';
 import { listing, type Listing } from './catalog-wire';
 import { authHeaders, SIGNED_OUT, startOver } from './owner';
 import { read } from './read';
+import { workspaceScope } from './workspace-scope';
 
 export class ApiError extends Error {
   constructor(
@@ -27,7 +28,7 @@ async function request<T>(path: string, init: { method?: string; body?: unknown;
   try {
     res = method === 'GET' && !init.once ? await read(path, headers) : await fetch(path, { method, headers, body: init.body === undefined ? undefined : JSON.stringify(init.body) });
   } catch {
-    throw new ApiError(0, 'the MyTerminal server is not reachable');
+    throw new ApiError(0, 'the Muara server is not reachable');
   }
   const text = await res.text();
   if (!text) return { status: res.status, body: null };
@@ -36,7 +37,7 @@ async function request<T>(path: string, init: { method?: string; body?: unknown;
     body = JSON.parse(text) as T;
   } catch {
     // A dev proxy with nothing behind it answers with plain text.
-    throw new ApiError(res.status, res.status >= 500 ? 'the MyTerminal server is not reachable' : `unexpected response (${res.status})`);
+    throw new ApiError(res.status, res.status >= 500 ? 'the Muara server is not reachable' : `unexpected response (${res.status})`);
   }
   if (isSignedOut(res.status, body)) startOver(SIGNED_OUT);
   return { status: res.status, body };
@@ -129,7 +130,12 @@ export interface Drawing {
 /** A market's candle chart and its TPO chart keep separate drawings, and the training chart its own. */
 export type ChartKind = 'candles' | 'tpo' | 'training';
 
-const scope = (market: string, timeframe: string, chart: ChartKind): string => `market=${encodeURIComponent(market)}&timeframe=${encodeURIComponent(timeframe)}&chart=${chart}`;
+/**
+ * Whose drawings: a market's chart of a kind, in a workspace (the one in use
+ * unless `ws` names another). The training chart's are its own, in no workspace.
+ */
+const scope = (market: string, timeframe: string, chart: ChartKind, ws?: string): string =>
+  `market=${encodeURIComponent(market)}&timeframe=${encodeURIComponent(timeframe)}&chart=${chart}${chart === 'training' ? '' : `&ws=${encodeURIComponent(ws ?? workspaceScope())}`}`;
 
 /** One of the four totals: 1h, 4h, 12h or 24h, over every exchange. */
 export interface LiquidationWindow {
@@ -603,7 +609,7 @@ export interface CommunityScript {
 }
 
 /** A script as it is saved: a preview, when given, is the chart it is shared from. */
-/** One message in tradoor messenger: its sender's name, `@username` when signed, else a guest's. */
+/** One message in Muara messenger: its sender's name, `@username` when signed, else a guest's. */
 export interface MessengerMessage {
   id: number;
   name: string;
@@ -623,7 +629,7 @@ export interface ScriptBody {
 export const api = {
   /** This tab is on screen, for the count of those here now (lib/presence); answered with that count. */
   here: () => json<{ online: number }>('/api/presence', { method: 'POST' }),
-  /** tradoor messenger: the messages newer than `after`, those taken down lately, and how many are here. */
+  /** Muara messenger: the messages newer than `after`, those taken down lately, and how many are here. */
   messenger: (after: number) => json<{ messages: MessengerMessage[]; gone: number[]; online: number; accountsOnly?: boolean }>(`/api/messenger?after=${after}`),
   sendMessage: (text: string) => json<MessengerMessage>('/api/messenger', { method: 'POST', body: { text } }),
   reportMessage: (id: number) => send(`/api/messenger/${id}/report`, { method: 'POST' }),
@@ -634,12 +640,12 @@ export const api = {
   },
   /** `fresh`: today read again from Nasdaq, which the server allows once a minute whoever asks. */
   econ: (fresh = false) => json<{ events: EconEvent[]; pending: number }>(fresh ? '/api/econ?fresh=1' : '/api/econ'),
-  drawings: (market: string, timeframe: string, chart: ChartKind) => json<{ count: number; drawings: Drawing[] }>(`/api/drawings?${scope(market, timeframe, chart)}`),
-  createDrawing: (market: string, timeframe: string, chart: ChartKind, input: { kind: string; points: DrawingPoint[]; label?: string; style?: Style }) =>
-    json<{ drawing: Drawing }>(`/api/drawings?${scope(market, timeframe, chart)}`, { method: 'POST', body: input }),
+  drawings: (market: string, timeframe: string, chart: ChartKind, ws?: string) => json<{ count: number; drawings: Drawing[] }>(`/api/drawings?${scope(market, timeframe, chart, ws)}`),
+  createDrawing: (market: string, timeframe: string, chart: ChartKind, input: { kind: string; points: DrawingPoint[]; label?: string | null; style?: Style }, ws?: string) =>
+    json<{ drawing: Drawing }>(`/api/drawings?${scope(market, timeframe, chart, ws)}`, { method: 'POST', body: input }),
   updateDrawing: (id: number, patch: { points?: DrawingPoint[]; label?: string | null; style?: Style }) => json<{ drawing: Drawing }>(`/api/drawings/${id}`, { method: 'PATCH', body: patch }),
   deleteDrawing: (id: number) => json<{ id: number }>(`/api/drawings/${id}`, { method: 'DELETE' }),
-  clearDrawings: (market: string, timeframe: string, chart: ChartKind) => json<{ deleted: number }>(`/api/drawings?${scope(market, timeframe, chart)}`, { method: 'DELETE' }),
+  clearDrawings: (market: string, timeframe: string, chart: ChartKind, ws?: string) => json<{ deleted: number }>(`/api/drawings?${scope(market, timeframe, chart, ws)}`, { method: 'DELETE' }),
   alerts: () => json<{ alerts: Alert[]; log: AlertLog[] }>('/api/alerts'),
   createAlert: (input: { market: string; condition: AlertCondition; price: number; message?: string | null; atPrice?: number; style?: AlertStyle }) => json<{ alert: Alert }>('/api/alerts', { method: 'POST', body: input }),
   updateAlert: (id: number, patch: { price?: number; condition?: AlertCondition; message?: string | null; active?: boolean; atPrice?: number; style?: AlertStyle }) => json<{ alert: Alert }>(`/api/alerts/${id}`, { method: 'PATCH', body: patch }),

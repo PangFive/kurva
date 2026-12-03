@@ -1,4 +1,4 @@
-//! Signing for tradoor's order system.
+//! Signing for muara's order system.
 //!
 //! An order on Hyperliquid (and on Aster, whose API wallets work the same way)
 //! is a message signed with a trading key — an "agent" key the account's owner

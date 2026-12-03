@@ -6,9 +6,9 @@ import { site } from './site.ts';
 
 declare const process: { env: Record<string, string | undefined> };
 
-/** Where `tradoor-server` listens in development. The page asks for /api and
+/** Where `muara-server` listens in development. The page asks for /api and
  *  /data on its own origin, exactly as it will behind nginx in production. */
-const server = process.env.TRADOOR_API ?? 'http://127.0.0.1:8080';
+const server = process.env.MUARA_API ?? 'http://127.0.0.1:8080';
 
 export default defineConfig({
   plugins: [solid(), site(), preload(), compress()],

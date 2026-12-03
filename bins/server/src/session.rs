@@ -1,15 +1,15 @@
 //! Sessions: how a browser signed in with Telegram shows it is the account's.
 //!
 //! A browser that has not signed in is known by the id it made, sent in
-//! `x-tradoor-owner`, and knowing that id is what makes its things its own. An
+//! `x-muara-owner`, and knowing that id is what makes its things its own. An
 //! account's id must not work that way: whoever saw it — in Settings over a
 //! shoulder, in a screenshot — could act as the account for good, and signing
 //! out could not take it back. So a signed-in browser holds a session instead,
-//! sent in `x-tradoor-session`: a random token of its own, of which the server
+//! sent in `x-muara-session`: a random token of its own, of which the server
 //! keeps only a hash, and which signing out of that browser, or of all of them,
 //! ends. A request that names an account's id itself is refused.
 //!
-//! Every handler still reads the owner from `x-tradoor-owner` (`api::owner`):
+//! Every handler still reads the owner from `x-muara-owner` (`api::owner`):
 //! `middleware` writes the session's account there, over whatever was sent.
 
 use std::collections::{HashMap, HashSet};
@@ -22,12 +22,12 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use tradoor_store::now_ms;
+use muara_store::now_ms;
 
 use crate::api::{AppState, OWNER_HEADER};
 
 /// The header a signed-in browser sends its session in.
-pub const SESSION_HEADER: &str = "x-tradoor-session";
+pub const SESSION_HEADER: &str = "x-muara-session";
 
 pub struct Sessions {
     pool: deadpool_postgres::Pool,

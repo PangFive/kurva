@@ -9,7 +9,7 @@ import { tl } from '../lib/i18n';
 function NotLoaded() {
   return (
     <div class="not-loaded" role="alert">
-      <span>{tl('This part of MyTerminal did not load: the connection to the server dropped.')}</span>
+      <span>{tl('This part of Muara did not load: the connection to the server dropped.')}</span>
       <button class="tb" onClick={() => location.reload()}>
         {tl('Reload the page')}
       </button>

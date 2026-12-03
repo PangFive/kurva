@@ -1,9 +1,9 @@
 //! The built-in indicators' sources, run over the same bars as the indicators
 //! themselves and held to the same numbers; and the limits, each tried.
 use super::*;
-use tradoor_core::indicators::{self, Series};
-use tradoor_core::studies::{compute_study, parse_studies};
-use tradoor_core::Candle;
+use muara_core::indicators::{self, Series};
+use muara_core::studies::{compute_study, parse_studies};
+use muara_core::Candle;
 
 const HOUR: i64 = 3_600_000;
 
@@ -246,7 +246,7 @@ fn key_levels_draw_each_open_where_the_chart_does() {
 #[test]
 fn the_ribbon_ema_200_and_volume_are_the_charts_own() {
     let c = candles();
-    let engine = tradoor_core::chart::engine_series(&c);
+    let engine = muara_core::chart::engine_series(&c);
     let out = run_source("ribbon", &[], &c);
     let joined = |a: &str, b: &str| -> Vec<f64> { line(&out, a).iter().zip(line(&out, b)).map(|(x, y)| if x.is_nan() { *y } else { *x }).collect() };
     same("ema 12", &joined("Fast, rising", "Fast, falling"), &engine.ema12, true);

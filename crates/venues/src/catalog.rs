@@ -108,7 +108,7 @@ pub(crate) fn num(v: Option<&serde_json::Value>) -> Option<f64> {
 }
 
 pub(crate) fn tick_decimals(tick: Option<&str>) -> Option<u8> {
-    tradoor_codec::decimal::parse_decimal(tick?).map(|(_, scale)| scale)
+    muara_codec::decimal::parse_decimal(tick?).map(|(_, scale)| scale)
 }
 
 /// This app's spelling of a market: letters and digits only, upper case.

@@ -4,9 +4,9 @@
  * page shows in the DOM — legend, cursor, events and status.
  */
 import '../lib/net-proxy';
-import init, { ChartEngine, LiveFeedEngine, bar_start, fold_candles, indicator_values, profile_spec, study_catalog, timeframe_info } from '../wasm/pkg/tradoor_wasm.js';
+import init, { ChartEngine, LiveFeedEngine, bar_start, fold_candles, indicator_values, profile_spec, study_catalog, symbol_rating, symbol_returns, timeframe_info } from '../wasm/pkg/muara_wasm.js';
 
-import wasmUrl from '../wasm/pkg/tradoor_wasm_bg.wasm?url';
+import wasmUrl from '../wasm/pkg/muara_wasm_bg.wasm?url';
 import { decimalsOf, MAX_PRICE_DECIMALS } from '../lib/format';
 import { demoHit } from '../lib/demo';
 import { PERP_MARKS, markIndex } from '../lib/mark-order';
@@ -271,6 +271,9 @@ class Slot {
   hidden = false;
   /** The footprint as last handed in: a later one may keep the start of it (`keep`) and send the rest. */
   fp = new Float64Array();
+  /** The history footprint last set, in a buffer kept and written over, and how many numbers of it are in use. */
+  fpExt = new Float64Array();
+  fpExtLen = 0;
   /** The ticker's perpetual on each exchange, whose liquidations the feed shows. */
   private liquidationMarkets: string[] = [];
   private liquidationKey = '';
@@ -307,6 +310,9 @@ class Slot {
       this.metaDirty = true;
     },
   );
+  bookMeta() {
+    return this.feeds.bookMeta();
+  }
   private readonly frvp = new FrvpFeed((p) => {
     if (this.freed) return;
     this.engine.set_frvp_feed(p.k1Time, p.k1High, p.k1Low, p.k1Close, p.k1Vol, p.k1Buy, p.k5Time, p.k5High, p.k5Low, p.k5Close, p.k5Vol, p.k5Buy, p.flowFlat);
@@ -1438,10 +1444,12 @@ const calls: Handlers = {
     }
   },
   heatmapStats: ({ id, layer, screenOnly }) => {
-    const raw = slots.get(id)?.engine.heatmap_stats(layer, screenOnly);
+    const slot = slots.get(id);
+    const raw = slot?.engine.heatmap_stats(layer, screenOnly);
     if (!raw) return null;
     try {
-      return JSON.parse(raw);
+      const parsed = JSON.parse(raw);
+      return layer === 1 ? { ...parsed, ...slot!.bookMeta() } : parsed;
     } catch {
       return null;
     }
@@ -1461,8 +1469,26 @@ const calls: Handlers = {
     slot.engine.select_wall(price, side);
     slot.frame(performance.now());
   },
-  footprintDetail: ({ id, x }) => {
-    const raw = slots.get(id)?.engine.footprint_detail(x);
+  footprintReport: ({ id }) => {
+    const raw = slots.get(id)?.engine.footprint_report();
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  },
+  footprintBar: ({ id, time }) => {
+    const raw = slots.get(id)?.engine.footprint_bar(time);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  },
+  footprintDetail: ({ id, x, y }) => {
+    const raw = slots.get(id)?.engine.footprint_detail(x, y);
     if (!raw) return null;
     try {
       return JSON.parse(raw);
@@ -1489,6 +1515,21 @@ const calls: Handlers = {
     } finally {
       held.release();
     }
+  },
+  symbolCard: async ({ market, timeframe }) => {
+    // The bar still forming is kept, as the reference reads its klines: the rating and the returns run to now.
+    const read = async (tf: string, n: number): Promise<Cols> => {
+      const held = await hold(market, tf, n);
+      try {
+        const c = held.series.cols;
+        return lastBars(fold_candles(tf, c.time, c.open, c.high, c.low, c.close, c.volume, c.buy, Number.MAX_SAFE_INTEGER) as unknown as Cols, n);
+      } finally {
+        held.release();
+      }
+    };
+    const [bars, days] = await Promise.all([read(timeframe, 300), read('1d', 400)]);
+    const raw = symbol_rating(bars.high, bars.low, bars.close);
+    return { rating: raw ? JSON.parse(raw) : null, returns: Array.from(symbol_returns(days.time, days.close), (v) => (Number.isFinite(v) ? v : null)) };
   },
   ping: ({ id }) => ({ worker: WORKER, up: Math.round((Date.now() - STARTED) / 1000), got, slots: slots.size, asked: slots.get(id)?.asked ?? null }),
 };
@@ -1751,9 +1792,20 @@ function handle(msg: ToWorker): void {
       slot.engine.set_footprint((slot.fp = f), msg.grid, msg.fitted);
       break;
     }
-    case 'footprintExt':
-      slot.engine.set_footprint_ext(msg.flat, msg.grid, msg.fitted);
+    case 'footprintExt': {
+      // The numbers the page says stay, then what it sent, in a buffer kept from one to the next.
+      const keep = Math.min(msg.keep ?? 0, slot.fpExtLen);
+      const need = keep + msg.flat.length;
+      if (slot.fpExt.length < need) {
+        const grown = new Float64Array(Math.ceil(need * 1.25));
+        grown.set(slot.fpExt.subarray(0, keep));
+        slot.fpExt = grown;
+      }
+      slot.fpExt.set(msg.flat, keep);
+      slot.fpExtLen = need;
+      slot.engine.set_footprint_ext(slot.fpExt.subarray(0, need), msg.grid, msg.fitted);
       break;
+    }
     case 'footprintShown':
       slot.engine.set_footprint_shown(msg.value);
       break;
@@ -1765,6 +1817,18 @@ function handle(msg: ToWorker): void {
       break;
     case 'flow':
       slot.engine.set_flow(Float64Array.from(msg.marks.flatMap((m) => [m.at, m.price, m.usd])));
+      break;
+    case 'bigTrades':
+      slot.engine.set_big_trades(msg.flat);
+      break;
+    case 'bigFills':
+      slot.engine.push_big_fills(msg.flat, msg.fresh);
+      break;
+    case 'priceTick':
+      slot.engine.set_price_tick(msg.tick);
+      break;
+    case 'bubbleBins':
+      slot.engine.set_bubble_bins(msg.flat, msg.bin);
       break;
     case 'replayPick':
       slot.replayPick(msg.x);

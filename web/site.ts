@@ -47,7 +47,7 @@ export function siteUrl(raw: string | undefined): string {
 export function site(): Plugin {
   const url = siteUrl(process.env.SITE_URL);
   return {
-    name: 'tradoor-site',
+    name: 'muara-site',
     transformIndexHtml: {
       order: 'post',
       handler(html, ctx) {

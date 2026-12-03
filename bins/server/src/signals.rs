@@ -31,10 +31,10 @@ use axum::http::HeaderMap;
 use axum::Json;
 use futures_util::StreamExt;
 use serde_json::{json, Value};
-use tradoor_core::format::format_price;
-use tradoor_core::{Candle, Interval};
-use tradoor_store::now_ms;
-use tradoor_venues::{binance, bybit, Exchange, MarketRef, OwnedKline};
+use muara_core::format::format_price;
+use muara_core::{Candle, Interval};
+use muara_store::now_ms;
+use muara_venues::{binance, bybit, Exchange, MarketRef, OwnedKline};
 
 use crate::api::{owner, ApiError, ApiResult, AppState};
 use crate::catalog::Catalog;
@@ -871,7 +871,7 @@ fn pattern_levels(side: Side, entry: f64, drives: &Value, bars: &[Candle]) -> Op
     let between = bars.iter().filter(|k| k.open_time > second && k.open_time < third);
     let pullback = if side == Side::Bull { between.map(|k| k.high).fold(f64::NEG_INFINITY, f64::max) } else { between.map(|k| k.low).fold(f64::INFINITY, f64::min) };
     let i = bars.iter().position(|k| k.open_time == third)?;
-    let atr = tradoor_core::indicators::atr(bars, 14)[i]?;
+    let atr = muara_core::indicators::atr(bars, 14)[i]?;
     pullback.is_finite().then(|| drives::levels(side, entry, extreme, pullback, atr))
 }
 
@@ -1647,12 +1647,12 @@ mod tests {
             levels: Some(drives::Levels { tp: [176.0, 170.0, 160.0], sl: 193.6 }),
             filled,
             frame: Frame::H4,
-            link: Some("https://tradoor.example/?signal=7".into()),
+            link: Some("https://muara.example/?signal=7".into()),
         };
         let text = limit_text(&[limit(false)], 24 * STEP, 0);
         assert!(text.starts_with("🎯 Three drives — 1 limit entry\n"), "{text}");
         assert!(text.contains("🔴 AAVEUSDT (Binance Perp) · 4H — bearish, score 58 · RSI and delta divergence\n   limit sell 184.50 · now 180.00 · until "), "{text}");
-        assert!(text.contains("   TP 176.00 / 170.00 / 160.00 · SL 193.60\n   https://tradoor.example/?signal=7\n"), "{text}");
+        assert!(text.contains("   TP 176.00 / 170.00 / 160.00 · SL 193.60\n   https://muara.example/?signal=7\n"), "{text}");
         assert!(limit_text(&[limit(true)], 24 * STEP, 0).contains("· price is past it: fills at once"));
     }
 
@@ -1668,8 +1668,8 @@ mod tests {
             pushes: None,
         };
         let lv = touch_levels(&setup, 0.02925);
-        let text = touch_text(&[("binance-perp:YGGUSDT".into(), setup, 0.02925, lv)], 130 * STEP, 7 * 60, |market, at| Some(format!("https://tradoor.example/?market={market}&tf=4h&touched={at}")));
-        assert!(text.contains(&format!("   https://tradoor.example/?market=binance-perp:YGGUSDT&tf=4h&touched={}\n", 130 * STEP)), "{text}");
+        let text = touch_text(&[("binance-perp:YGGUSDT".into(), setup, 0.02925, lv)], 130 * STEP, 7 * 60, |market, at| Some(format!("https://muara.example/?market={market}&tf=4h&touched={at}")));
+        assert!(text.contains(&format!("   https://muara.example/?market=binance-perp:YGGUSDT&tf=4h&touched={}\n", 130 * STEP)), "{text}");
         assert!(text.starts_with("📐 Three drives · 4h — 1 at the line\n"), "{text}");
         assert!(text.contains("🔴 YGGUSDT (Binance Perp) — bearish: a third high at the line\n   drives 0.026600 → 0.028700 · line 0.029330 · now 0.029250"), "{text}");
         assert!(text.contains("· SL 0.030000\n"), "the stop an ATR and a half over the touch: {text}");
@@ -1691,14 +1691,14 @@ mod tests {
                 levels: Some(drives::Levels { tp: [14.647, 14.194, 13.741], sl: 16.353 }),
                 delta_divergence: false,
                 frame: Frame::D1,
-                link: Some("https://tradoor.example/?signal=12".into()),
+                link: Some("https://muara.example/?signal=12".into()),
             },
             Told { market: "bybit-perp:ZECUSDT".into(), bull: true, drives: vec![1580.0, 1520.0, 1490.0], score: 70, divergence: false, price: 1510.0, levels: None, delta_divergence: true, frame: Frame::H4, link: None },
         ];
         let text = signal_text(&turned, 1_790_928_000_000, 7 * 60);
         assert!(text.starts_with("🔔 Three drives — 2 turned\n"), "{text}");
         assert!(text.contains("🔴 LINKUSDT (Binance Perp) · 1D ⭐ — bearish, score 86 · RSI divergence\n   drives 13.600 → 14.400 → 15.800 · now 15.100"), "{text}");
-        assert!(text.contains("   TP 14.647 / 14.194 / 13.741 · SL 16.353\n   https://tradoor.example/?signal=12\n"), "the link that opens it: {text}");
+        assert!(text.contains("   TP 14.647 / 14.194 / 13.741 · SL 16.353\n   https://muara.example/?signal=12\n"), "the link that opens it: {text}");
         assert!(text.contains("🟢 ZECUSDT (Bybit Perp) · 4H — bullish, score 70 · delta divergence\n   drives 1,580.00 → 1,520.00 → 1,490.00"), "{text}");
         assert!(text.contains("   TP 14.647 / 14.194 / 13.741 · SL 16.353\n"), "the trade's own prices: {text}");
         assert!(text.ends_with("UTC+7"), "{text}");

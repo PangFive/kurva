@@ -3,8 +3,8 @@
  * opens that pattern drawn, at its own length; `?market=…&tf=…` a market, and
  * with `&touched=<ms>` the touch of a line there, drawn. `?script=<id>`, from
  * the Community's showcase, puts that public Frost Script on the chart, and
- * `?script=tradoor.cvdaggregated` one of tradoor's own scripts, and
- * `?indicator=<kind>` one of tradoor's own indicators, as the showcase lists them too.
+ * `?script=muara.cvdaggregated` one of Muara's own scripts, and
+ * `?indicator=<kind>` one of Muara's own indicators, as the showcase lists them too.
  * `&bt=…`, from the strategy tester's link, opens the tester on that strategy
  * and account, its report worked out afresh in this browser. Read
  * once the layout is in, then taken off the address so a reload does not open
@@ -28,7 +28,7 @@ const MOST_STUDIES = 12;
 /** A public script from the showcase, on the chart: said whose it is, or why it is not there. */
 async function addScript(id: string, target: ChartPanelState): Promise<void> {
   try {
-    // One of tradoor's own (an id with a dot) is in the page already, a public one from the Community.
+    // One of Muara's own (an id with a dot) is in the page already, a public one from the Community.
     const s = id.includes('.') ? (await import('./formula-sources')).builtIn(id) : await api.communityScript(id);
     const kind = `fx-${s.id}`;
     const studies = splitList(target.studies);
@@ -39,7 +39,7 @@ async function addScript(id: string, target: ChartPanelState): Promise<void> {
       }
       patchPanel(target.id, { studies: [...studies, kind].join(',') });
     }
-    toast({ tone: 'info', title: id.includes('.') ? s.name : `${s.name}, by @${s.username}`, body: id.includes('.') ? 'On the chart: one of tradoor’s own Frost Scripts, its source in its settings.' : 'On the chart, from the Community. Its source is in its settings: read it before you trade on it.' });
+    toast({ tone: 'info', title: id.includes('.') ? s.name : `${s.name}, by @${s.username}`, body: id.includes('.') ? 'On the chart: one of Muara’s own Frost Scripts, its source in its settings.' : 'On the chart, from the Community. Its source is in its settings: read it before you trade on it.' });
   } catch (e) {
     toast({ tone: 'warn', title: 'Not added', body: (e as { status?: number }).status === 404 ? 'That script is no longer public.' : errorText(e) });
   }
@@ -48,7 +48,7 @@ async function addScript(id: string, target: ChartPanelState): Promise<void> {
 /** The layers drawn on every chart, shown again rather than added. */
 const LAYERS: Record<string, string> = { ribbon: 'EMA 12/25 ribbon', volume: 'Volume' };
 
-/** One of tradoor's own indicators, from the showcase, on the chart with its usual settings. */
+/** One of Muara's own indicators, from the showcase, on the chart with its usual settings. */
 async function addIndicator(kind: string, target: ChartPanelState): Promise<void> {
   const layer = LAYERS[kind];
   if (layer) {
@@ -82,7 +82,7 @@ export async function followLink(): Promise<void> {
   history.replaceState(history.state, '', url.pathname + url.search + url.hash);
   const target = targetChart();
   if (!target) return;
-  if (script && /^[a-z0-9]{6,16}$|^tradoor\.[a-z]{1,30}$/.test(script)) await addScript(script, target);
+  if (script && /^[a-z0-9]{6,16}$|^muara\.[a-z]{1,30}$/.test(script)) await addScript(script, target);
   if (indicator && /^[a-z0-9]{2,16}$/.test(indicator)) await addIndicator(indicator, target);
   if (id || touched) {
     try {

@@ -8,7 +8,7 @@ Deno.test('every theme sets only colours a workspace has, as colours', () => {
       assert(k === 'ui.scheme' ? v === 'light' || v === 'dark' : /^#[0-9a-f]{6}$/i.test(v), `${t.id}: ${k} = ${v}`);
     }
   }
-  assertEquals(THEMES[0]!.colors, {}, 'tradoor dark is the defaults themselves');
+  assertEquals(THEMES[0]!.colors, {}, 'Muara dark is the defaults themselves');
 });
 
 Deno.test('a light theme says so, for the browser’s own controls', () => {

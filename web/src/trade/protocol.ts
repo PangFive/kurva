@@ -5,7 +5,7 @@
  *
  * Accounts are as many as one likes, on Hyperliquid or Lighter, each with its
  * own key, or none when it is only watched. They are named by an id of
- * tradoor's own, never by their key.
+ * Muara's own, never by their key.
  */
 export type Venue = 'hyperliquid' | 'lighter';
 export type Network = 'mainnet' | 'testnet';
@@ -14,7 +14,7 @@ export type Tif = 'Gtc' | 'Alo' | 'Ioc';
 
 export const VENUE_NAME: Record<Venue, string> = { hyperliquid: 'Hyperliquid', lighter: 'Lighter' };
 
-/** An account as tradoor keeps it: everything but its key. */
+/** An account as Muara keeps it: everything but its key. */
 export interface AccountRef {
   id: string;
   venue: Venue;
@@ -99,7 +99,7 @@ export interface Fill {
   tid: number;
   /** Taken from the book (taker), not rested on it. */
   crossed: boolean;
-  /** tradoor's own id of the order, where the exchange gives it back. */
+  /** Muara's own id of the order, where the exchange gives it back. */
   cloid?: string;
 }
 

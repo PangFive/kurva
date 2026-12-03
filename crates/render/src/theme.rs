@@ -103,7 +103,7 @@ impl Theme {
             return true;
         }
         if key == "fontPx" {
-            return tradoor_core::format::parse_number(value).map(|v| v as f32).filter(|v| (8.0..=20.0).contains(v)).map(|v| self.font_px = v).is_some();
+            return muara_core::format::parse_number(value).map(|v| v as f32).filter(|v| (8.0..=20.0).contains(v)).map(|v| self.font_px = v).is_some();
         }
         let Some(color) = Color::parse(value) else { return false };
         let slot = match key {

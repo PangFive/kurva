@@ -18,9 +18,9 @@ import { FAVORITE_TIMEFRAMES, isTimeframe, TIMEFRAMES, tfLonger, tfMs } from '..
 const HEAT_SCALE = 5;
 
 /** What a new panel can be. `tpo` is a preset: a chart drawn as TPO profiles. */
-export type PanelType = 'chart' | 'watchlist' | 'tpo' | 'values' | 'liquidations' | 'flow' | 'signals' | 'alerts' | 'dom' | 'tape' | 'econ' | 'trade' | 'positions' | 'gex';
+export type PanelType = 'chart' | 'watchlist' | 'tpo' | 'values' | 'liquidations' | 'flow' | 'signals' | 'alerts' | 'dom' | 'tape' | 'econ' | 'trade' | 'positions' | 'gex' | 'footprint';
 
-/** How a footprint level reads, named as CoinGlass Legend + MyTerminal name them. */
+/** How a footprint level reads, named as CoinGlass Legend + Muara name them. */
 export const FOOTPRINT_MODES: readonly { value: string; label: string }[] = [
   { value: 'ba', label: 'Bid × Ask' },
   { value: 'delta', label: 'Delta' },
@@ -66,8 +66,8 @@ export function tpoFits(period: string, timeframe: string): boolean {
 export type LinkColor = 'green' | 'blue' | 'red' | 'yellow';
 
 export const LINK_COLORS: readonly LinkColor[] = ['green', 'blue', 'red', 'yellow'];
-export const PANEL_TYPES: readonly PanelType[] = ['chart', 'watchlist', 'tpo', 'values', 'dom', 'tape', 'gex', 'trade', 'positions', 'liquidations', 'flow', 'signals', 'alerts', 'econ'];
-export const PANEL_TITLE: Record<PanelType, string> = { chart: 'Chart', watchlist: 'Watchlist', tpo: 'TPO', values: 'Values', liquidations: 'Liquidations', flow: 'Flow', signals: 'Signal', alerts: 'Alerts', dom: 'DOM', tape: 'Tape', gex: 'GEX Levels', econ: 'US Economic Calendar', trade: 'Trade · Testnet', positions: 'Positions · Testnet' };
+export const PANEL_TYPES: readonly PanelType[] = ['chart', 'watchlist', 'tpo', 'values', 'footprint', 'dom', 'tape', 'gex', 'trade', 'positions', 'liquidations', 'flow', 'signals', 'alerts', 'econ'];
+export const PANEL_TITLE: Record<PanelType, string> = { chart: 'Chart', watchlist: 'Watchlist', tpo: 'TPO', values: 'Values', liquidations: 'Liquidations', flow: 'Flow', signals: 'Signal', alerts: 'Alerts', dom: 'DOM', tape: 'Tape', gex: 'GEX Levels', econ: 'US Economic Calendar', trade: 'Trade · Testnet', positions: 'Positions · Testnet', footprint: 'Footprint signals' };
 
 interface PanelBase {
   id: string;
@@ -205,6 +205,12 @@ export interface SignalsPanelState extends PanelBase {
   view: 'list' | 'record';
 }
 
+/** The footprint's signals, imbalance zones and a bar's facts, for the charts that show one; see panels/FootprintPanel. */
+export interface FootprintPanelState extends PanelBase {
+  type: 'footprint';
+  tab: 'bar' | 'signals' | 'imbalances';
+}
+
 export type AlertSort = 'newest' | 'symbol' | 'state';
 
 export interface AlertsPanelState extends PanelBase {
@@ -245,7 +251,7 @@ export interface GexPanelState extends PanelBase {
   maxDistPct?: number;
 }
 
-export type Panel = ChartPanelState | WatchlistPanelState | ValuesPanelState | LiquidationsPanelState | FlowPanelState | SignalsPanelState | AlertsPanelState | DomPanelState | TapePanelState | GexPanelState | EconPanelState | TradePanelState | PositionsPanelState;
+export type Panel = ChartPanelState | WatchlistPanelState | ValuesPanelState | LiquidationsPanelState | FlowPanelState | SignalsPanelState | AlertsPanelState | DomPanelState | TapePanelState | GexPanelState | EconPanelState | TradePanelState | PositionsPanelState | FootprintPanelState;
 
 export interface SplitNode {
   kind: 'split';
@@ -348,6 +354,8 @@ export function newPanel(type: PanelType, from?: Partial<Pick<PanelBase, 'link' 
       return { ...base, type, coin: 'BTC', order: [] };
     case 'signals':
       return { ...base, type, side: 'all', view: 'list' };
+    case 'footprint':
+      return { ...base, type, tab: 'signals' };
     case 'alerts':
       return { ...base, type, tab: 'alerts', sort: 'newest' };
     case 'dom':
@@ -389,16 +397,12 @@ export function bareChart(from?: Partial<Pick<PanelBase, 'link' | 'market' | 'ti
 /** A group of tabs, the first of them showing. */
 export const tabsFor = (first: Panel, ...rest: Panel[]): TabsNode => ({ kind: 'tabs', id: uid('tabs'), panels: [first, ...rest].map((p) => p.id), active: first.id });
 
-/** What a first visit opens: the chart over TPO and Values; the watchlist with flow, signals and alerts behind it; liquidations under them. */
+/** What a first visit opens: a clean chart beside Watchlist, DOM and Liquidations, all on the green link. */
 export function defaultWorkspace(): WorkspaceDoc {
   const group = { link: 'green' as const, market: DEFAULT_MARKET, timeframe: DEFAULT_TIMEFRAME };
   const chart = newPanel('chart', group);
-  const tpo = newPanel('tpo', group);
-  const values = newPanel('values', group);
   const watchlist = newPanel('watchlist', group);
-  const flow = newPanel('flow', group);
-  const signals = newPanel('signals', group);
-  const alerts = newPanel('alerts', group);
+  const dom = newPanel('dom', group);
   const liquidations = newPanel('liquidations', group);
   const links = {} as Record<LinkColor, LinkState>;
   for (const c of LINK_COLORS) links[c] = { market: DEFAULT_MARKET, timeframe: DEFAULT_TIMEFRAME };
@@ -410,19 +414,10 @@ export function defaultWorkspace(): WorkspaceDoc {
       kind: 'split',
       id: uid('split'),
       dir: 'row',
-      sizes: [0.8, 0.2],
-      children: [
-        {
-          kind: 'split',
-          id: uid('split'),
-          dir: 'column',
-          sizes: [0.7, 0.3],
-          children: [tabsFor(chart), { kind: 'split', id: uid('split'), dir: 'row', sizes: [0.62, 0.38], children: [tabsFor(tpo), tabsFor(values)] }],
-        },
-        { kind: 'split', id: uid('split'), dir: 'column', sizes: [0.6, 0.4], children: [tabsFor(watchlist, flow, signals, alerts), tabsFor(liquidations)] },
-      ],
+      sizes: [0.78, 0.22],
+      children: [tabsFor(chart), tabsFor(watchlist, dom, liquidations)],
     },
-    panels: Object.fromEntries([chart, tpo, values, watchlist, flow, signals, alerts, liquidations].map((p) => [p.id, p])),
+    panels: Object.fromEntries([chart, watchlist, dom, liquidations].map((p) => [p.id, p])),
     links,
     theme: {},
     timeframes: [...FAVORITE_TIMEFRAMES],
@@ -524,6 +519,8 @@ function readPanel(id: string, raw: unknown): Panel | null {
   } else if (p.type === 'flow') {
     if (typeof raw.coin === 'string' && /^[A-Z0-9]{1,20}$/.test(raw.coin)) p.coin = raw.coin;
     if (Array.isArray(raw.order)) p.order = [...new Set(raw.order.filter((c: unknown): c is string => typeof c === 'string' && /^[A-Z0-9]{1,20}$/.test(c)))].slice(0, 20);
+  } else if (p.type === 'footprint') {
+    if (raw.tab === 'bar' || raw.tab === 'imbalances') p.tab = raw.tab;
   } else if (p.type === 'signals') {
     if (raw.side === 'bear' || raw.side === 'bull') p.side = raw.side;
     if (raw.view === 'record') p.view = 'record';

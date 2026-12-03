@@ -1,4 +1,4 @@
-//! tradoor-ingest — keeping candle history on disk.
+//! muara-ingest — keeping candle history on disk.
 //!
 //! Minutes are the source of truth. They come from Binance's published archives
 //! where those exist (one checksummed zip per month instead of dozens of REST
@@ -12,12 +12,12 @@ use std::io::Read;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use tradoor_codec::{Period, TickCandles, Tier};
-use tradoor_core::time::DAY;
-use tradoor_core::Interval;
-use tradoor_store::{DataDir, Db};
-use tradoor_venues::kline::to_ticks;
-use tradoor_venues::{binance, bybit, Exchange, MarketRef, OwnedKline};
+use muara_codec::{Period, TickCandles, Tier};
+use muara_core::time::DAY;
+use muara_core::Interval;
+use muara_store::{DataDir, Db};
+use muara_venues::kline::to_ticks;
+use muara_venues::{binance, bybit, Exchange, MarketRef, OwnedKline};
 
 const MINUTE: i64 = 60_000;
 
@@ -28,11 +28,11 @@ pub enum IngestError {
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]
-    Codec(#[from] tradoor_codec::CodecError),
+    Codec(#[from] muara_codec::CodecError),
     #[error(transparent)]
-    Venue(#[from] tradoor_venues::VenueError),
+    Venue(#[from] muara_venues::VenueError),
     #[error(transparent)]
-    Store(#[from] tradoor_store::StoreError),
+    Store(#[from] muara_store::StoreError),
     #[error("checksum mismatch for {0}")]
     Checksum(String),
     #[error("archive: {0}")]
@@ -147,7 +147,7 @@ fn archive_ticks(csv: &str) -> Result<(TickCandles, usize), IngestError> {
 impl Ingest {
     pub fn new(data: DataDir, config: Config) -> Result<Self, IngestError> {
         let http = reqwest::Client::builder()
-            .user_agent(concat!("tradoor/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("muara/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(90))
             .build()
             .map_err(|e| IngestError::Http(e.to_string()))?;
@@ -237,7 +237,7 @@ impl Ingest {
         let Some(zip) = self.get(&url).await? else { return Ok(None) };
         if let Some(sum) = self.get(&format!("{url}.CHECKSUM")).await? {
             let expected = binance::parse_checksum(&String::from_utf8_lossy(&sum));
-            if expected.as_deref() != Some(tradoor_store::sha256_hex(&zip).as_str()) {
+            if expected.as_deref() != Some(muara_store::sha256_hex(&zip).as_str()) {
                 return Err(IngestError::Checksum(url));
             }
         }
@@ -263,8 +263,8 @@ impl Ingest {
     fn rest_base(&self, market: &MarketRef) -> &str {
         match (market.venue.exchange(), market.venue.kind()) {
             (Exchange::Bybit, _) => &self.config.bybit_rest,
-            (Exchange::Binance, tradoor_venues::Kind::Spot) => &self.config.binance_spot_rest,
-            (Exchange::Binance, tradoor_venues::Kind::Perp) => &self.config.binance_perp_rest,
+            (Exchange::Binance, muara_venues::Kind::Spot) => &self.config.binance_spot_rest,
+            (Exchange::Binance, muara_venues::Kind::Perp) => &self.config.binance_perp_rest,
             // Only Binance and Bybit are archived; `rest` refuses the rest before asking.
             _ => "",
         }

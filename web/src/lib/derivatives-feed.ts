@@ -1,5 +1,5 @@
 /**
- * CoinGlass Legend-style live perpetual & market derivatives feed for MyTerminal:
+ * CoinGlass Legend-style live perpetual & market derivatives feed for Muara:
  * Polls Binance Futures 24h ticker, open interest, premium index (index/mark/funding/countdown),
  * and 24h 1h klines (taker buy vs taker sell volume split), routed through local `/proxy/http`.
  */

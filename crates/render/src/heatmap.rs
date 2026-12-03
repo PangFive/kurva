@@ -434,11 +434,11 @@ impl Matrix {
     pub fn json(&self, layer: &str) -> String {
         let nums = |v: &mut dyn Iterator<Item = String>| v.collect::<Vec<_>>().join(",");
         let times = nums(&mut self.times.iter().map(|t| t.to_string()));
-        let prices = nums(&mut self.prices.iter().map(|p| tradoor_core::format::plain(*p)));
-        let rows = nums(&mut self.values.iter().map(|r| format!("[{}]", nums(&mut r.iter().map(|v| tradoor_core::format::plain((f64::from(*v) * 100.0).round() / 100.0))))));
+        let prices = nums(&mut self.prices.iter().map(|p| muara_core::format::plain(*p)));
+        let rows = nums(&mut self.values.iter().map(|r| format!("[{}]", nums(&mut r.iter().map(|v| muara_core::format::plain((f64::from(*v) * 100.0).round() / 100.0))))));
         format!(
             "{{\"layer\":\"{layer}\",\"step\":{},\"times\":[{times}],\"prices\":[{prices}],\"values\":[{rows}],\"col\":{},\"row\":{}}}",
-            tradoor_core::format::plain(self.step),
+            muara_core::format::plain(self.step),
             self.at.0,
             self.at.1
         )
@@ -988,7 +988,7 @@ mod tests {
 
     /// Every gradient's table over the backgrounds in PALETTE_BACKS, one JSON line each,
     /// for comparing with the reference's own:
-    /// `PALETTE_BACKS=#121212,#f5f5f5 cargo test -p tradoor-render palette_tables -- --ignored --nocapture`.
+    /// `PALETTE_BACKS=#121212,#f5f5f5 cargo test -p muara-render palette_tables -- --ignored --nocapture`.
     #[test]
     #[ignore = "prints tables"]
     fn palette_tables() {
@@ -1031,7 +1031,7 @@ mod tests {
     }
 
     /// What the heatmap costs on that book, in the two views a reader lives in.
-    /// `cargo test -p tradoor-render --release heatmap_cost -- --ignored --nocapture`
+    /// `cargo test -p muara-render --release heatmap_cost -- --ignored --nocapture`
     #[test]
     #[ignore = "timing, not a check"]
     fn heatmap_cost() {

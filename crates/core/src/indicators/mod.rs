@@ -9,6 +9,7 @@
 //! Conventions: every output is as long as its input and index-aligned with it;
 //! `None` marks warm-up; one `None` inside a window makes that bar `None` too.
 
+pub mod big_traders;
 pub mod cross;
 pub mod flow;
 pub mod momentum;
@@ -18,6 +19,7 @@ pub mod profile;
 pub mod series;
 pub mod session_tpo;
 pub mod tpo;
+pub mod volume_bubbles;
 pub mod volatility;
 
 pub type Series = Vec<Option<f64>>;

@@ -3,11 +3,11 @@
 //! grows to the left from the same place, and the value area and point of
 //! control of each are ruled across, labelled at their right end.
 //!
-//! The numbers come from `tradoor_core::indicators::session_tpo`; painting only
+//! The numbers come from `muara_core::indicators::session_tpo`; painting only
 //! places them. Widths are measured in pixels from the chart's bar spacing, so
 //! a block one TPO period long is as wide as the bars it spans.
 
-use tradoor_core::indicators::session_tpo::{Profiles, Session, Side};
+use muara_core::indicators::session_tpo::{Profiles, Session, Side};
 
 use crate::color::Color;
 use crate::paint::{Align, Baseline, Frame, Rect};
@@ -335,8 +335,8 @@ pub fn paint(f: &mut Frame, v: &View<'_>, p: &Profiles, look: &Look, pal: &Palet
 const BLOCK_MINUTES: [i64; 6] = [1, 5, 15, 30, 60, 240];
 
 /// What the study's stored numbers mean, in the order the study defines them.
-pub fn settings(params: &[f64]) -> (tradoor_core::indicators::session_tpo::Options, Look) {
-    use tradoor_core::indicators::session_tpo::{Options, Period, Source};
+pub fn settings(params: &[f64]) -> (muara_core::indicators::session_tpo::Options, Look) {
+    use muara_core::indicators::session_tpo::{Options, Period, Source};
     let at = |i: usize, d: f64| params.get(i).copied().filter(|v| v.is_finite()).unwrap_or(d);
     let flag = |i: usize, d: f64| at(i, d) >= 0.5;
     let block = at(5, 0.0).round() as usize;
@@ -435,7 +435,7 @@ pub fn card_lines(v: &View<'_>, p: &Profiles, look: &Look, x: f32, price: f64) -
             lines.push((format!("Delta {}", signed(vol.buy[k] - vol.sell[k])), false));
         }
     }
-    let day = tradoor_core::time::civil(s.start);
+    let day = muara_core::time::civil(s.start);
     let source = s.volume.as_ref().map_or(String::new(), |vol| format!(" \u{b7} {}", if vol.from_footprint { "footprint" } else { "estimated from the bars" }));
     lines.push((format!("Session {} {} {}{}{}", day.day, MONTHS[day.month0.min(11) as usize], day.year, if s.developing { " (forming)" } else { "" }, source), true));
     lines.push((format!("TPOC {} \u{b7} VA {} \u{2013} {}", fmt(s.tpoc), fmt(s.tval), fmt(s.tvah)), false));
@@ -475,9 +475,9 @@ pub fn paint_card(f: &mut Frame, v: &View<'_>, p: &Profiles, look: &Look, pointe
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tradoor_core::indicators::session_tpo::{build, Options};
-    use tradoor_core::time::{DAY, HOUR};
-    use tradoor_core::Candle;
+    use muara_core::indicators::session_tpo::{build, Options};
+    use muara_core::time::{DAY, HOUR};
+    use muara_core::Candle;
 
     fn bars(days: i64) -> Vec<Candle> {
         let base = 20_000 * DAY;
@@ -568,7 +568,7 @@ mod tests {
 
     #[test]
     fn the_stored_numbers_read_back_as_the_settings_the_study_defines() {
-        use tradoor_core::indicators::session_tpo::{Period, Source};
+        use muara_core::indicators::session_tpo::{Period, Source};
         let (o, l) = settings(&[]);
         assert_eq!((o.period, o.sessions, o.row_ticks, o.rows_target, o.value_area), (Period::Day, 10, 0.0, 100.0, 70.0));
         assert_eq!((o.block_ms, o.side, o.source), (None, Side::Delta, Source::Footprint));

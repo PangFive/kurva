@@ -11,7 +11,7 @@ use serde_json::json;
 use tower_http::compression::CompressionLayer;
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
-use tradoor_store::DataDir;
+use muara_store::DataDir;
 
 use crate::{account, alerts, catalog::Catalog, drawings, econ, favourites, flow, footprint, footprint_history, indices, journal, limits, liquidations, open_interest, relay, session, signals, telegram, training, workspaces};
 
@@ -25,7 +25,7 @@ pub struct AppState {
     pub presence: Arc<crate::presence::Presence>,
     /// What the owner tells every reader, from the status page.
     pub announcements: Arc<crate::announce::Board>,
-    /// tradoor messenger's room.
+    /// muara messenger's room.
     pub messenger: Arc<crate::messenger::Messenger>,
     pub data: DataDir,
     pub catalog: Arc<Catalog>,
@@ -100,7 +100,7 @@ impl From<deadpool_postgres::PoolError> for ApiError {
 pub type ApiResult<T> = Result<T, ApiError>;
 
 /// The header a browser names itself in: a random id it made and keeps.
-pub const OWNER_HEADER: &str = "x-tradoor-owner";
+pub const OWNER_HEADER: &str = "x-muara-owner";
 
 /// Whose drawings and workspace a request is about. Long and random enough to
 /// be unguessable: knowing it is what makes them yours.
@@ -215,7 +215,7 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
 }
 
 /// Headers every answer carries, whoever serves the page: nginx sets the same
-/// (deploy/nginx/tradoor.conf), this covers the server serving it alone.
+/// (deploy/nginx/muara.conf), this covers the server serving it alone.
 async fn security_headers(req: Request, next: Next) -> Response {
     let mut res = next.run(req).await;
     let h = res.headers_mut();
@@ -271,7 +271,7 @@ async fn history(State(state): State<AppState>) -> ApiResult<Json<serde_json::Va
         let mut out = Vec::new();
         for market in data.markets().map_err(|e| e.to_string())? {
             let Ok(bytes) = std::fs::read(data.manifest_path(&market)) else { continue };
-            let Ok(manifest) = serde_json::from_slice::<tradoor_codec::manifest::Manifest>(&bytes) else { continue };
+            let Ok(manifest) = serde_json::from_slice::<muara_codec::manifest::Manifest>(&bytes) else { continue };
             let bases: serde_json::Map<String, serde_json::Value> = manifest
                 .bases
                 .iter()

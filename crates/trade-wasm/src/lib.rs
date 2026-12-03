@@ -15,7 +15,7 @@
 
 use std::cell::UnsafeCell;
 
-use tradoor_trade::{address, hyperliquid, keccak, sign};
+use muara_trade::{address, hyperliquid, keccak, sign};
 
 struct Out(UnsafeCell<[u8; 65]>);
 // One thread in a browser module: nothing else reads or writes it.

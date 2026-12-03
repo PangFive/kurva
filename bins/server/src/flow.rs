@@ -30,9 +30,9 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::time::{sleep, sleep_until, Instant};
 use tokio_tungstenite::tungstenite::Message;
-use tradoor_core::format::{format_price, format_turnover};
-use tradoor_store::now_ms;
-use tradoor_venues::{MarketRef, Venue};
+use muara_core::format::{format_price, format_turnover};
+use muara_store::now_ms;
+use muara_venues::{MarketRef, Venue};
 
 use crate::api::{owner, ApiError, ApiResult, AppState};
 use crate::catalog::Catalog;
@@ -928,7 +928,7 @@ mod tests {
 
     #[test]
     fn a_crossing_reads_as_a_sentence() {
-        let at = tradoor_core::time::parse_iso("2026-09-25T04:05:00Z").unwrap();
+        let at = muara_core::time::parse_iso("2026-09-25T04:05:00Z").unwrap();
         let bought = flow_text("binance-perp:BTCUSDT", 5_400_000.0, 84_150.0, at, 8 * 60);
         assert_eq!(bought, "🟢 BTCUSDT perp — 5.4M net bought in a minute\nprice 84,150.00 — 2026-09-25 12:05 UTC+8");
         let sold = flow_text("binance-spot:BTCUSDT", -1_250_000.0, 84_000.0, at, 0);

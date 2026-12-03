@@ -20,7 +20,7 @@ function themed(name: string, fallback: string): string {
 /** The owl, as the live chart shows it; none if it will not load. */
 async function owl(): Promise<HTMLImageElement | null> {
   const img = new Image();
-  img.src = '/mark.svg';
+  img.src = '/muara-logo.png';
   return img.decode().then(() => img, () => null);
 }
 
@@ -97,7 +97,7 @@ export async function titled({ picture, px }: { picture: ImageBitmap; px: number
 /** The wordmark's size in a picture, in CSS pixels. */
 const NAME_PX = 13;
 
-/** The mark in the 34px box the live chart gives it, and MyTerminal to its right as the top bar writes it. */
+/** The mark in the 34px box the live chart gives it, and Muara to its right as the top bar writes it. */
 function signed(ctx: CanvasRenderingContext2D, mark: HTMLImageElement, x: number, y: number, family: string, color: string): void {
   const size = 26;
   const middle = y + 17;
@@ -106,9 +106,6 @@ function signed(ctx: CanvasRenderingContext2D, mark: HTMLImageElement, x: number
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   ctx.font = `700 ${NAME_PX}px Inter, 'Segoe UI', system-ui, ${family}`;
-  ctx.fillStyle = themed('--primary', '#2962ff');
-  ctx.fillText('My', left, middle);
-  const w = ctx.measureText('My').width;
   ctx.fillStyle = color;
-  ctx.fillText('Terminal', left + w, middle);
+  ctx.fillText('Muara', left, middle);
 }

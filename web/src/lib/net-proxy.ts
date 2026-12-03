@@ -1,5 +1,5 @@
 /**
- * Muara-style DoH Network Interceptor for Tradoor Terminal.
+ * Muara-style DoH Network Interceptor for Muara Terminal.
  *
  * Installed in both Window (main thread) and Web Workers (`worker.ts`, `fp-fold-worker.ts`).
  * Routes all exchange REST calls (GET & POST) and WebSocket streams through the local
@@ -14,9 +14,9 @@ function shouldProxyHost(hostname: string): boolean {
 }
 
 function installNetProxy(): void {
-  const scope = globalThis as typeof globalThis & { __tradoorDohProxy?: boolean };
-  if (scope.__tradoorDohProxy) return;
-  scope.__tradoorDohProxy = true;
+  const scope = globalThis as typeof globalThis & { __muaraDohProxy?: boolean };
+  if (scope.__muaraDohProxy) return;
+  scope.__muaraDohProxy = true;
 
   const origin = scope.location?.origin;
   if (!origin || !origin.startsWith('http')) return;

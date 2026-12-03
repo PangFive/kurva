@@ -58,7 +58,7 @@ const waiting = new Map<number, (out: { meta: string; values: Float64Array; repo
 
 function pool(): Worker {
   if (worker) return worker;
-  worker = new Worker(new URL('../engine/backtest-worker.ts', import.meta.url), { type: 'module', name: 'tradoor-backtest' });
+  worker = new Worker(new URL('../engine/backtest-worker.ts', import.meta.url), { type: 'module', name: 'muara-backtest' });
   worker.onmessage = (e: MessageEvent<PoolOut>) => {
     const m = e.data;
     if (!('req' in m)) return;

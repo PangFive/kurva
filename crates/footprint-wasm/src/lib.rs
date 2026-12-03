@@ -382,7 +382,7 @@ impl Minutes {
         // The minutes in time order, as the page sorts them; the server's are in order already.
         let mut order: Vec<usize> = (0..self.minutes.len()).collect();
         if self.minutes.windows(2).any(|w| w[1].0 < w[0].0) {
-            tradoor_core::sort::heap_sort_by(&mut order, |a, b| (self.minutes[*a].0, *a) < (self.minutes[*b].0, *b));
+            muara_core::sort::heap_sort_by(&mut order, |a, b| (self.minutes[*a].0, *a) < (self.minutes[*b].0, *b));
         }
         let step_of = |price: f64| (price / tick + 0.5).floor() as i64;
 
@@ -452,7 +452,7 @@ impl Minutes {
         let mut by = given.unwrap_or(if fitted { 1 } else { (ticks + 0.5).floor().max(1.0) as i64 });
         if fitted && given.is_none() {
             let mut spans: Vec<i64> = bars.iter().map(|b| b.steps.last().map_or(0, |l| l.0 - b.steps[0].0 + 1)).collect();
-            tradoor_core::sort::heap_sort_by(&mut spans, |a, b| a < b);
+            muara_core::sort::heap_sort_by(&mut spans, |a, b| a < b);
             let typical = spans.get(spans.len() * 4 / 5).copied().unwrap_or(0) as f64;
             while typical / by as f64 > MAX_FINE_ROWS {
                 by = coarser(by);

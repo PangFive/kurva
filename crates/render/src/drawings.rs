@@ -1,10 +1,10 @@
 //! Drawing tools: what each kind is, how it is styled, and how it is painted.
 
-use tradoor_core::num::Within;
-use tradoor_core::format::fixed;
-use tradoor_core::format::format_price;
-use tradoor_core::studies::Group;
-use tradoor_core::ChartTimeframe;
+use muara_core::num::Within;
+use muara_core::format::fixed;
+use muara_core::format::format_price;
+use muara_core::studies::Group;
+use muara_core::ChartTimeframe;
 
 use crate::color::Color;
 use crate::geometry::{distance_to_drawing, distance_to_segment};
@@ -339,7 +339,7 @@ impl Level {
         s.split('|')
             .filter_map(|item| {
                 let mut parts = item.split(',');
-                let value = tradoor_core::format::parse_number(parts.next()?.trim()).filter(|v| v.is_finite())?;
+                let value = muara_core::format::parse_number(parts.next()?.trim()).filter(|v| v.is_finite())?;
                 let on = parts.next().is_none_or(|p| p.trim() != "0");
                 let color = parts.next().and_then(Color::parse);
                 let dash = parts.next().map_or(Dash::Solid, |d| Dash::parse(d.trim()));
@@ -445,7 +445,7 @@ impl DrawingStyle {
     pub fn set(&mut self, key: &str, value: &str) {
         let flag = || matches!(value, "1" | "true");
         let color = || Color::parse(value);
-        let num = || tradoor_core::format::parse_number(value.trim()).filter(|v| v.is_finite());
+        let num = || muara_core::format::parse_number(value.trim()).filter(|v| v.is_finite());
         let size = || num().map(|v| v as f32).filter(|v| *v > 0.0);
         match key {
             "color" => self.color = color(),
@@ -487,8 +487,8 @@ impl DrawingStyle {
                     .filter_map(|part| {
                         let mut f = part.split(',').map(str::trim);
                         let kind = *f.next()?.as_bytes().first()?;
-                        let price = tradoor_core::format::parse_number(f.next()?)?;
-                        let percent = tradoor_core::format::parse_number(f.next()?)?;
+                        let price = muara_core::format::parse_number(f.next()?)?;
+                        let percent = muara_core::format::parse_number(f.next()?)?;
                         (matches!(kind, b't' | b'c' | b'a') && price.is_finite() && percent > 0.0 && percent <= 1000.0).then_some((kind, price, percent))
                     })
                     .take(12)
@@ -1090,7 +1090,7 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
             let (x0, x1) = (if ext_left { plot.x } else { left }, if ext_right { plot.right() } else { right });
             let levels = style.levels_for(kind);
             let mut on: Vec<&Level> = levels.iter().filter(|l| l.on).collect();
-            tradoor_core::sort::insertion_sort_by(&mut on, |p, q| p.value < q.value);
+            muara_core::sort::insertion_sort_by(&mut on, |p, q| p.value < q.value);
             if let Some(fill) = fill.filter(|_| style.fill_on == Some(true)) {
                 for pair in on.windows(2) {
                     let y0 = o.1 + (b.1 - a.1) * pair[0].value as f32;
@@ -1472,7 +1472,7 @@ fn paint_position(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme, 
     let (first, second) = match d.last.filter(|_| !d.draft) {
         Some(last) if !style.compact => {
             let pnl = (last - entry) * if long { 1.0 } else { -1.0 } * lot;
-            let q = tradoor_core::format::parse_number(&qty).unwrap_or(0.0);
+            let q = muara_core::format::parse_number(&qty).unwrap_or(0.0);
             (format!("Open P&L: {}, Qty: {qty}", significant(pnl * q)), format!("Risk/Reward Ratio: {}", fixed(rr, 2)))
         }
         _ if style.compact => (qty.clone(), fixed(rr, 2)),
@@ -1675,10 +1675,9 @@ fn paint_vprofile(frame: &mut Frame, d: &Placed<'_>, a: (f32, f32), b: (f32, f32
     let show_right = style.vp_right.unwrap_or(false);
     let vol_max_w = (range_w * (style.vp_width_pct.unwrap_or(35.0) / 100.0)).clamp(28.0, 260.0);
     let del_max_w = (range_w * (style.vp_delta_width_pct.unwrap_or(22.0) / 100.0)).clamp(20.0, 180.0);
-    // A range that starts (or, set on the right, ends) off screen, as a saved one does once the chart
-    // opens on later bars: its histogram is pinned to the plot's edge, where the range is still seen,
-    // not left out past it with the edge it grows from.
-    let anchor_x = if show_right { x1.min(plot.right()) } else { x0.max(plot.x) };
+    // As the reference grows it (`anchorX = showOnRight ? xB : xA`): from the range's own edge, so it
+    // scrolls with the range, and off screen with that edge.
+    let anchor_x = if show_right { x1 } else { x0 };
     let on_screen = x1 >= plot.x && x0 <= plot.right();
     let dir = if show_right { -1.0f32 } else { 1.0f32 };
 
@@ -1759,9 +1758,13 @@ fn paint_vprofile(frame: &mut Frame, d: &Placed<'_>, a: (f32, f32), b: (f32, f32
         let bg = Color::hex(0x121216).with_alpha(230);
         let pill_w = (txt.chars().count() as f32 * (font * 0.62) + 12.0).max(80.0);
         let pill_h = (font + 7.0).max(16.0);
-        frame.crisp_rect(bx, by, pill_w, pill_h, bg);
-        frame.stroke_rect(bx, by, pill_w, pill_h, 1.0, Color::hex(0xffffff).with_alpha(32));
-        frame.text(bx + 6.0, by + pill_h * 0.5, txt, fg, Align::Left, Baseline::Middle, font, None, Some(plot));
+        // Only where the range is wide enough to hold it: zoomed far out, a
+        // summary running past the profile's own right edge says nothing of it.
+        if pill_w <= x1 - bx {
+            frame.crisp_rect(bx, by, pill_w, pill_h, bg);
+            frame.stroke_rect(bx, by, pill_w, pill_h, 1.0, Color::hex(0xffffff).with_alpha(32));
+            frame.text(bx + 6.0, by + pill_h * 0.5, txt, fg, Align::Left, Baseline::Middle, font, None, Some(plot));
+        }
     }
 }
 

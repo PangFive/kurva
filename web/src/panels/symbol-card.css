@@ -1,0 +1,30 @@
+/* The symbol card's lower half: liquidations, performance, technical rating. */
+.sc-sub { font-style: normal; color: var(--dim); }
+.sc-sec { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 2px; color: var(--text); font-size: .6875rem; font-weight: 600; }
+.sc-sec .num { color: var(--dim); font-weight: 500; }
+.sc-perf { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: 4px; }
+.sc-perf > div { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 4px; border-radius: 4px; background: var(--surface-2); }
+.sc-perf b { font-size: .75rem; font-weight: 600; }
+.sc-perf .bull b { color: var(--bull); }
+.sc-perf .bear b { color: var(--bear); }
+.sc-perf span { color: var(--dim); font-size: .625rem; }
+.sc-scale { position: relative; display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; height: 4px; margin: 8px 0 4px; }
+.sc-scale i { border-radius: 2px; }
+.sc-scale i:nth-child(1) { background: var(--bear); }
+.sc-scale i:nth-child(2) { background: color-mix(in oklab, var(--bear) 55%, var(--surface)); }
+.sc-scale i:nth-child(3) { background: color-mix(in oklab, var(--text) 18%, var(--surface)); }
+.sc-scale i:nth-child(4) { background: color-mix(in oklab, var(--bull) 55%, var(--surface)); }
+.sc-scale i:nth-child(5) { background: var(--bull); }
+.sc-scale b { position: absolute; top: -4px; width: 3px; height: 12px; border-radius: 2px; background: var(--text); transform: translateX(-50%); box-shadow: 0 0 0 1px var(--bg); }
+.sc-verdict { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; margin: 4px 0 2px; }
+.sc-verdict b { font-size: .875rem; font-weight: 700; }
+.sc-verdict b.bull { color: var(--bull); }
+.sc-verdict b.bear { color: var(--bear); }
+.sc-verdict > span { font-size: .625rem; white-space: nowrap; }
+
+
+/* The card holds at most a little over half the panel and scrolls inside, so
+   the list above keeps rows to scroll through, as the reference keeps them. */
+.wl .mx-detail { display: flex; flex-direction: column; flex: 0 0 auto; min-height: 0; max-height: 58%; }
+.wl .mx-detail-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.wl .wl-list, .wl .mkl { flex: 1 1 0; min-height: 96px; }

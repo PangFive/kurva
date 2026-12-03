@@ -1,5 +1,5 @@
 /**
- * While the page is on screen it tells the tradoor server so, once a minute:
+ * While the page is on screen it tells the Muara server so, once a minute:
  * the server's owner reads how many are here now on a status page of their own
  * (bins/server presence). The call carries the browser's id and nothing else,
  * does no database work there, and is not sent from a tab out of sight.
@@ -7,7 +7,7 @@
 import { createSignal } from 'solid-js';
 import { api } from './api';
 
-/** How many have tradoor on screen now, as the server last said: 0 until it has. */
+/** How many have Muara on screen now, as the server last said: 0 until it has. */
 const [online, setOnline] = createSignal(0);
 export { online };
 export const noteOnline = (n: number) => Number.isFinite(n) && n > 0 && setOnline(Math.round(n));

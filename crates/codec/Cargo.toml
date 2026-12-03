@@ -1,5 +1,5 @@
 [package]
-name = "tradoor-codec"
+name = "muara-codec"
 description = "The candle partition format: integer ticks, delta + varint columns. Decoding has no dependencies so it runs in the browser worker."
 version.workspace = true
 license.workspace = true
@@ -11,6 +11,6 @@ gzip = ["dep:flate2"]
 manifest = ["dep:serde"]
 
 [dependencies]
-tradoor-core.workspace = true
+muara-core.workspace = true
 flate2 = { version = "1.1.10", optional = true }
 serde = { version = "1.0.229", features = ["derive"], optional = true }

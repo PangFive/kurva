@@ -3,7 +3,7 @@
 // goes only in the Authorization header. Everything is written as text.
 'use strict';
 (() => {
-  const STORE = 'tradoor-admin-key';
+  const STORE = 'muara-admin-key';
   const EVERY_MS = 15_000;
   const $ = (id) => document.getElementById(id);
   /** Its text, and its colour: ok, bad, warn or none. */
@@ -196,7 +196,7 @@
     return box;
   }
 
-  // ---- tradoor messenger: the newest messages, each taken down, or all its sender's with a mute.
+  // ---- muara messenger: the newest messages, each taken down, or all its sender's with a mute.
   let messagesRead = 0;
   async function messages() {
     messagesRead = Date.now();
@@ -324,7 +324,7 @@
       remember('');
       return locked('That key is not the one the server holds.', true);
     }
-    if (res?.status === 404) return locked('The status page is off on this server: set TRADOOR_ADMIN_KEY and restart it.', true);
+    if (res?.status === 404) return locked('The status page is off on this server: set MUARA_ADMIN_KEY and restart it.', true);
     if (res?.status === 429) return locked('Too many wrong keys from here: wait a minute.', true);
     if (res?.ok) {
       show(await res.json());

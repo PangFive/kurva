@@ -6,7 +6,7 @@
 import { createSignal } from 'solid-js';
 import { isRatio, parseMarket } from './markets';
 
-const SETTINGS_KEY = 'tradoor.footprint';
+const SETTINGS_KEY = 'muara.footprint';
 
 export interface RecorderSettings {
   /** Record in this browser at all. */

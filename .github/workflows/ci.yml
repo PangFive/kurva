@@ -45,7 +45,7 @@ jobs:
             | sudo tar -xz -C /usr/local/bin --strip-components=2 "binaryen-${BINARYEN}/bin/wasm-opt"
 
       - name: Rust tests
-        run: cargo test --workspace --exclude tradoor-wasm --locked
+        run: cargo test --workspace --exclude muara-wasm --locked
 
       # Lighter's signer for the order system is Lighter's own Go library, built to WebAssembly.
       - uses: actions/setup-go@v5
@@ -133,10 +133,10 @@ jobs:
           GHCR_USER: ${{ github.actor }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SITE_URL: ${{ vars.SITE_URL }}
-        # The key may run one thing there, /usr/local/bin/tradoor-deploy (deploy/tradoor-deploy,
+        # The key may run one thing there, /usr/local/bin/muara-deploy (deploy/muara-deploy,
         # installed by hand): it takes compose.yml and the image from this commit, and the
         # job's token on stdin, which can pull only while the job runs.
         run: |
           set -euo pipefail
           printf '%s' "$GHCR_TOKEN" | ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            -p "$VPS_PORT" "$VPS_USER@$VPS_HOST" "/usr/local/bin/tradoor-deploy $GITHUB_SHA $GHCR_USER $SITE_URL"
+            -p "$VPS_PORT" "$VPS_USER@$VPS_HOST" "/usr/local/bin/muara-deploy $GITHUB_SHA $GHCR_USER $SITE_URL"

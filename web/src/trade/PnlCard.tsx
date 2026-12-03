@@ -98,7 +98,7 @@ function draw(c: HTMLCanvasElement, p: Position, a: AccountRef, mark: number | n
   ctx.font = `400 20px ${font}`;
   ctx.fillStyle = muted;
   ctx.fillText(new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }), W - 64, 566);
-  ctx.fillText('MyTerminal', W - 64, 536);
+  ctx.fillText('Muara', W - 64, 536);
   ctx.textAlign = 'left';
 }
 
@@ -110,7 +110,7 @@ export function PnlCard(props: { account: AccountRef; position: Position; mark: 
   onMount(() => {
     const img = new Image();
     img.onload = () => setLogo(img);
-    img.src = '/logo.svg';
+    img.src = '/muara-logo.png';
   });
   createEffect(() => draw(canvas, props.position, props.account, props.mark, money(), prices(), logo()));
   const blob = () => new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
@@ -130,7 +130,7 @@ export function PnlCard(props: { account: AccountRef; position: Position; mark: 
     const url = URL.createObjectURL(b);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `MyTerminal ${props.position.coin} ${props.position.size > 0 ? 'long' : 'short'}.png`;
+    a.download = `Muara ${props.position.coin} ${props.position.size > 0 ? 'long' : 'short'}.png`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   };

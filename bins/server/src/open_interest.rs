@@ -249,7 +249,7 @@ pub struct Http {
 
 impl Http {
     pub fn new(doh: &Arc<crate::dns::Doh>) -> anyhow::Result<Self> {
-        let client = reqwest::Client::builder().dns_resolver(doh.resolver()).user_agent(concat!("tradoor/", env!("CARGO_PKG_VERSION"))).timeout(Duration::from_secs(15)).build()?;
+        let client = reqwest::Client::builder().dns_resolver(doh.resolver()).user_agent(concat!("muara/", env!("CARGO_PKG_VERSION"))).timeout(Duration::from_secs(15)).build()?;
         Ok(Self { client })
     }
 

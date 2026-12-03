@@ -1,4 +1,4 @@
-//! tradoor messenger: one room every reader sees and anyone may write in.
+//! muara messenger: one room every reader sees and anyone may write in.
 //!
 //! The newest messages are held in memory and answered from there, so reading
 //! costs no database work; each is kept in `messenger_message` too, for the next
@@ -47,7 +47,7 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use tradoor_store::now_ms;
+use muara_store::now_ms;
 
 use crate::api::{owner, short_owner, ApiError, ApiResult, AppState};
 use crate::limits::{self, Rate};
@@ -212,13 +212,13 @@ pub fn cleaned(raw: &str) -> Result<String, &'static str> {
         return Err("a message is 300 characters at most");
     }
     if has_link(&text) {
-        return Err("links can't be sent in tradoor messenger");
+        return Err("links can't be sent in muara messenger");
     }
     if wallet(&text) {
-        return Err("wallet addresses and keys can't be sent in tradoor messenger");
+        return Err("wallet addresses and keys can't be sent in muara messenger");
     }
     if bait(&text) {
-        return Err("that reads like a scam, so it can't be sent: tradoor never asks anyone for keys, seed phrases or logins");
+        return Err("that reads like a scam, so it can't be sent: muara never asks anyone for keys, seed phrases or logins");
     }
     Ok(text)
 }
@@ -232,7 +232,7 @@ const BAIT: &[&str] = &[
     "claim your airdrop", "claim airdrop", "airdrop claim", "free airdrop", "claim your reward", "claim reward", "giveaway", "give away", "double your", "send 1 get 2", "send and receive",
     "guaranteed profit", "guaranteed return", "100% profit", "risk free profit", "recover your funds", "funds recovery", "recover lost", "investment plan",
     "dm me", "d m me", "pm me", "inbox me", "message me on", "text me on", "whatsapp", "whats app", "telegram me", "add me on", "contact me on",
-    "contact support", "contact admin", "support team", "customer support", "customer service", "help desk", "account manager", "official support", "tradoor support", "tradoor team", "tradoor admin",
+    "contact support", "contact admin", "support team", "customer support", "customer service", "help desk", "account manager", "official support", "muara support", "muara team", "muara admin",
     "frasa pemulihan", "kunci pribadi", "kunci privat", "hubungi admin", "chat admin", "hubungi saya", "japri", "klaim airdrop", "verifikasi dompet",
 ];
 
@@ -549,7 +549,7 @@ fn separated(chars: &[char]) -> bool {
 
 /// A guest's name, the same for a browser every time and nothing of its id.
 fn guest(owner: &str) -> String {
-    let hash = Sha256::digest(format!("tradoor-messenger:{owner}").as_bytes());
+    let hash = Sha256::digest(format!("muara-messenger:{owner}").as_bytes());
     format!("guest-{:02x}{:02x}", hash[0], hash[1])
 }
 
@@ -561,7 +561,7 @@ pub struct After {
 }
 
 /// `GET /api/messenger?after=<id>`: the messages newer than a page has, those
-/// taken down lately, and how many have tradoor on screen.
+/// taken down lately, and how many have muara on screen.
 pub async fn read(State(state): State<AppState>, Query(q): Query<After>) -> Response {
     let after = q.after.unwrap_or(0);
     let (messages, gone) = {
@@ -798,44 +798,44 @@ mod tests {
             "scam  .  com",
             "xn--80ak6aa92e.com",
             "visit xn--e1afmkfd",
-            "tradoorterminal[]com",
-            "tradoorterminal[ ]com",
-            "tradoorterminal ( ) com",
-            "tradoorterminal{}io",
-            "tradoorterminal,com",
-            "tradoorterminal , com",
-            "tradoorterminal;net",
-            "tradoorterminal|xyz",
-            "tradoorterminal*com",
-            "tradoorterminal★com",
-            "tradoorterminal com",
-            "tradoorterminal-com",
-            "tradoorterminal/com",
+            "muaraterminal[]com",
+            "muaraterminal[ ]com",
+            "muaraterminal ( ) com",
+            "muaraterminal{}io",
+            "muaraterminal,com",
+            "muaraterminal , com",
+            "muaraterminal;net",
+            "muaraterminal|xyz",
+            "muaraterminal*com",
+            "muaraterminal★com",
+            "muaraterminal com",
+            "muaraterminal-com",
+            "muaraterminal/com",
             "scam<>gg",
-            "tradoorterminal🔥com",
-            "tradoorterminal*^%$#@#$^&@com",
-            "tradoor*^%$#@#$^&@terminal*^%$#@#$^&@com",
-            "tradoorterminal@com",
-            "tradoorterminal$com",
-            "tradoorterminal%&com",
-            "tradoorterminal!?com",
-            "tradoorterminal.*com",
-            "tradoorterminal中com",
+            "muaraterminal🔥com",
+            "muaraterminal*^%$#@#$^&@com",
+            "muara*^%$#@#$^&@terminal*^%$#@#$^&@com",
+            "muaraterminal@com",
+            "muaraterminal$com",
+            "muaraterminal%&com",
+            "muaraterminal!?com",
+            "muaraterminal.*com",
+            "muaraterminal中com",
             "t^r^a^d^o^o^r^.com",
-            "tradoorterminal.c o m",
-            "tradoorterminal c*o*m",
-            "tradoorterminal . c.o.m",
+            "muaraterminal.c o m",
+            "muaraterminal c*o*m",
+            "muaraterminal . c.o.m",
             "t r a d o o r . c o m",
-            "tradoorterminal(d)(o)(t)com",
-            "tradoor terminal ! ! com",
-            "tradoorterminal.c0m",
-            "tradoorterminal[.]c0m",
-            "tradoorterminal*n3t",
-            "tradoorterminal&#46;com",
-            "tradoorterminal%2ecom",
-            "tradoorterminal\\x2ecom",
-            "tradoorterminal&period;com",
-            "https&#58;&#47;&#47;tradoorterminal",
+            "muaraterminal(d)(o)(t)com",
+            "muara terminal ! ! com",
+            "muaraterminal.c0m",
+            "muaraterminal[.]c0m",
+            "muaraterminal*n3t",
+            "muaraterminal&#46;com",
+            "muaraterminal%2ecom",
+            "muaraterminal\\x2ecom",
+            "muaraterminal&period;com",
+            "https&#58;&#47;&#47;muaraterminal",
         ] {
             assert!(has_link(link), "{link}");
             assert!(cleaned(link).is_err(), "{link}");
@@ -843,7 +843,7 @@ mod tests {
     }
 
     #[test]
-    fn plain_talk_and_tradoors_own_names_are_not_links() {
+    fn plain_talk_and_muaras_own_names_are_not_links() {
         for talk in [
             "BTC to 70k? 🚀🚀",
             "BTC.D and USDT.D both up, OTHERS.D down",
@@ -894,7 +894,7 @@ mod tests {
             "DM me for signals",
             "D M  me",
             "contact support on whatsapp",
-            "I am from tradoor support",
+            "I am from muara support",
             "double your BTC",
             "kirim frasa pemulihan kamu",
             "japri aja",

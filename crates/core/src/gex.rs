@@ -1,5 +1,5 @@
 //! Options GEX (Gamma Exposure) solver & level formatting shared across
-//! `local-server`, `tradoor-render`, and `tradoor-wasm`.
+//! `local-server`, `muara-render`, and `muara-wasm`.
 
 /// Default Muara GEX colours (Decision 12:17): Call orange, Flip teal, Put light teal.
 pub const DEFAULT_CALL_COLOR: u32 = 0xf97316;

@@ -47,7 +47,7 @@ type Listener = (full: boolean) => void;
 const listeners = new Map<string, Set<Listener>>();
 /** The minutes not written down yet — the one under way, and any just finished — as their recorder last told them. */
 const live = new Map<string, [number, Levels][]>();
-const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tradoor-footprint') : null;
+const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('muara-footprint') : null;
 
 function tell(market: string, full = false): void {
   for (const listener of listeners.get(market) ?? []) listener(full);
@@ -71,6 +71,12 @@ const [statuses, setStatuses] = createSignal(new Map<string, RecordStatus>());
 /** The markets this tab records, whose status it answers for. */
 const here = new Set<string>();
 export const recordStatus = (market: string): RecordStatus | undefined => statuses().get(market);
+
+/** The price step a market's recording is kept at (0 where nothing is recorded yet), and from when its levels are rows a trade falls in. */
+export async function recordedLevel(market: string): Promise<{ level: number; floorFrom: number }> {
+  const meta = await readMarket(market).catch(() => undefined);
+  return { level: meta && meta.level > 0 ? meta.level : 0, floorFrom: meta?.floorFrom ?? Number.POSITIVE_INFINITY };
+}
 
 function setStatus(market: string, status: RecordStatus | null, broadcast = true): void {
   const next = new Map(statuses());
@@ -160,13 +166,15 @@ function start(market: string, entry: Want): void {
     const run = () => record(market, stop.signal);
     if (typeof navigator !== 'undefined' && navigator.locks) {
       // One tab a market: the rest wait their turn, reading what it writes meanwhile.
-      await navigator.locks.request(`tradoor-footprint:${market}`, { signal: stop.signal }, run).catch(() => {});
+      await navigator.locks.request(`muara-footprint:${market}`, { signal: stop.signal }, run).catch(() => {});
     } else await run();
   })();
 }
 
 async function record(market: string, signal: AbortSignal): Promise<void> {
   let meta: MarketRecord = (await readMarket(market)) ?? { market, level: 0, spans: [] };
+  // Trades went to the nearest level before; from here on to the one whose row they fall in.
+  if (!meta.floorFrom) meta = { ...meta, floorFrom: Date.now() };
   let book: MinuteBook | null = null;
   let liveSince = 0;
   let filling = false;

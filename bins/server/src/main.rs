@@ -1,4 +1,4 @@
-//! tradoor-server — the small API next to the static files.
+//! muara-server — the small API next to the static files.
 //!
 //! It serves the market catalogue, drawings and workspaces, and (in development)
 //! the candle partitions and the built web app. Market data does not normally
@@ -47,50 +47,50 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
-use tradoor_store::{DataDir, Db};
-use tradoor_venues::binance;
+use muara_store::{DataDir, Db};
+use muara_venues::binance;
 
 #[derive(Parser)]
-#[command(about = "tradoor API server")]
+#[command(about = "muara API server")]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
     #[arg(long, env = "DATABASE_URL", global = true, hide_env_values = true)]
     database_url: Option<String>,
-    #[arg(long, env = "TRADOOR_DATA_DIR", default_value = "./data", global = true)]
+    #[arg(long, env = "MUARA_DATA_DIR", default_value = "./data", global = true)]
     data_dir: PathBuf,
-    #[arg(long, env = "TRADOOR_BIND", default_value = "127.0.0.1:8080")]
+    #[arg(long, env = "MUARA_BIND", default_value = "127.0.0.1:8080")]
     bind: SocketAddr,
     /// Serve the built web app from here as well (development and single-box setups).
-    #[arg(long, env = "TRADOOR_WEB_DIR")]
+    #[arg(long, env = "MUARA_WEB_DIR")]
     web_dir: Option<PathBuf>,
     #[arg(long, env = "BINANCE_SPOT_REST", default_value = binance::SPOT_REST)]
     binance_spot_rest: String,
     /// Tickers whose liquidations are kept for 24 hours, gathered from every
     /// perpetual exchange. An empty list turns the collection off.
-    #[arg(long, env = "TRADOOR_LIQUIDATIONS", default_value = "BTCUSDT,ETHUSDT,SOLUSDT", value_delimiter = ',')]
+    #[arg(long, env = "MUARA_LIQUIDATIONS", default_value = "BTCUSDT,ETHUSDT,SOLUSDT", value_delimiter = ',')]
     liquidations: Vec<String>,
     /// Coins whose open interest is recorded from the start; a chart asking for
     /// another adds it. An empty list turns the recording off.
-    #[arg(long, env = "TRADOOR_OPEN_INTEREST", default_value = "BTC,ETH,SOL", value_delimiter = ',')]
+    #[arg(long, env = "MUARA_OPEN_INTEREST", default_value = "BTC,ETH,SOL", value_delimiter = ',')]
     open_interest: Vec<String>,
     /// A Telegram bot's token (from @BotFather), for alerts sent to a chat.
     /// Without it the Telegram section of Settings says it is not set up.
-    #[arg(long, env = "TRADOOR_TELEGRAM_TOKEN", default_value = "", hide_env_values = true)]
+    #[arg(long, env = "MUARA_TELEGRAM_TOKEN", default_value = "", hide_env_values = true)]
     telegram_token: String,
     /// The site's address (https://your-domain), for the link in a Telegram
     /// message that opens its chart. Without it the messages carry none.
-    #[arg(long, env = "TRADOOR_SITE_URL", default_value = "")]
+    #[arg(long, env = "MUARA_SITE_URL", default_value = "")]
     site_url: String,
     /// Footprint history to read from Binance's archive of every trade, as
     /// market@first-day — binance-perp:BTCUSDT@2026-01-01 — a month at a time.
     /// Empty reads none: the history is then what the server recorded itself.
-    #[arg(long, env = "TRADOOR_FOOTPRINT_HISTORY", default_value = "", value_delimiter = ',')]
+    #[arg(long, env = "MUARA_FOOTPRINT_HISTORY", default_value = "", value_delimiter = ',')]
     footprint_history: Vec<String>,
     /// A key of 32 characters or more opens the owner's status page
     /// (/online.html): readers on screen, Telegram accounts, the server's state.
     /// Without one the page has nothing to read.
-    #[arg(long, env = "TRADOOR_ADMIN_KEY", default_value = "", hide_env_values = true)]
+    #[arg(long, env = "MUARA_ADMIN_KEY", default_value = "", hide_env_values = true)]
     admin_key: String,
 }
 
@@ -183,12 +183,12 @@ async fn main() -> anyhow::Result<()> {
         Command::Serve => {
             let tickers: Vec<String> = cli.liquidations.iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
             if let Some(bad) = tickers.iter().find(|t| !liquidations::is_ticker(t)) {
-                anyhow::bail!("TRADOOR_LIQUIDATIONS: {bad:?} is not a ticker — write them like BTCUSDT,ETHUSDT");
+                anyhow::bail!("MUARA_LIQUIDATIONS: {bad:?} is not a ticker — write them like BTCUSDT,ETHUSDT");
             }
             let doh = dns::Doh::new()?;
             let coins: Vec<String> = cli.open_interest.iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
             if let Some(bad) = coins.iter().find(|c| open_interest::Coin::parse(c).is_none()) {
-                anyhow::bail!("TRADOOR_OPEN_INTEREST: {bad:?} is not a coin — write them like BTC,ETH,1000PEPE");
+                anyhow::bail!("MUARA_OPEN_INTEREST: {bad:?} is not a coin — write them like BTC,ETH,1000PEPE");
             }
             // Background work has connections of its own, so a burst of readers and a
             // recorder's writes never wait on each other; its queries may run long.

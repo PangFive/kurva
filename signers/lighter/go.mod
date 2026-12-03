@@ -1,4 +1,4 @@
-module github.com/tradoor-terminal/tradoor/signers/lighter
+module github.com/muara-terminal/muara/signers/lighter
 
 go 1.26.0
 

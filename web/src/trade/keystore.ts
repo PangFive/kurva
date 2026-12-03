@@ -2,7 +2,7 @@
  * Where trading accounts and their keys live: this browser's IndexedDB, read
  * and written only by the trade worker. Nothing here is sent anywhere.
  *
- * Nothing of a key ever leaves this browser: not to tradoor's server, which
+ * Nothing of a key ever leaves this browser: not to Muara's server, which
  * has no way to take one, nor anywhere else. Each is kept under three layers:
  *
  *   1. its own key: the secret (an API key, a wallet-approved trading key) is
@@ -19,7 +19,7 @@
  */
 import type { AccountRef, VaultState } from './protocol';
 
-const DB = 'tradoor-trade';
+const DB = 'muara-trade';
 const VERSION = 2;
 const WRAP = 'wrap';
 const ACCOUNTS = 'accounts';
@@ -44,7 +44,7 @@ const isLayered = (x: Sealed | Layered): x is Layered => (x as Layered).v === 3;
 interface VaultMeta {
   kind: 'device' | 'passphrase';
   salt?: Uint8Array;
-  /** "tradoor" sealed with the passphrase's key: whether a passphrase is the right one. */
+  /** "muara" sealed with the passphrase's key: whether a passphrase is the right one. */
   check?: Sealed;
   autoLock: number;
 }
@@ -187,7 +187,7 @@ export async function setPassphrase(passphrase: string, autoLock: number): Promi
   const k = await passKey(passphrase, salt);
   const device = await deviceKey();
   // Decrypted with what they are sealed with now, each sealed again in its three layers, the new passphrase outermost.
-  await reseal(async (plain) => layer(plain, async (raw) => seal(k, encode(await seal(device, raw)))), { kind: 'passphrase', salt, check: await seal(k, new TextEncoder().encode('tradoor')), autoLock });
+  await reseal(async (plain) => layer(plain, async (raw) => seal(k, encode(await seal(device, raw)))), { kind: 'passphrase', salt, check: await seal(k, new TextEncoder().encode('muara')), autoLock });
   unlocked = k;
   return null;
 }

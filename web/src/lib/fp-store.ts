@@ -13,6 +13,8 @@ export interface MarketRecord {
   level: number;
   /** What was recorded whole, oldest first. */
   spans: Span[];
+  /** From when a trade went into the level whose row it falls in; before it, into the nearest level. */
+  floorFrom?: number;
 }
 
 interface MinuteRecord {
@@ -21,7 +23,7 @@ interface MinuteRecord {
   levels: ArrayBuffer;
 }
 
-const DB = 'tradoor-footprint';
+const DB = 'muara-footprint';
 
 let opened: Promise<IDBDatabase | null> | null = null;
 const memory = { markets: new Map<string, MarketRecord>(), minutes: new Map<string, MinuteRecord>() };
@@ -60,7 +62,7 @@ export async function writeMarket(record: MarketRecord): Promise<void> {
 
 /** A market's record and minutes changed by one writer at a time: the recorder and the fills, in any tab. */
 export const alone = <T>(market: string, run: () => Promise<T>): Promise<T> =>
-  typeof navigator !== 'undefined' && navigator.locks ? navigator.locks.request(`tradoor-store:${market}`, run) : run();
+  typeof navigator !== 'undefined' && navigator.locks ? navigator.locks.request(`muara-store:${market}`, run) : run();
 
 /** A market's minutes from `from` to `to`, oldest first. */
 export async function readMinutes(market: string, from: number, to: number): Promise<[number, Levels][]> {

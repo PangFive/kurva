@@ -122,6 +122,10 @@ pub enum StudyKind {
     /// One TPO block profile per session (a UTC day, week or month) over the candles, with the session's
     /// volume or delta profile beside it. Worked out of the bars (and the footprint, where the chart holds one).
     SessionTpo,
+    /// Large aggressive trades marked where they printed, sized against the run of them, and the zones they leave.
+    BigTraders,
+    /// A bubble on each price bin of each bar that traded enough, by volume or by delta.
+    VolumeBubbles,
 }
 
 impl StudyKind {
@@ -204,6 +208,8 @@ impl StudyKind {
             Self::BookHeat => "bookheat",
             Self::Gex => "gex",
             Self::SessionTpo => "sessiontpo",
+            Self::BigTraders => "bigtraders",
+            Self::VolumeBubbles => "volbubbles",
         }
     }
 
@@ -390,7 +396,7 @@ pub const FORMULA_COLORS: [(&str, &str, &str); 12] = [
     ("gray", "#787b86", "#787b8626"),
 ];
 
-pub static STUDIES: [StudyDefinition; 76] = [
+pub static STUDIES: [StudyDefinition; 78] = [
     StudyDefinition { kind: StudyKind::Ema, short: "EMA", group: Group::Price, params: &[p("length", 50, 2, 1000)] },
     StudyDefinition { kind: StudyKind::Sma, short: "SMA", group: Group::Price, params: &[p("length", 50, 2, 1000)] },
     StudyDefinition { kind: StudyKind::Bb, short: "BB", group: Group::Price, params: &[p("length", 20, 2, 1000), x("mult", 2.0, 0.1)] },
@@ -483,6 +489,64 @@ pub static STUDIES: [StudyDefinition; 76] = [
     // `source` 0 Derive and Deribit, 1 Derive, 2 Deribit; how many call and put walls.
     StudyDefinition { kind: StudyKind::Gex, short: "GEX Levels", group: Group::Price, params: &[p("source", 3, 0, 7), p("calls", 2, 1, 5), p("puts", 3, 1, 5), p("show", 7, 0, 7), p("label", 0, 0, 1), p("width", 1, 1, 4), p("asset", 0, 0, 12), p("maxDist", 0, 0, 100)] },
     StudyDefinition { kind: StudyKind::SessionTpo, short: "Session TPO", group: Group::Price, params: &[p("period", 0, 0, 2), p("sessions", 10, 1, 60), p("rowTicks", 0, 0, 1_000_000), p("rowsTarget", 100, 20, 400), p("valueArea", 70, 30, 95), p("block", 0, 0, 6), p("blockColour", 0, 0, 1), p("lines", 1, 0, 1), p("reach", 0, 0, 2), p("side", 2, 0, 2), p("source", 0, 0, 1), p("sideWidth", 18, 3, 80), p("sideLines", 1, 0, 1), p("sideReach", 0, 0, 1), p("labels", 1, 0, 1), p("gap", 1, 0, 1), p("opacity", 100, 10, 100), p("tooltip", 1, 0, 1)] },
+    StudyDefinition {
+        kind: StudyKind::BigTraders,
+        short: "Big traders",
+        group: Group::Price,
+        params: &[
+            p("input", 0, 0, 1),
+            StudyParam { name: "filterMin", default: 30.0, min: 0.0, max: 100_000_000.0, step: 0.01 },
+            StudyParam { name: "filterMax", default: 0.0, min: 0.0, max: 100_000_000.0, step: 0.01 },
+            p("marker", 0, 0, 3),
+            p("hollow", 0, 0, 1),
+            p("showText", 0, 0, 1),
+            StudyParam { name: "stdDev", default: 2.5, min: 0.25, max: 7.5, step: 0.25 },
+            StudyParam { name: "minSize", default: 0.2, min: 0.2, max: 50.0, step: 0.2 },
+            StudyParam { name: "maxSize", default: 2.0, min: 0.2, max: 50.0, step: 0.2 },
+            p("minOpacity", 10, 0, 100),
+            p("maxOpacity", 40, 0, 100),
+            p("textInside", 1, 0, 1),
+            p("tooltip", 1, 0, 1),
+            p("zones", 0, 0, 1),
+            p("biggestOnly", 0, 0, 1),
+            p("shadowMode", 0, 0, 3),
+            p("bodyMode", 2, 0, 3),
+            p("zoneOpacity", 40, 0, 100),
+            p("zoneBars", 10, 0, 10_000),
+            p("resetSession", 0, 0, 1),
+            p("triggerShadow", 0, 0, 1),
+            // How far back before the chart opened the feed is read: 0 an hour, 1 four hours, 2 a day, 3 a week,
+            // 4 two weeks, 5 a month, 6 the number of the chart's bars in historyBars.
+            p("history", 0, 0, 6),
+            p("historyBars", 500, 1, 100_000),
+            // What a mark is sized against: 0 every trade so far (the reference's), 1 the bars on screen,
+            // 2 its UTC day, 3 its week, 4 the last scaleBars bars up to the last on screen,
+            // 5 its UTC hour, 6 its 4-hour UTC block, 7 its UTC calendar month.
+            p("scaleFrom", 0, 0, 7),
+            p("scaleBars", 500, 1, 100_000),
+            // How a window's ceiling is computed: 0 auto (mean + std_dev * sd, original), 1 window peak max.
+            p("scaleMethod", 0, 0, 1),
+        ],
+    },
+    StudyDefinition {
+        kind: StudyKind::VolumeBubbles,
+        short: "Volume Bubble Delta",
+        group: Group::Price,
+        params: &[
+            p("mode", 1, 0, 1),
+            p("size", 25, 1, 200),
+            StudyParam { name: "threshold", default: 30.0, min: 0.0, max: 100.0, step: 0.5 },
+            StudyParam { name: "fillAlpha", default: 0.35, min: 0.0, max: 1.0, step: 0.05 },
+            StudyParam { name: "outline", default: 1.0, min: 0.0, max: 5.0, step: 0.5 },
+            p("scaleFrom", 0, 0, 3),
+            p("lookback", 500, 1, 20_000),
+            p("labels", 1, 0, 1),
+            p("labelUnits", 0, 0, 2),
+            StudyParam { name: "bin", default: 0.0, min: 0.0, max: 1_000_000.0, step: 0.000_001 },
+            // The window's largest of the prices on screen alone (the reference's way): 0 of every price in it.
+            p("screenPrices", 0, 0, 1),
+        ],
+    },
 ];
 
 /// One bit per open interest venue, in the server's order.
@@ -967,7 +1031,7 @@ pub fn compute_study_with(spec: &StudySpec, candles: &[Candle], inputs: &StudyIn
         // Its marks are minutes the server measured, not anything the candles
         // hold: the chart draws them from what the page sent, and the study
         // being here is what says to draw them at all.
-        StudyKind::Flow | StudyKind::Formula | StudyKind::LiqHeat | StudyKind::BookHeat | StudyKind::Gex | StudyKind::SessionTpo => {}
+        StudyKind::Flow | StudyKind::Formula | StudyKind::LiqHeat | StudyKind::BookHeat | StudyKind::Gex | StudyKind::SessionTpo | StudyKind::BigTraders | StudyKind::VolumeBubbles => {}
         StudyKind::Funding | StudyKind::Liq | StudyKind::Taker | StudyKind::LongShort | StudyKind::FearGreed | StudyKind::Premium | StudyKind::FutSpot | StudyKind::FutCvd | StudyKind::SpotCvd
         | StudyKind::ObDepth | StudyKind::ObDepthDelta | StudyKind::ObDepthRatio
         | StudyKind::TakerQty | StudyKind::TakerCount

@@ -30,7 +30,7 @@ export interface Legend {
   footprint: { time: number; price: number; step: number; buy: number; sell: number; x: number; y: number } | null;
   /** The TPO profile under the pointer, for the menu on it. */
   tpo: TpoHover | null;
-  /** Where the page draws the tradoor mark over the price pane, and in what inks; null where it has no room. */
+  /** Where the page draws the Muara mark over the price pane, and in what inks; null where it has no room. */
   mark: { x: number; y: number; accent: string; bear: string } | null;
   /** Each pane below the price pane, by its group, and the y of its top: where its own legend stands. */
   panes: { group: string; top: number }[];
@@ -124,7 +124,7 @@ export interface ChartStatus {
   /** Stored partitions, or the exchange's REST API for a market nobody archived. */
   source: 'archive' | 'exchange' | 'ratio' | null;
   live: LiveStatus;
-  /** Through the tradoor server, because this network blocks the exchange. */
+  /** Through the Muara server, because this network blocks the exchange. */
   relayed: boolean;
   /** The oldest bar there is has been loaded. */
   exhausted: boolean;
@@ -219,6 +219,9 @@ export interface HeatmapStats {
   min: number;
   max: number;
   bins: number[];
+  unit?: 'usd' | 'coin';
+  mode?: 'single' | 'agg';
+  pending?: boolean;
 }
 
 export interface BookWallsSnapshot {
@@ -227,6 +230,71 @@ export interface BookWallsSnapshot {
   now: number;
   walls: { price: number; side: 'bid' | 'ask'; usd: number; since: number }[];
   selected: { price: number; side: 'bid' | 'ask' } | null;
+}
+
+/** A footprint signal for the side panel, with the numbers it stands on (crates/render/src/fp_signals.rs `explain`). */
+export interface FootprintSignal {
+  t: number;
+  kind: 'absorption' | 'exhaustion' | 'bardiv' | 'trapped' | 'divergence';
+  bull: boolean;
+  price: number;
+  /** The zone it marks, where it marks one. */
+  low: number | null;
+  high: number | null;
+  amount: number;
+  share: number;
+  /** The trapped traders' bar, or a divergence's earlier pivot. */
+  back: number | null;
+  backPrice: number | null;
+}
+
+/** A stacked imbalance zone, and the first later bar to trade back into it. */
+export interface FootprintZone {
+  t: number;
+  buy: boolean;
+  low: number;
+  high: number;
+  rows: number;
+  filled: number | null;
+}
+
+export interface FootprintReport {
+  step: number;
+  unit: 'coin' | 'usd' | 'trades';
+  bars: number;
+  from: number;
+  signals: FootprintSignal[];
+  zones: FootprintZone[];
+}
+
+/** How a market rates (crates/core/src/rating.rs), and its returns over 1W, 1M, 3M, 6M, YTD and 1Y. */
+export interface SymbolCard {
+  rating: { score: number; label: 'strong_buy' | 'buy' | 'neutral' | 'sell' | 'strong_sell'; buy: number; sell: number; neutral: number; ma: [number, number]; osc: [number, number, number] } | null;
+  returns: (number | null)[];
+}
+
+/** One bar as the side panel's Bar details lists it. */
+export interface FootprintFacts {
+  time: number;
+  latest: boolean;
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  close: number | null;
+  volume: number;
+  delta: number;
+  buy: number;
+  sell: number;
+  trades: number;
+  avg: number;
+  poc: number;
+  vaLow: number;
+  vaHigh: number;
+  buyImbalances: number;
+  sellImbalances: number;
+  bigCells: number;
+  unfinishedTop: boolean;
+  unfinishedBottom: boolean;
 }
 
 export interface FootprintDetail {
@@ -340,14 +408,20 @@ export interface Calls {
   bookWalls: { args: { id: string }; result: BookWallsSnapshot | null };
   selectWall: { args: { id: string; price: number; side: 'bid' | 'ask' }; result: void };
   /** CoinGlass Alt+D Footprint Detail Card summary under `x`. */
-  footprintDetail: { args: { id: string; x: number }; result: FootprintDetail | null };
+  footprintDetail: { args: { id: string; x: number; y: number }; result: FootprintDetail | null };
+  /** Every footprint signal and stacked imbalance zone over the bars loaded. */
+  footprintReport: { args: { id: string }; result: FootprintReport | null };
+  /** A market's technical rating at `timeframe` and its returns over 1W to 1Y: the symbol card's. */
+  symbolCard: { args: { market: string; timeframe: string }; result: SymbolCard };
+  /** One footprint bar's facts by its open time. */
+  footprintBar: { args: { id: string; time: number }; result: FootprintFacts | null };
   /** `profile: false` skips the session profile; `bars` caps the history read (1,500 by default). */
   values: { args: { market: string; timeframe: string; basis: ProfileBasis; profile?: boolean; bars?: number }; result: IndicatorValues | null };
   /** The last `days` closed UTC days. */
   daily: { args: { market: string; days: number }; result: DailyBars };
   /** A picture of one chart as it stands, `wide` pixels across at most. */
   /** The chart drawn again `wide` across, and how many of its pixels make one of the page's. */
-  /** `mark: false` leaves the tradoor mark out: for a page of tradoor's own, where it would only repeat. */
+  /** `mark: false` leaves the Muara mark out: for a page of Muara's own, where it would only repeat. */
   capture: { args: { id: string; wide: number; mark?: boolean }; result: { picture: ImageBitmap; px: number } };
   /** Fetch a market's history before a chart asks for it. */
   prefetch: { args: { market: string; timeframe: string }; result: null };
@@ -405,10 +479,19 @@ export type ToWorker =
   | { t: 'alerts'; id: string; list: { id: number; price: number; style?: AlertStyle }[] }
   /** Minutes whose taker flow ran hard, marked on the candles. */
   | { t: 'flow'; id: string; marks: { at: number; price: number; usd: number }[] }
+  /** The Big traders study's large trades, `[time, price, qty, buy (1 or 0), trades, …]`, oldest first. */
+  | { t: 'bigTrades'; id: string; flat: Float64Array }
+  /** The market's live fills as this page hears them, `[time, price, coins, bought (1 or 0), …]`, oldest first; `fresh` lets go of those before. */
+  | { t: 'bigFills'; id: string; flat: Float64Array; fresh: boolean }
+  /** The exchange's own price step for the market (0 where unknown): what the Big traders study rounds prices to. */
+  | { t: 'priceTick'; id: string; tick: number }
+  /** Volume Bubble Delta's own bins: footprint bars flattened as for `footprint`, a row `bin` wide. */
+  | { t: 'bubbleBins'; id: string; flat: Float64Array; bin: number }
   /** Volume by price: per bar, its time, how many levels follow, then each
    *  level as price, coins bought, coins sold. */
   | { t: 'footprint'; id: string; flat: Float64Array; grid: number; fitted: boolean; keep?: number }
-  | { t: 'footprintExt'; id: string; flat: Float64Array; grid: number; fitted: boolean }
+  /** The history's footprint with the recorded bars; `keep`: this many numbers of the last one stay, `flat` goes after them. */
+  | { t: 'footprintExt'; id: string; flat: Float64Array; keep?: number; grid: number; fitted: boolean }
   | { t: 'footprintShown'; id: string; value: boolean }
   | { t: 'footprintOptions'; id: string; value: string }
   | { t: 'footprintConfig'; id: string; value: string }

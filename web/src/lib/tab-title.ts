@@ -7,7 +7,7 @@ import { decimalsOf, formatPrice, MAX_PRICE_DECIMALS } from './format';
 import type { LastPrice } from './last-price';
 import { isPerp, symbolOf } from './markets';
 
-export const APP_TITLE = 'MyTerminal';
+export const APP_TITLE = 'Muara';
 
 const ARROW = { [1]: ' ▲', [0]: '', [-1]: ' ▼' } as const;
 

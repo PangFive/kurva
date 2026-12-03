@@ -20,10 +20,10 @@ use axum::Json;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use tokio::time::sleep;
-use tradoor_core::format::{format_price, price_precision};
-use tradoor_core::time::iso_minute;
-use tradoor_store::now_ms;
-use tradoor_venues::MarketRef;
+use muara_core::format::{format_price, price_precision};
+use muara_core::time::iso_minute;
+use muara_store::now_ms;
+use muara_venues::MarketRef;
 
 use crate::account;
 use crate::api::{owner, short_owner, ApiError, ApiResult, AppState};
@@ -398,7 +398,7 @@ async fn handle(telegram: &Telegram, update: &Incoming) -> Option<String> {
     if update.text.starts_with("/stop") {
         return Some(match forget(&telegram.pool, update.chat_id).await {
             Ok(0) => "This chat was not receiving alerts.".to_string(),
-            Ok(_) => "Stopped. This chat will not receive alerts again until you link it from tradoor.".to_string(),
+            Ok(_) => "Stopped. This chat will not receive alerts again until you link it from muara.".to_string(),
             Err(e) => {
                 tracing::warn!(error = %e, "unlinking a chat");
                 "Something went wrong here; try again in a moment.".to_string()
@@ -406,14 +406,14 @@ async fn handle(telegram: &Telegram, update: &Incoming) -> Option<String> {
         });
     }
     let Some(code) = start_code(&update.text) else {
-        return Some("Open Settings in tradoor: Sign in with Telegram keeps your drawings and layout with this account, and Connect Telegram sends your alerts here.".to_string());
+        return Some("Open Settings in muara: Sign in with Telegram keeps your drawings and layout with this account, and Connect Telegram sends your alerts here.".to_string());
     };
     if let Some(code) = code.strip_prefix(account::START_PREFIX) {
         return ask_to_sign_in(telegram, update, code).await;
     }
     Some(match claim(&telegram.pool, code, update).await {
-        Ok(true) => "Linked. Your tradoor alerts will arrive here. Send /stop to end it.".to_string(),
-        Ok(false) => "That link has expired or was already used. Press Connect Telegram in tradoor again.".to_string(),
+        Ok(true) => "Linked. Your muara alerts will arrive here. Send /stop to end it.".to_string(),
+        Ok(false) => "That link has expired or was already used. Press Connect Telegram in muara again.".to_string(),
         Err(e) => {
             tracing::warn!(error = %e, "linking a chat");
             "Something went wrong here; try the link again in a moment.".to_string()
@@ -434,7 +434,7 @@ async fn sign_out_everywhere(telegram: &Telegram, update: &Incoming) -> String {
     .await;
     let mut ended = 0;
     match owners {
-        Ok(owners) if owners.is_empty() => return "You have no tradoor account to sign out of.".to_string(),
+        Ok(owners) if owners.is_empty() => return "You have no muara account to sign out of.".to_string(),
         Ok(owners) => {
             for owner in owners {
                 match telegram.sessions.close_all(&owner).await {
@@ -453,8 +453,8 @@ async fn sign_out_everywhere(telegram: &Telegram, update: &Incoming) -> String {
     }
     match ended {
         0 => "No browser was signed in to your account.".to_string(),
-        1 => "Signed out of 1 browser. Sign in again from Settings in tradoor.".to_string(),
-        n => format!("Signed out of {n} browsers. Sign in again from Settings in tradoor."),
+        1 => "Signed out of 1 browser. Sign in again from Settings in muara.".to_string(),
+        n => format!("Signed out of {n} browsers. Sign in again from Settings in muara."),
     }
 }
 
@@ -466,7 +466,7 @@ async fn ask_to_sign_in(telegram: &Telegram, update: &Incoming, code: &str) -> O
     };
     match account::opened(&telegram.pool, code, user).await {
         Ok(true) => {}
-        Ok(false) => return Some("That sign-in link has expired or was already used. Press Sign in with Telegram in tradoor again.".to_string()),
+        Ok(false) => return Some("That sign-in link has expired or was already used. Press Sign in with Telegram in muara again.".to_string()),
         Err(e) => {
             tracing::warn!(error = %e, "opening a sign-in");
             return Some("Something went wrong here; try the link again in a moment.".to_string());
@@ -474,7 +474,7 @@ async fn ask_to_sign_in(telegram: &Telegram, update: &Incoming, code: &str) -> O
     }
     let body = json!({
         "chat_id": update.chat_id,
-        "text": "A browser asked to sign in to tradoor as you. It will get your drawings, layout, watchlists and alerts.\n\nWas this you, just now?",
+        "text": "A browser asked to sign in to muara as you. It will get your drawings, layout, watchlists and alerts.\n\nWas this you, just now?",
         "reply_markup": { "inline_keyboard": [[
             { "text": "Yes, sign in", "callback_data": format!("in:{code}:y") },
             { "text": "No", "callback_data": format!("in:{code}:n") },
@@ -499,10 +499,10 @@ async fn pressed(telegram: &Telegram, press: &Pressed) {
                 telegram.sessions.add_account(&owner);
                 ("Signed in", "Signed in. Your drawings, layout and alerts are opening in that browser now, and your alerts come to this chat. Send /signout here to sign every browser out.")
             }
-            Ok(None) => ("Expired", "That sign-in has expired. Press Sign in with Telegram in tradoor again."),
+            Ok(None) => ("Expired", "That sign-in has expired. Press Sign in with Telegram in muara again."),
             Err(e) => {
                 tracing::warn!(error = %e, "confirming a sign-in");
-                ("Try again", "Something went wrong here; press Sign in with Telegram in tradoor again.")
+                ("Try again", "Something went wrong here; press Sign in with Telegram in muara again.")
             }
         }
     } else {
@@ -674,7 +674,7 @@ pub async fn test(State(state): State<AppState>, headers: HeaderMap) -> ApiResul
         return Err(ApiError::bad_request("no chat is linked to this browser yet"));
     }
     let now = now_ms();
-    telegram.send_to_owner(&owner, |offset| format!("tradoor test message — {}. Alerts will arrive like this.", stamp(now, offset))).await;
+    telegram.send_to_owner(&owner, |offset| format!("muara test message — {}. Alerts will arrive like this.", stamp(now, offset))).await;
     Ok(Json(json!({ "sent": chats.len() })))
 }
 
@@ -691,7 +691,7 @@ mod tests {
 
     #[test]
     fn an_alert_reads_the_way_the_page_writes_it() {
-        let at = tradoor_core::time::parse_iso("2026-09-24T22:05:00Z").unwrap();
+        let at = muara_core::time::parse_iso("2026-09-24T22:05:00Z").unwrap();
         let text = alert_text("binance-perp:BTCUSDT", "crossing", 83_520.5, 83_734.9, None, None, at, 0);
         assert_eq!(text, "BTCUSDT.P Crossing 83,520.50\nfired at 83,734.90 — 2026-09-24 22:05 UTC", "a bare crossing with nothing to compare says no way");
         let noted = alert_text("bybit-spot:SOLUSDT", "greater", 114.8, 115.2, None, Some("  take the swing  "), at, 0);
@@ -702,7 +702,7 @@ mod tests {
 
     #[test]
     fn a_message_is_written_in_the_readers_own_hours() {
-        let at = tradoor_core::time::parse_iso("2026-09-24T22:05:00Z").unwrap();
+        let at = muara_core::time::parse_iso("2026-09-24T22:05:00Z").unwrap();
         assert_eq!(stamp(at, 8 * 60), "2026-09-25 06:05 UTC+8", "a day later where they are");
         assert_eq!(stamp(at, -4 * 60), "2026-09-24 18:05 UTC-4");
         assert_eq!(stamp(at, 5 * 60 + 30), "2026-09-25 03:35 UTC+5:30");
@@ -714,7 +714,7 @@ mod tests {
     #[test]
     fn the_bot_reads_a_code_and_nothing_else() {
         assert_eq!(start_code("/start ab23cd45"), Some("ab23cd45"));
-        assert_eq!(start_code("/start@tradoor_bot ab23cd45"), Some("ab23cd45"));
+        assert_eq!(start_code("/start@muara_bot ab23cd45"), Some("ab23cd45"));
         assert_eq!(start_code("/start"), None, "no code: the bot explains itself instead");
         assert_eq!(start_code("hello"), None);
         assert_eq!(start_code(&format!("/start {}", "x".repeat(65))), None, "nothing that long is a code of ours");
@@ -758,7 +758,7 @@ mod tests {
     }
 
     /// Needs a Postgres at DATABASE_URL with the schema applied; run with
-    /// `cargo test -p tradoor-server -- --ignored`.
+    /// `cargo test -p muara-server -- --ignored`.
     #[tokio::test]
     #[ignore = "needs a Postgres at DATABASE_URL"]
     async fn a_code_links_one_chat_once() {

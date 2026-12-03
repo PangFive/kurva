@@ -57,7 +57,10 @@ export class MinuteBook {
       levels = new Map();
       this.minutes.set(at, levels);
     }
-    const step = Math.round(price / this.level);
+    // The row the price falls in, from its level up to the next: the row a
+    // footprint draws at a level covers that, and a coarser row made of these
+    // holds the same trades an exchange's own binning, floor to floor, would.
+    const step = Math.floor(price / this.level + 1e-9);
     const held = levels.get(step) ?? [0, 0];
     held[buy ? 0 : 1] += qty;
     levels.set(step, held);

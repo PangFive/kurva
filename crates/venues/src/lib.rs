@@ -1,4 +1,4 @@
-//! tradoor-venues — what each exchange's public API looks like.
+//! muara-venues — what each exchange's public API looks like.
 //!
 //! URLs and parsers only. The server binaries do the fetching, and keeping the
 //! shapes here means every parser is tested against a real response without a

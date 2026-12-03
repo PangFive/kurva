@@ -8,7 +8,7 @@ import { installTooltips } from './lib/tooltip';
 import { startLang } from './lib/i18n';
 
 // On the old address public/moved.js, read before this, is already sending the visitor on: nothing to start.
-const leaving = ['tradoor.rsalianto.com', 'www.tradoorterminal.com'].includes(location.hostname);
+const leaving = ['muara.rsalianto.com', 'www.muaraterminal.com'].includes(location.hostname);
 if (!leaving) start();
 
 function start(): void {
@@ -24,7 +24,7 @@ function start(): void {
     try {
       warm();
     } catch (e) {
-      console.warn('tradoor: could not start early', e);
+      console.warn('muara: could not start early', e);
     }
   }
 }

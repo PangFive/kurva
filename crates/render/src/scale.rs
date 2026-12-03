@@ -1,6 +1,6 @@
 //! Time and price scales.
 
-use tradoor_core::num::Within;
+use muara_core::num::Within;
 
 /// The horizontal axis, in bars. Logical index `i` is bar `i`; positions between
 /// and beyond bars are continuous, which is where drawings and projections live.

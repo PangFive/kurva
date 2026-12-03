@@ -1,8 +1,8 @@
 <p align="center">
-  <a href="https://tradoorterminal.com/">
+  <a href="https://muaraterminal.com/">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="web/public/logo-full-dark.svg">
-      <img src="web/public/logo-full.svg" width="220" alt="Tradoor Terminal">
+      <img src="web/public/logo-full.svg" width="220" alt="Muara Terminal">
     </picture>
   </a>
 </p>
@@ -18,12 +18,12 @@
   <img alt="SolidJS" src="https://img.shields.io/badge/UI-SolidJS-2c4f7c?style=flat-square&logo=solid&logoColor=white">
   <img alt="PostgreSQL 18" src="https://img.shields.io/badge/PostgreSQL-18-336791?style=flat-square&logo=postgresql&logoColor=white">
   <img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-3a3a3a?style=flat-square">
-  <a href="https://github.com/tradoor-terminal/tradoor/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/tradoor-terminal/tradoor?style=flat-square&color=aafd35&labelColor=3a3a3a"></a>
+  <a href="https://github.com/muara-terminal/muara/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/muara-terminal/muara?style=flat-square&color=aafd35&labelColor=3a3a3a"></a>
 </p>
 
 <p align="center">
-  <a href="https://tradoorterminal.com/"><img alt="Open Tradoor Terminal" src="https://img.shields.io/badge/Open%20tradoor-tradoorterminal.com-aafd35?style=for-the-badge&labelColor=070907" height="36"></a>
-  <a href="https://discord.gg/zCaWsFpXq4"><img alt="Join the tradoor Discord" src="https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?style=for-the-badge&logo=discord&logoColor=white&labelColor=070907" height="36"></a>
+  <a href="https://muaraterminal.com/"><img alt="Open Muara Terminal" src="https://img.shields.io/badge/Open%20muara-muaraterminal.com-aafd35?style=for-the-badge&labelColor=070907" height="36"></a>
+  <a href="https://discord.gg/zCaWsFpXq4"><img alt="Join the muara Discord" src="https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?style=for-the-badge&logo=discord&logoColor=white&labelColor=070907" height="36"></a>
 </p>
 
 <p align="center">
@@ -34,13 +34,13 @@
   <a href="#security">Security</a> ·
   <a href="#disclaimer">Disclaimer</a> ·
   <a href="docs/architecture.md">Architecture</a> ·
-  <a href="https://github.com/tradoor-terminal/tradoor/discussions">Discussions</a> ·
+  <a href="https://github.com/muara-terminal/muara/discussions">Discussions</a> ·
   <a href="https://discord.gg/zCaWsFpXq4">Discord</a>
 </p>
 
 <p align="center">
   <picture>
-    <source type="image/avif" srcset="https://raw.githubusercontent.com/tradoor-terminal/tradoor/main/docs/screenshots/demo.avif">
+    <source type="image/avif" srcset="https://raw.githubusercontent.com/muara-terminal/muara/main/docs/screenshots/demo.avif">
     <img src="docs/screenshots/demo.webp" alt="A tour of the live site: a BTCUSDT chart panned and zoomed, a footprint up close in delta and bid × ask, TPO profiles by day, a Frost Script swing map, six charts on one screen, the DOM and tape, and the Community showcase" width="100%">
   </picture>
 </p>
@@ -59,7 +59,7 @@
 
 **🔓 Free and open.** AGPL-3.0, and one Docker image to host it yourself.
 
-> **A tool, not advice.** tradoor terminal charts market data and works out technical studies from it. It is not a financial adviser or a broker, and every trade you make is your own decision. Read the [disclaimer](#disclaimer).
+> **A tool, not advice.** muara terminal charts market data and works out technical studies from it. It is not a financial adviser or a broker, and every trade you make is your own decision. Read the [disclaimer](#disclaimer).
 
 ## Features
 
@@ -156,7 +156,7 @@ The order book by price on all fifteen exchanges: bids, asks, what traded at eac
 ### On a phone
 
 <p align="center">
-  <img src="docs/screenshots/mobile.webp" alt="tradoor on a phone: a 15-minute BTCUSDT chart with its tools down the side" width="260">
+  <img src="docs/screenshots/mobile.webp" alt="muara on a phone: a 15-minute BTCUSDT chart with its tools down the side" width="260">
 </p>
 
 The same terminal with touch gestures, on any browser with WebGL2, and a 2D canvas where there is none.
@@ -170,7 +170,7 @@ plot(average, "Average", blue)
 mark(crossover(close, average), "Up", below, green)
 ```
 
-tradoor's own language for indicators.
+muara's own language for indicators.
 
 - **Draws:** lines, histograms, levels, fills, marks, labels, boxes, a table, background shading and candle colours.
 - **Language:** texts, lists, your own functions, loops, and colours as `#hex` or `rgb()`.
@@ -179,8 +179,8 @@ tradoor's own language for indicators.
 - **Built-ins as source:** 20 built-ins are written in Frost Script. Open one's settings and the Source tab shows it, giving the same numbers. The five that need more than candles and their buyers say why.
 - **Strategies:** `long`, `short`, `exit`, `stop` and `target` make a script a strategy for the strategy tester.
 - **From Pine Script v6:** the editor copies instructions for an AI chat (Claude, ChatGPT, Gemini…) that converts a Pine v6 indicator or strategy. A conversion pasted with its line breaks lost, or with Pine left in it, is mended on the spot.
-- **Community:** share a script under a username chosen once, with a description. Every public one is drawn live on the [showcase](https://tradoorterminal.com/community.html).
-- **Docs:** the [reference](https://tradoorterminal.com/doc.html) has the whole language.
+- **Community:** share a script under a username chosen once, with a description. Every public one is drawn live on the [showcase](https://muaraterminal.com/community.html).
+- **Docs:** the [reference](https://muaraterminal.com/doc.html) has the whole language.
 
 A script can only draw on its chart. It runs in a WebAssembly module that imports nothing, has no way to reach the network, the page or an account, and is held to limits on depth, memory and work. The worst a script can do is draw a wrong line. How it is built: [crates/frost-script](crates/frost-script/README.md).
 
@@ -195,9 +195,9 @@ docker compose up -d          # PostgreSQL 18 on 127.0.0.1:5438
 cargo build --release
 
 set -a; . ./.env; set +a
-./target/release/tradoor-backfill binance-perp:BTCUSDT --from 2021-09-01 --track
-./target/release/tradoor-recorder &
-./target/release/tradoor-server
+./target/release/muara-backfill binance-perp:BTCUSDT --from 2021-09-01 --track
+./target/release/muara-recorder &
+./target/release/muara-server
 
 cd web && deno install && deno task dev   # http://127.0.0.1:5173
 ```
@@ -247,24 +247,24 @@ One image holds the binaries and the web app; `deploy/compose.yml` runs it besid
 
 ```sh
 # On your machine
-docker build -t tradoor:latest .
-ssh user@server 'sudo mkdir -p /var/www/tradoor && sudo chown $USER /var/www/tradoor'
-docker save tradoor:latest | gzip | ssh user@server 'gunzip | docker load'
-scp deploy/compose.yml deploy/nginx/tradoor.conf deploy/nginx/security-headers.conf deploy/nginx/http.conf user@server:/var/www/tradoor/
-scp deploy/env.example user@server:/var/www/tradoor/.env
+docker build -t muara:latest .
+ssh user@server 'sudo mkdir -p /var/www/muara && sudo chown $USER /var/www/muara'
+docker save muara:latest | gzip | ssh user@server 'gunzip | docker load'
+scp deploy/compose.yml deploy/nginx/muara.conf deploy/nginx/security-headers.conf deploy/nginx/http.conf user@server:/var/www/muara/
+scp deploy/env.example user@server:/var/www/muara/.env
 
 # On the server
-cd /var/www/tradoor
+cd /var/www/muara
 nano .env        # POSTGRES_PASSWORD: openssl rand -hex 24
 docker compose up -d
-docker compose run --rm server tradoor-backfill binance-perp:BTCUSDT --from 2021-09-01 --track
+docker compose run --rm server muara-backfill binance-perp:BTCUSDT --from 2021-09-01 --track
 
-sudo cp tradoor.conf /etc/nginx/sites-available/tradoor   # set server_name first
-sudo cp security-headers.conf /etc/nginx/snippets/tradoor-security-headers.conf
-sudo cp http.conf /etc/nginx/conf.d/tradoor.conf
-sudo ln -s /etc/nginx/sites-available/tradoor /etc/nginx/sites-enabled/
+sudo cp muara.conf /etc/nginx/sites-available/muara   # set server_name first
+sudo cp security-headers.conf /etc/nginx/snippets/muara-security-headers.conf
+sudo cp http.conf /etc/nginx/conf.d/muara.conf
+sudo ln -s /etc/nginx/sites-available/muara /etc/nginx/sites-enabled/
 sudo nginx -t && sudo systemctl reload nginx
-sudo certbot --nginx -d tradoor.example.com
+sudo certbot --nginx -d muara.example.com
 ```
 
 Migrations run when the server starts. To update, load a new image and run `docker compose up -d`. Without Docker, `deploy/systemd` runs the binaries directly.
@@ -276,19 +276,19 @@ Migrations run when the server starts. To update, load a new image and run `dock
 
 <br>
 
-Every push runs the Rust tests, the WASM build, and the web app's type check, build and size budget. A push to `main` then builds the image, pushes it to `ghcr.io/<owner>/tradoor:<commit>`, points the server at it and waits for `/api/health`.
+Every push runs the Rust tests, the WASM build, and the web app's type check, build and size budget. A push to `main` then builds the image, pushes it to `ghcr.io/<owner>/muara:<commit>`, points the server at it and waits for `/api/health`.
 
 ```sh
-ssh-keygen -t ed25519 -N '' -C tradoor-github-actions -f ~/.ssh/tradoor_deploy
-ssh -p <port> root@<server> 'cat >> ~/.ssh/authorized_keys' < ~/.ssh/tradoor_deploy.pub
+ssh-keygen -t ed25519 -N '' -C muara-github-actions -f ~/.ssh/muara_deploy
+ssh -p <port> root@<server> 'cat >> ~/.ssh/authorized_keys' < ~/.ssh/muara_deploy.pub
 gh secret set VPS_HOST --body <server>
 gh secret set VPS_PORT --body <port>
 gh secret set VPS_USER --body root
-gh secret set VPS_SSH_KEY < ~/.ssh/tradoor_deploy
+gh secret set VPS_SSH_KEY < ~/.ssh/muara_deploy
 ssh-keyscan -p <port> <server> | gh secret set VPS_KNOWN_HOSTS
 ```
 
-To roll back, set `TRADOOR_IMAGE` in `.env` to an earlier commit's tag and run `docker compose up -d`.
+To roll back, set `MUARA_IMAGE` in `.env` to an earlier commit's tag and run `docker compose up -d`.
 
 </details>
 
@@ -298,8 +298,8 @@ To roll back, set `TRADOOR_IMAGE` in `.env` to an earlier commit's tag and run `
 <br>
 
 - **`SITE_URL`** (repository variable): canonical URL, Open Graph image, `robots.txt` and sitemap, and links in Telegram messages.
-- **Analytics:** none of tradoor's own. On Cloudflare, turn on Web Analytics for the site (Automatic setup) and Cloudflare adds its tag to each page; the page's policy allows it. Page views only, no cookie.
-- **`TRADOOR_ADMIN_KEY`** (server `.env`, `openssl rand -hex 32`): opens `/online.html`, the status page, with readers, accounts, server load, Frost Script moderation and announcements.
+- **Analytics:** none of muara's own. On Cloudflare, turn on Web Analytics for the site (Automatic setup) and Cloudflare adds its tag to each page; the page's policy allows it. Page views only, no cookie.
+- **`MUARA_ADMIN_KEY`** (server `.env`, `openssl rand -hex 32`): opens `/online.html`, the status page, with readers, accounts, server load, Frost Script moderation and announcements.
 - **Partner exchanges:** Rewards in the top bar lists referral links (`web/src/components/Referrals.tsx`), offered once per browser; `?noreferral` turns the offer off on a device.
 - **Flow of other coins:** signed-in readers add up to seven coins of their own; the server records at most twenty at a time.
 - **Indices:** TOTAL, BTC.D and the rest are worked out by the server from CoinGecko's figures; the VIX is Cboe's, delayed.
@@ -314,11 +314,11 @@ To roll back, set `TRADOOR_IMAGE` in `.env` to an earlier commit's tag and run `
 Each browser makes a random id (Settings → Advanced) that its drawings, layout, watchlists, indicators and alerts are kept under. Sign in with Telegram to carry them to other devices.
 
 ```sh
-docker compose exec server tradoor-server adopt <your-browser-id>   # claim drawings saved before ids existed
+docker compose exec server muara-server adopt <your-browser-id>   # claim drawings saved before ids existed
 RSALIANTO_DATABASE_URL=postgres://… scripts/export-rsalianto-drawings.sh > drawings.jsonl
-./target/release/tradoor-server import-drawings drawings.jsonl --owner <your-browser-id>
+./target/release/muara-server import-drawings drawings.jsonl --owner <your-browser-id>
 ssh user@server 'bash -s' < scripts/export-signals.sh > signals.tar.gz   # the screener's record
-./target/release/tradoor-server signal-research signals.jsonl
+./target/release/muara-server signal-research signals.jsonl
 ```
 
 </details>
@@ -332,11 +332,11 @@ ssh user@server 'bash -s' < scripts/export-signals.sh > signals.tar.gz   # the s
 - **Page:** a strict Content Security Policy with no inline scripts, and user text is always shown as text, never as HTML.
 - **Frost Script:** limits on size, depth, memory and steps; the server checks scripts on a thread of their own, four at a time.
 
-The server reads the visitor's address from nginx's `X-Real-IP`, so it must only be reachable through nginx; `deploy/compose.yml` publishes it on loopback. `http.conf` keys nginx's limits on Cloudflare's `CF-Connecting-IP`, which is trustworthy only where nginx admits nothing but Cloudflare (`allow` its ranges, `deny all`). After certbot adds its HTTPS block, merge `tradoor.conf`'s locations into the site by hand.
+The server reads the visitor's address from nginx's `X-Real-IP`, so it must only be reachable through nginx; `deploy/compose.yml` publishes it on loopback. `http.conf` keys nginx's limits on Cloudflare's `CF-Connecting-IP`, which is trustworthy only where nginx admits nothing but Cloudflare (`allow` its ranges, `deny all`). After certbot adds its HTTPS block, merge `muara.conf`'s locations into the site by hand.
 
-## Supporting tradoor
+## Supporting muara
 
-tradoor is free and open source, with nothing behind a paywall, and it stays
+muara is free and open source, with nothing behind a paywall, and it stays
 that way. Keeping it running and growing still costs something: servers,
 history storage and bandwidth, the AI tools it's built with, and a lot of
 development time.
@@ -345,8 +345,8 @@ Four ways to help, if you want to:
 
 - **[Sponsor on GitHub](https://github.com/sponsors/rsalianto)**, monthly or once.
 - **[Support on Trakteer](https://teer.id/rsalianto)**.
-- **Sign up on an exchange through tradoor's links** (Rewards, in the top bar).
-  You pay the same fees or less; the exchange shares a part with tradoor.
+- **Sign up on an exchange through muara's links** (Rewards, in the top bar).
+  You pay the same fees or less; the exchange shares a part with muara.
 - **Star the repo and tell a trader friend.**
 
 <!--
@@ -358,20 +358,20 @@ Monthly sponsors from $50, by name or logo.
 
 ### Featured exchanges
 
-Exchanges that support tradoor. Their links are referral links.
+Exchanges that support muara. Their links are referral links.
 
-Being featured changes nothing in the app: every exchange tradoor supports is
+Being featured changes nothing in the app: every exchange muara supports is
 charted and traded the same way.
 -->
 
 ## Disclaimer
 
-tradoor terminal ([tradoorterminal.com](https://tradoorterminal.com/)) is software: a tool that charts market data and works out technical studies from it. It is not a financial adviser, an investment adviser, a broker or an exchange, and it is not licensed or registered as any of them.
+muara terminal ([muaraterminal.com](https://muaraterminal.com/)) is software: a tool that charts market data and works out technical studies from it. It is not a financial adviser, an investment adviser, a broker or an exchange, and it is not licensed or registered as any of them.
 
-- **Not advice.** Nothing tradoor terminal shows is investment advice or a recommendation to buy, sell or hold anything: not its charts, indicators, market profile, signals, alerts or backtests, not the training account, and not the scripts people share in the Community. Signals and backtests tell you what a set of rules found in past data, and the past promises nothing about the future.
-- **Your money stays with you.** tradoor terminal never holds your funds and is not a party to any trade you make on an exchange.
+- **Not advice.** Nothing muara terminal shows is investment advice or a recommendation to buy, sell or hold anything: not its charts, indicators, market profile, signals, alerts or backtests, not the training account, and not the scripts people share in the Community. Signals and backtests tell you what a set of rules found in past data, and the past promises nothing about the future.
+- **Your money stays with you.** muara terminal never holds your funds and is not a party to any trade you make on an exchange.
 - **Data as the exchanges send it.** Prices, order books, trades and liquidations come straight from the exchanges and can be late, incomplete or wrong, and the site itself can be slow or unavailable.
-- **Your decisions, your risk.** Trading crypto can lose all you put in, and with leverage it can happen fast. Every decision and every trade is yours, and so is its result. tradoor terminal and its authors are not liable for any loss or damage that comes from using it.
+- **Your decisions, your risk.** Trading crypto can lose all you put in, and with leverage it can happen fast. Every decision and every trade is yours, and so is its result. muara terminal and its authors are not liable for any loss or damage that comes from using it.
 - **Where you live.** Not every exchange or product is allowed in every country. Making sure you may use them is up to you.
 - **As is.** The software comes with no warranty of any kind, as sections 15 and 16 of the [license](LICENSE) set out.
 

@@ -1,5 +1,5 @@
 /**
- * Frost Script: the reader's own indicators, written in tradoor's small language
+ * Frost Script: the reader's own indicators, written in Muara's small language
  * (crates/frost-script). Only an account writes them — signed in with Telegram — and
  * they are kept on the server (bins/server scripts), so they follow it to every
  * device; this browser holds a copy of its account's to draw charts with at once.
@@ -75,10 +75,10 @@ export async function deleteFormula(id: string): Promise<void> {
 
 export const kindOf = (f: Pick<Formula, 'id'>): string => `fx-${f.id}`;
 
-/** One of tradoor's own scripts (lib/formula-sources): an id with a dot is never one the server gives. */
-export const isBuiltIn = (id: string): boolean => id.startsWith('tradoor.');
+/** One of Muara's own scripts (lib/formula-sources): an id with a dot is never one the server gives. */
+export const isBuiltIn = (id: string): boolean => id.startsWith('muara.');
 export const isFormulaKind = (kind: string): boolean => kind.startsWith('fx-');
-/** One of tradoor's own scripts (lib/formula-sources BUILT_IN): shown and starred as a built-in indicator, with no author's mark. */
+/** One of Muara's own scripts (lib/formula-sources BUILT_IN): shown and starred as a built-in indicator, with no author's mark. */
 export const isOurs = (kind: string): boolean => isFormulaKind(kind) && kind.includes('.');
 
 // ---------------------------------------------------------------- the Community
@@ -119,7 +119,7 @@ const asked = new Set<string>();
 function readShared(id: string): Promise<void> {
   if (asked.has(id)) return Promise.resolve();
   asked.add(id);
-  // An id with a dot is one of tradoor's own (lib/formula-sources BUILT_IN), never the server's.
+  // An id with a dot is one of Muara's own (lib/formula-sources BUILT_IN), never the server's.
   return (id.includes('.') ? import('./formula-sources').then((m) => m.builtIn(id)) : api.communityScript(id))
     .then((s): Formula => ({ id: s.id, name: s.name, source: s.source, checks: true, updated: s.updated, removed: false, why: null, public: true, about: s.about, preview: s.preview, by: s.username }))
     .then(
@@ -132,7 +132,7 @@ function readShared(id: string): Promise<void> {
     );
 }
 
-/** A script by its kind: the reader's own, someone's public one or tradoor's, read the first time it is asked for. */
+/** A script by its kind: the reader's own, someone's public one or Muara's, read the first time it is asked for. */
 export function formulaOf(kind: string): Formula | undefined {
   const own = list().find((f) => kindOf(f) === kind);
   if (own || !isFormulaKind(kind)) return own;

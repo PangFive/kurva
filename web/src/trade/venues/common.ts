@@ -45,7 +45,7 @@ export interface Conn {
   history(): Promise<PastOrder[]>;
   /** The smallest step a price may move at that price. */
   tick(coin: string, price: number): number;
-  /** An algo's own orders, by tradoor's id for each: placed (several at once), changed, cancelled, and how each stands. */
+  /** An algo's own orders, by Muara's id for each: placed (several at once), changed, cancelled, and how each stands. */
   childPlace(children: Child[], what: string | null): Promise<string | null>;
   childMove(child: Child, what: string | null): Promise<string | null>;
   childCancel(children: Child[], what: string | null): Promise<string | null>;

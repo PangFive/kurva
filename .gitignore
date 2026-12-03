@@ -14,4 +14,4 @@ web/src/wasm/lighter
 # Third-party reference mirror: research only, never shipped
 /referensi/
 # Stale engine build output beside pkg/
-/web/src/wasm/tradoor_wasm*
+/web/src/wasm/muara_wasm*

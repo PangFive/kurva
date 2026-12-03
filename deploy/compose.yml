@@ -1,11 +1,11 @@
-# tradoor on a server: PostgreSQL, tradoor-server and tradoor-recorder, all from
-# the one image the Dockerfile builds. Keep this file in /var/www/tradoor with a
+# muara on a server: PostgreSQL, muara-server and muara-recorder, all from
+# the one image the Dockerfile builds. Keep this file in /var/www/muara with a
 # .env beside it (see env.example). nginx on the host serves ./web and proxies
 # /api and /data to the server.
-name: tradoor
+name: muara
 
 x-app: &app
-  image: ${TRADOOR_IMAGE:-tradoor:latest}
+  image: ${MUARA_IMAGE:-muara:latest}
   restart: unless-stopped
   depends_on:
     postgres:
@@ -14,14 +14,14 @@ x-app: &app
     DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
     # Settings named here reach the program; the rest of .env only fills in this
     # file. Empty is the same as unset: no bot, and Settings says so.
-    TRADOOR_TELEGRAM_TOKEN: ${TRADOOR_TELEGRAM_TOKEN:-}
-    TRADOOR_SITE_URL: ${TRADOOR_SITE_URL:-}
+    MUARA_TELEGRAM_TOKEN: ${MUARA_TELEGRAM_TOKEN:-}
+    MUARA_SITE_URL: ${MUARA_SITE_URL:-}
     # The key to the owner's status page, /online.html: 32 characters or more.
-    TRADOOR_ADMIN_KEY: ${TRADOOR_ADMIN_KEY:-}
+    MUARA_ADMIN_KEY: ${MUARA_ADMIN_KEY:-}
     # Footprint history read from Binance's archive, market@first-day: about half
     # a gigabyte downloaded a month of it, a file at a time, and some 2 MB a month
     # kept. Set it empty in .env to read none.
-    TRADOOR_FOOTPRINT_HISTORY: ${TRADOOR_FOOTPRINT_HISTORY-binance-perp:BTCUSDT@2026-01-01}
+    MUARA_FOOTPRINT_HISTORY: ${MUARA_FOOTPRINT_HISTORY-binance-perp:BTCUSDT@2026-01-01}
   volumes:
     - data:/data
 
@@ -43,21 +43,21 @@ services:
 
   server:
     <<: *app
-    command: ["tradoor-server"]
+    command: ["muara-server"]
     # Bound to loopback: only nginx on this host reaches it.
     ports:
-      - "127.0.0.1:${TRADOOR_PORT:-8080}:8080"
+      - "127.0.0.1:${MUARA_PORT:-8080}:8080"
 
   recorder:
     <<: *app
-    command: ["tradoor-recorder"]
+    command: ["muara-recorder"]
 
   # Copies the web app out of the image into ./web, where nginx serves it, and
   # exits. Assets from the last week stay, so a tab opened before a deploy can
   # still load the files it names; a file at the top that the build no longer
   # makes (ga.js) goes.
   web:
-    image: ${TRADOOR_IMAGE:-tradoor:latest}
+    image: ${MUARA_IMAGE:-muara:latest}
     user: "0:0"
     restart: "no"
     command: ["sh", "-c", "mkdir -p /out/assets && find /out/assets -type f -mtime +7 -delete && cp -r /app/web/. /out/ && for f in /out/*; do [ -f \"$$f\" ] && [ ! -e \"/app/web/$${f##*/}\" ] && rm -f \"$$f\"; done; true"]

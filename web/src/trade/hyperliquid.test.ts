@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 // hyperliquid-python-sdk's own signing tests (tests/signing_test.py), run through
-// tradoor's MessagePack, wire format and the signer module as the browser loads it.
+// Muara's MessagePack, wire format and the signer module as the browser loads it.
 import { assert, assertEquals, assertThrows } from 'jsr:@std/assert@1';
 import { actions, approveAgent, Nonces, orderWire, roundPrice, roundSize, signAction, splitSignature, toWire, type Asset } from './hyperliquid.ts';
 import { pack } from './msgpack.ts';
@@ -70,9 +70,9 @@ Deno.test('a key, its address, and a fresh nonce each time', () => {
 });
 
 Deno.test('the approval the wallet signs names the key, the network and the expiry', () => {
-  const { typed, action } = approveAgent({ network: 'testnet', walletChain: 42161, agent: '0xABCDEF0000000000000000000000000000000001', name: 'tradoor', validUntil: 1_800_000_000_000, nonce: 5 });
+  const { typed, action } = approveAgent({ network: 'testnet', walletChain: 42161, agent: '0xABCDEF0000000000000000000000000000000001', name: 'muara', validUntil: 1_800_000_000_000, nonce: 5 });
   assertEquals(typed.domain.chainId, 42161);
-  assertEquals(typed.message, { hyperliquidChain: 'Testnet', agentAddress: '0xabcdef0000000000000000000000000000000001', agentName: 'tradoor valid_until 1800000000000', nonce: 5 });
+  assertEquals(typed.message, { hyperliquidChain: 'Testnet', agentAddress: '0xabcdef0000000000000000000000000000000001', agentName: 'muara valid_until 1800000000000', nonce: 5 });
   assertEquals(action.signatureChainId, '0xa4b1');
   const sig = splitSignature(`0x${'11'.repeat(32)}${'22'.repeat(32)}01`);
   assertEquals(sig.v, 28);

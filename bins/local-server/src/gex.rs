@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
-use tradoor_core::gex::{solve_gex_walls, GexKind};
+use muara_core::gex::{solve_gex_walls, GexKind};
 
 const CACHE_TTL_MS: i64 = 20_000;
 

@@ -1,5 +1,5 @@
 [package]
-name = "tradoor-render"
+name = "muara-render"
 description = "The chart as a pure model: scales, layout, interaction, and a frame of triangles and text for any backend to draw."
 version.workspace = true
 license.workspace = true
@@ -7,4 +7,4 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-tradoor-core.workspace = true
+muara-core.workspace = true

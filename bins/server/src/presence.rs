@@ -1,10 +1,10 @@
-//! Who has tradoor on screen, and how the server is doing, for its owner alone.
+//! Who has muara on screen, and how the server is doing, for its owner alone.
 //!
 //! A tab says it is here once a minute while it is shown (`POST /api/presence`):
 //! only its browser id and when, held in memory, and forgotten after a day or
 //! on a restart. `GET /api/admin/status` answers with counts and nothing else —
 //! never an id, a name or a Telegram user — and only to the key set as
-//! `TRADOOR_ADMIN_KEY`. Without one it is not there at all. It only reads.
+//! `MUARA_ADMIN_KEY`. Without one it is not there at all. It only reads.
 //!
 //! The key goes in the `Authorization` header, never the address, so no log
 //! holds it; it is compared in time that does not depend on how much of it was
@@ -64,7 +64,7 @@ impl Presence {
         let key = match key.len() {
             0 => None,
             n if n < MIN_KEY => {
-                tracing::warn!("TRADOOR_ADMIN_KEY is shorter than {MIN_KEY} characters: the status page stays off");
+                tracing::warn!("MUARA_ADMIN_KEY is shorter than {MIN_KEY} characters: the status page stays off");
                 None
             }
             _ => Some(key.to_string()),
@@ -95,7 +95,7 @@ impl Presence {
         Counts { online: online_ids.len(), recent: seen.values().filter(|at| now - **at < RECENT_MS).count(), today: seen.values().filter(|at| **at >= day).count(), online_ids }
     }
 
-    /// How many have tradoor on screen now, worked out at the last tick: a number, never who.
+    /// How many have muara on screen now, worked out at the last tick: a number, never who.
     pub fn online(&self) -> usize {
         self.online.load(Ordering::Relaxed)
     }
@@ -135,7 +135,7 @@ fn now_ms() -> i64 {
     crate::liquidations::now_ms()
 }
 
-/// `POST /api/presence`: this browser has tradoor on screen. Answered with how
+/// `POST /api/presence`: this browser has muara on screen. Answered with how
 /// many have it on screen now, for the count beside the messenger.
 pub async fn ping(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let id = owner(&headers)?;

@@ -9,11 +9,11 @@ rust-version = "1.95"
 license = "AGPL-3.0-only"
 
 [workspace.dependencies]
-tradoor-core = { path = "crates/core" }
-tradoor-codec = { path = "crates/codec" }
-tradoor-venues = { path = "crates/venues" }
-tradoor-render = { path = "crates/render" }
-tradoor-frost-script = { path = "crates/frost-script" }
+muara-core = { path = "crates/core" }
+muara-codec = { path = "crates/codec" }
+muara-venues = { path = "crates/venues" }
+muara-render = { path = "crates/render" }
+muara-frost-script = { path = "crates/frost-script" }
 
 [profile.release]
 lto = true
@@ -27,5 +27,5 @@ opt-level = "z"
 panic = "abort"
 
 # The footprint fold runs over days of minutes at once: speed before size, for it alone.
-[profile.wasm.package.tradoor-footprint-wasm]
+[profile.wasm.package.muara-footprint-wasm]
 opt-level = 3

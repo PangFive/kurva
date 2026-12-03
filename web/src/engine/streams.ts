@@ -216,7 +216,7 @@ function bybit(urls: string[]): Protocol {
 }
 
 /**
- * The same stream through the tradoor server, tried last: on networks that
+ * The same stream through the Muara server, tried last: on networks that
  * block the exchanges' names the server can still reach them. A socket that
  * fails before a word moves to the next address, so the relay is only used
  * where the exchange itself is out of reach.
@@ -275,7 +275,7 @@ export function nextUrl(urls: readonly string[], index: number, dead: (url: stri
   return list[index % list.length]!;
 }
 
-/** Whether a stream arrives through the tradoor server rather than the exchange. */
+/** Whether a stream arrives through the Muara server rather than the exchange. */
 export const isRelayed = (url: string): boolean => url.includes('/api/relay/ws');
 
 /**

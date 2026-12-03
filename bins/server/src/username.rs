@@ -8,14 +8,14 @@ use axum::http::HeaderMap;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tradoor_store::now_ms;
+use muara_store::now_ms;
 
 use crate::api::{owner, ApiError, ApiResult, AppState};
 
 /// A username's length, in characters.
 const LENGTH: std::ops::RangeInclusive<usize> = 3..=20;
-/// Names no account may take, wherever they fall in it and whatever the capitals: tradoor's own, and its moderator's.
-const NOT_YOURS: [&str; 7] = ["tradoor", "admin", "moderator", "official", "support", "staff", "telegram"];
+/// Names no account may take, wherever they fall in it and whatever the capitals: muara's own, and its moderator's.
+const NOT_YOURS: [&str; 7] = ["muara", "admin", "moderator", "official", "support", "staff", "telegram"];
 
 /// A username as it is kept, or why it cannot be one.
 pub fn checked(raw: &str) -> Result<String, String> {
@@ -31,7 +31,7 @@ pub fn checked(raw: &str) -> Result<String, String> {
     }
     let bare = name.replace('_', "").to_ascii_lowercase();
     if NOT_YOURS.iter().any(|w| bare.contains(w)) {
-        return Err("that name is tradoor's own: choose another".into());
+        return Err("that name is muara's own: choose another".into());
     }
     Ok(name.to_string())
 }
@@ -85,14 +85,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_username_is_plain_short_and_not_tradoors() {
+    fn a_username_is_plain_short_and_not_muaras() {
         assert_eq!(checked("  @Frost_Fox ").unwrap(), "Frost_Fox");
         assert_eq!(checked("rsa42").unwrap(), "rsa42");
         assert!(checked("ab").is_err() && checked(&"x".repeat(21)).is_err());
         assert!(checked("Ström").is_err(), "letters a to z only: none that look like another's");
         assert!(checked("frost fox").is_err() && checked("a.b").is_err() && checked("<b>x</b>").is_err());
         assert!(checked("_lead").is_err() && checked("4you").is_err());
-        for taken in ["tradoor", "Tradoor_Team", "t_r_a_d_o_o_r", "TheAdmin", "Moderator1", "official", "tg_support"] {
+        for taken in ["muara", "Muara_Team", "t_r_a_d_o_o_r", "TheAdmin", "Moderator1", "official", "tg_support"] {
             assert!(checked(taken).is_err(), "{taken}");
         }
     }

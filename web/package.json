@@ -1,5 +1,5 @@
 {
-  "name": "tradoor-web",
+  "name": "muara-web",
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -24,7 +24,7 @@
     },
     {
       "name": "engine wasm",
-      "path": "dist/assets/tradoor_wasm_bg-*.wasm",
+      "path": "dist/assets/muara_wasm_bg-*.wasm",
       "limit": "158 kB",
       "gzip": true
     },

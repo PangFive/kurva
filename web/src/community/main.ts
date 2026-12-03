@@ -1,13 +1,13 @@
 /**
  * The Community's showcase: every public Frost Script with its description and
- * its author, each drawn on the chart it was shared from by tradoor's own
+ * its author, each drawn on the chart it was shared from by Muara's own
  * engine — the worker and WebAssembly the app runs, on live data — so nothing
  * of a script is kept but its text. A card's picture is made one chart at a
  * time, taken and let go; the script opened stays live, to move about in.
  * Everything a reader wrote is put on the page as text, never as markup.
  *
  * It shares nothing with the app's own code but the worker: its own few lines
- * speak to the engine here, and the engine's own colours are tradoor's default
+ * speak to the engine here, and the engine's own colours are Muara's default
  * theme. Imported app modules would be split off into chunks the app then loads
  * on every visit.
  */
@@ -29,17 +29,17 @@ interface Listed {
   about: string;
   more?: boolean;
   preview: Preview | null;
-  /** One of tradoor's own, by its kind: a built-in indicator, written in Frost Script. */
+  /** One of Muara's own, by its kind: a built-in indicator, written in Frost Script. */
   kind?: string;
 }
 interface Full extends Listed {
   source: string;
 }
 
-// ---------------------------------------------------------------- tradoor's own
+// ---------------------------------------------------------------- Muara's own
 
 /**
- * tradoor's own indicators, as Frost Script: the sources the app's Source tab
+ * Muara's own indicators, as Frost Script: the sources the app's Source tab
  * shows, read here under a query of the page's own, so the app's chunks stay
  * the app's. Each one's name and description are its first comment lines.
  */
@@ -64,7 +64,7 @@ function ownScripts(): Full[] {
       const name = colon > 0 ? first.slice(0, colon) : first;
       const sub = colon > 0 ? first.slice(colon + 2) : '';
       const about = [sub && `${sub[0]!.toUpperCase()}${sub.slice(1)}.`, rest.join(' ')].filter(Boolean).join(' ');
-      return [{ id: `tradoor${kind}`, kind, name, username: 'tradoor', updated: 0, created: 0, about, preview: { market: 'binance-perp:BTCUSDT', timeframe: OWN_TIMEFRAMES[kind] ?? '1h', inputs: [] }, source }];
+      return [{ id: `muara${kind}`, kind, name, username: 'muara', updated: 0, created: 0, about, preview: { market: 'binance-perp:BTCUSDT', timeframe: OWN_TIMEFRAMES[kind] ?? '1h', inputs: [] }, source }];
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -79,7 +79,7 @@ const DEFAULT_PREVIEW: Preview = { market: 'binance-perp:BTCUSDT', timeframe: '1
  */
 const THUMB_MIN = { width: 280, height: 158 };
 const DPR_MAX = 2;
-/** Tradoor's own layers, left off: a preview shows candles and the script. */
+/** Muara's own layers, left off: a preview shows candles and the script. */
 const LAYERS_OFF = 'ribbon,ema200,volume,liquidations';
 /** How long a chart is given to load before its card says so. */
 const LOAD_MS = 25_000;
@@ -133,7 +133,7 @@ interface HeldChart {
   readonly feed: HTMLCanvasElement;
 }
 
-const worker = new Worker(new URL('../engine/worker.ts', import.meta.url), { type: 'module', name: 'tradoor-engine' });
+const worker = new Worker(new URL('../engine/worker.ts', import.meta.url), { type: 'module', name: 'muara-engine' });
 const slots = new Map<string, Slot>();
 const pending = new Map<number, { resolve(v: unknown): void; reject(e: Error): void }>();
 let nextRequest = 1;
@@ -256,7 +256,7 @@ function picture(card: HTMLElement, s: Listed): void {
       try {
         await ready;
         // At its own size: the picture is the chart pixel for pixel.
-        // No tradoor mark: on tradoor's own page, on every card, it would only repeat.
+        // No Muara mark: on Muara's own page, on every card, it would only repeat.
         const shot = await call('capture', { id: chart.id, wide: size.width * dpr, mark: false });
         canvas.width = shot.picture.width;
         canvas.height = shot.picture.height;
@@ -310,7 +310,7 @@ function card(s: Listed): HTMLElement {
     show();
   });
   const foot = el('div', 'meta');
-  foot.append(by, el('span', 'when', s.kind ? 'built into tradoor' : day(s.updated)));
+  foot.append(by, el('span', 'when', s.kind ? 'built into Muara' : day(s.updated)));
   c.append(thumb, el('h3', 'name', s.name), el('p', 'about', s.about + (s.more ? '…' : '')), foot);
   c.addEventListener('click', () => void open(s.id));
   c.addEventListener('keydown', (e) => e.key === 'Enter' && void open(s.id));
@@ -338,7 +338,7 @@ function show(): void {
       return c;
     }),
   );
-  if (list.length === 0) grid.append(el('p', 'empty', listed.length === 0 ? 'No public scripts yet. Write one in tradoor and make it public: it shows up here.' : `Nothing matches “${find.value.trim()}”.`));
+  if (list.length === 0) grid.append(el('p', 'empty', listed.length === 0 ? 'No public scripts yet. Write one in Muara and make it public: it shows up here.' : `Nothing matches “${find.value.trim()}”.`));
   $('count').textContent = listed.length === 0 ? '' : list.length === listed.length ? `${listed.length} ${listed.length === 1 ? 'script' : 'scripts'}` : `${list.length} of ${listed.length}`;
   const url = new URL(location.href);
   if (q) url.searchParams.set('q', find.value.trim());
@@ -362,7 +362,7 @@ function closeLive(): void {
   live = null;
 }
 
-/** The live chart, moved about with a mouse or a finger as on tradoor. */
+/** The live chart, moved about with a mouse or a finger as on Muara. */
 function steer(chart: HeldChart): () => void {
   const at = (e: PointerEvent | WheelEvent) => {
     const r = box.getBoundingClientRect();
@@ -425,7 +425,7 @@ async function open(id: string): Promise<void> {
   const by = $<HTMLAnchorElement>('o-by');
   by.textContent = `@${s.username}`;
   by.href = `?q=${encodeURIComponent(`@${s.username}`)}`;
-  $('o-when').textContent = s.kind ? 'built into tradoor' : s.created === s.updated ? `shared ${day(s.created)}` : `changed ${day(s.updated)}`;
+  $('o-when').textContent = s.kind ? 'built into Muara' : s.created === s.updated ? `shared ${day(s.created)}` : `changed ${day(s.updated)}`;
   $('o-market').textContent = `${symbol} · ${venue} · ${p.timeframe}${p.inputs.length ? ` · settings ${p.inputs.join(', ')}` : ''}`;
   $('o-about').textContent = s.about;
   $('o-source').textContent = s.source;
@@ -470,7 +470,7 @@ $('o-copy').addEventListener('click', async () => {
 // ---------------------------------------------------------------- start
 
 find.value = new URL(location.href).searchParams.get('q') ?? '';
-// The community's first, the last changed first, then tradoor's own; without the server, tradoor's own alone.
+// The community's first, the last changed first, then Muara's own; without the server, Muara's own alone.
 const start = (shared: Listed[]) => {
   listed = [...shared, ...OWN];
   show();

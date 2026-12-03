@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use serde_json::Value;
-use tradoor_codec::Period;
-use tradoor_core::Interval;
+use muara_codec::Period;
+use muara_core::Interval;
 
 use crate::catalog::{num, tick_decimals, tradfi_class, Product};
 use crate::kline::OwnedKline;
@@ -206,7 +206,7 @@ pub fn parse_products(venue: Venue, info: &str, tickers: Option<&str>) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tradoor_core::time::parse_iso;
+    use muara_core::time::parse_iso;
 
     #[test]
     fn urls() {

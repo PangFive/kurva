@@ -3,7 +3,7 @@
 //! where it does not (iOS before 17, WebKit without a GPU). The 2D path is
 //! slower but draws the same frame, so a chart opens everywhere.
 
-use tradoor_render::{Frame, ImageCmd};
+use muara_render::{Frame, ImageCmd};
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{OffscreenCanvas, WebGl2RenderingContext as GL, WebGlBuffer, WebGlProgram, WebGlShader, WebGlTexture, WebGlUniformLocation, WebGlVertexArrayObject, WebglLoseContext};
 
@@ -325,7 +325,7 @@ pub fn fill_triangles(ctx: &web_sys::OffscreenCanvasRenderingContext2d, frame: &
                 if run.is_some() {
                     ctx.fill();
                 }
-                ctx.set_fill_style_str(&format!("rgba({},{},{},{})", color[0], color[1], color[2], tradoor_core::format::fixed(f64::from(color[3]) / 255.0, 3)));
+                ctx.set_fill_style_str(&format!("rgba({},{},{},{})", color[0], color[1], color[2], muara_core::format::fixed(f64::from(color[3]) / 255.0, 3)));
                 ctx.begin_path();
                 run = Some(color);
             }

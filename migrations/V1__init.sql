@@ -1,4 +1,4 @@
--- tradoor schema v1.
+-- muara schema v1.
 --
 -- Postgres holds what is small, mutable and relational. Candle history is NOT
 -- here: it lives in immutable columnar partition files (see docs/format.md),

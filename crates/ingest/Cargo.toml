@@ -1,5 +1,5 @@
 [package]
-name = "tradoor-ingest"
+name = "muara-ingest"
 description = "Fetch closed candles from exchange archives and REST, roll them up, keep them on disk."
 version.workspace = true
 license.workspace = true
@@ -7,10 +7,10 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-tradoor-core.workspace = true
-tradoor-codec = { workspace = true, features = ["gzip", "manifest"] }
-tradoor-venues.workspace = true
-tradoor-store = { path = "../store" }
+muara-core.workspace = true
+muara-codec = { workspace = true, features = ["gzip", "manifest"] }
+muara-venues.workspace = true
+muara-store = { path = "../store" }
 reqwest = "0.13.5"
 serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.20"

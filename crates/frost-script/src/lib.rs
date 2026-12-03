@@ -1,4 +1,4 @@
-//! Frost Script: tradoor's own small language for indicators and strategies.
+//! Frost Script: muara's own small language for indicators and strategies.
 //!
 //! ```text
 //! // Relative Strength Index

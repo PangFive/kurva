@@ -7,7 +7,7 @@
  * the last stored period — and everything, for a market nobody archived. Only
  * closed bars are held; the forming one comes from the stream.
  */
-import { decode_partition } from '../wasm/pkg/tradoor_wasm.js';
+import { decode_partition } from '../wasm/pkg/muara_wasm.js';
 import { parseMarket, type MarketRef, type Venue } from '../lib/markets';
 import { nativeOf } from '../lib/native';
 import { INTERVALS, lacksUtc, marketInterval } from './intervals';
@@ -144,7 +144,7 @@ const pageLimit = ({ venue }: MarketRef): number => PAGE_LIMIT[venue] ?? (venue 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
- * Exchange hosts this browser could not reach go through the tradoor server
+ * Exchange hosts this browser could not reach go through the Muara server
  * instead, which can still reach them. Some networks block the exchanges'
  * names — a phone on an Indonesian carrier — and what one call learns, the
  * rest of the page and its next load are told (see reach).

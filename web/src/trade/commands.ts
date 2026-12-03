@@ -497,7 +497,7 @@ export function describeCondition(c: Condition): string {
   return `${c.coin} ${o} ${c.value}`;
 }
 
-/** tradoor's own keys, which a binding may not take. */
+/** Muara's own keys, which a binding may not take. */
 const TAKEN: Record<string, string> = {
   ...Object.fromEntries(['t', 'h', 'j', 'r', 'c', 'f', 'n', 'm', 'l', 's', 'b', 'p'].map((c) => [`alt+${c}`, 'a drawing tool'])),
   'alt+g': 'the magnet',

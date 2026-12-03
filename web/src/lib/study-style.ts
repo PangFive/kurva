@@ -3,7 +3,7 @@
  * `owner/plot` — a study's id or a layer's, and one of its plots — either
  * `colour,width,off,pattern` or a number the owner takes. A value back at its default
  * is forgotten, so a chart left alone stores nothing. The engine reads the same
- * spelling (`Styles::parse` in tradoor-render).
+ * spelling (`Styles::parse` in muara-render).
  */
 export type StudyStyles = Record<string, string>;
 
@@ -95,6 +95,21 @@ export function replaceStudy(panel: { studies: string; hidden: string; studyStyl
       .join(',');
   };
   return { studies: swap(panel.studies), hidden: swap(panel.hidden), studyStyles: renameOwner(panel.studyStyles, from, to) };
+}
+
+/**
+ * `list` without the study whose id is `id`. A study can be stored shorter than
+ * its id (a template writes `bookheat`; the engine names it with every
+ * parameter, `bookheat:8:9:…`), so where none is written as the id, the first
+ * written as its kind and the start of its parameters goes, as `replaceStudy`
+ * finds one.
+ */
+export function withoutStudy(list: string, id: string): string {
+  const items = splitList(list);
+  if (items.includes(id)) return items.filter((s) => s !== id).join(',');
+  const kind = id.split(':')[0]!;
+  const at = items.findIndex((s) => (s === kind || s.startsWith(`${kind}:`)) && id.startsWith(`${s}:`));
+  return (at < 0 ? items : items.filter((_, i) => i !== at)).join(',');
 }
 
 const listed = (list: string, item: string): string => [...splitList(list).filter((x) => x !== item), item].join(',');

@@ -9,12 +9,12 @@
 //! prints, poor highs and lows, and how long each level has stayed untouched
 //! ("naked"). Painting only places it.
 
-use tradoor_core::num::Within;
-use tradoor_core::format::format_turnover;
-use tradoor_core::indicators::profile::value_area;
-use tradoor_core::indicators::tpo::{tpo_session, TpoOptions, TpoSession};
-use tradoor_core::time::{civil, london, new_york, weekday, DAY, HOUR, MINUTE};
-use tradoor_core::{Candle, ChartTimeframe};
+use muara_core::num::Within;
+use muara_core::format::format_turnover;
+use muara_core::indicators::profile::value_area;
+use muara_core::indicators::tpo::{tpo_session, TpoOptions, TpoSession};
+use muara_core::time::{civil, london, new_york, weekday, DAY, HOUR, MINUTE};
+use muara_core::{Candle, ChartTimeframe};
 
 use crate::color::Color;
 use crate::footprint;
@@ -172,7 +172,7 @@ fn windows(period: Period, sessions: &[Session], from: i64, to: i64) -> Vec<Wind
         }
         day += DAY;
     }
-    tradoor_core::sort::insertion_sort_by(&mut out, |a, b| a.start < b.start);
+    muara_core::sort::insertion_sort_by(&mut out, |a, b| a.start < b.start);
     // Overlapping sessions: a bar goes to the one that opened first.
     for i in 1..out.len() {
         out[i].start = out[i].start.max(out[i - 1].end.min(out[i].end));
@@ -221,7 +221,7 @@ fn pieces(windows: Vec<Window>, edits: &Edits) -> Vec<Piece> {
     let mut out: Vec<Piece> = Vec::new();
     for w in windows {
         let mut cuts: Vec<i64> = edits.splits.iter().copied().filter(|t| *t > w.start && *t < w.end).collect();
-        tradoor_core::sort::insertion_sort_by(&mut cuts, |a, b| a < b);
+        muara_core::sort::insertion_sort_by(&mut cuts, |a, b| a < b);
         cuts.dedup();
         let mut start = w.start;
         for end in cuts.into_iter().chain([w.end]) {
@@ -412,7 +412,7 @@ impl Settings {
         };
         let color = || Color::parse(v);
         let count = |lo: usize, hi: usize| v.parse::<usize>().ok().filter(|n| (lo..=hi).contains(n));
-        let number = |lo: f64, hi: f64| tradoor_core::format::parse_number(v).filter(|n| (lo..=hi).contains(n));
+        let number = |lo: f64, hi: f64| muara_core::format::parse_number(v).filter(|n| (lo..=hi).contains(n));
         macro_rules! apply {
             ($slot:expr, $value:expr) => {
                 if let Some(x) = $value {
@@ -443,7 +443,7 @@ impl Settings {
             "sessions" => self.sessions = Session::parse_list(v),
             "sessionHeader" => apply!(self.session_header, flag()),
             "poc" => apply!(self.poc, flag()),
-            "pocWidth" => apply!(self.poc_width, tradoor_core::format::parse_number(v).map(|n| n as f32).filter(|n| (1.0..=6.0).contains(n))),
+            "pocWidth" => apply!(self.poc_width, muara_core::format::parse_number(v).map(|n| n as f32).filter(|n| (1.0..=6.0).contains(n))),
             "pocColor" => apply!(self.poc_color, color().map(Some)),
             "pocRayColor" => apply!(self.poc_ray_color, color().map(Some)),
             "nakedPoc" => apply!(self.naked_poc, flag()),
@@ -746,7 +746,7 @@ fn row_size(bars: &[Candle], tick: f64, row_ticks: u32) -> f64 {
     if ranges.is_empty() {
         return tick.max(1e-9);
     }
-    tradoor_core::sort::heap_sort_by(&mut ranges, |a, b| a < b);
+    muara_core::sort::heap_sort_by(&mut ranges, |a, b| a < b);
     let raw = ranges[ranges.len() / 2] / AUTO_DAY_ROWS;
     if !(tick > 0.0) {
         return nice_step(raw);
@@ -779,7 +779,7 @@ pub fn build(bars: &[Candle], period: Period, tick: f64, flow: &[footprint::Bar]
     // Bars to the piece that holds them; a bar outside every session belongs to none.
     let pieces = pieces(windows(period, &settings.sessions, first_bar.open_time, last_bar.open_time), edits);
     let mut ranges: Vec<(i64, i64, usize)> = pieces.iter().enumerate().flat_map(|(k, p)| p.ranges.iter().map(move |r| (r.0, r.1, k))).collect();
-    tradoor_core::sort::insertion_sort_by(&mut ranges, |a, b| a.0 < b.0);
+    muara_core::sort::insertion_sort_by(&mut ranges, |a, b| a.0 < b.0);
     let mut members: Vec<Vec<usize>> = vec![Vec::new(); pieces.len()];
     let mut at = 0;
     for (i, b) in bars.iter().enumerate() {
@@ -1303,7 +1303,7 @@ pub fn hover(p: &Profiles, s: &Settings, k: usize, bar: Option<(usize, i64)>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tradoor_core::time::utc;
+    use muara_core::time::utc;
 
     fn bar(i: i64, low: f64, high: f64, volume: f64) -> Candle {
         Candle { open_time: i * HOUR, open: low, high, low, close: high, volume, quote_volume: None, taker_buy: None }

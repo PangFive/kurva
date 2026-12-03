@@ -36,7 +36,7 @@ export function optimize(data: PoolData, jobs: number[][], progress: (done: numb
       w.postMessage({ t: 'run', job, inputs: jobs[job]! } satisfies PoolIn);
     };
     for (let i = 0; i < count; i++) {
-      const w = new Worker(new URL('../engine/backtest-worker.ts', import.meta.url), { type: 'module', name: 'tradoor-optimizer' });
+      const w = new Worker(new URL('../engine/backtest-worker.ts', import.meta.url), { type: 'module', name: 'muara-optimizer' });
       workers.push(w);
       w.onmessage = (e: MessageEvent<PoolOut>) => {
         const m = e.data;
