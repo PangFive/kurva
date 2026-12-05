@@ -193,12 +193,12 @@ export function FormulaEditor(props: { id?: string; seed?: { name: string; sourc
     <div class="backdrop" onPointerDown={close}>
       <div class="dialog fx" tabIndex={-1} onPointerDown={(e) => e.stopPropagation()} onKeyDown={onKey}>
         <header>
-          <span class="title caps fx-title">
+          <span class="title fx-title">
             <Icon name="ice" size={13} /> {tl('Frost Script')}
           </span>
           <span class="spacer" />
-          <button class="x" onClick={close}>
-            {tl('esc ✕')}
+          <button class="x isd-x" aria-label={tl('Close')} onClick={close}>
+            ✕
           </button>
         </header>
         <div class="fx-body">

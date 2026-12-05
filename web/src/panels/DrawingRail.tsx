@@ -267,9 +267,12 @@ function RailGroup(props: { rail: object; group: { name: string; kinds: string[]
 }
 
 /** Where the favourites bar was left, from the window's top left. */
-const savedAt = readJson('favBarAt');
+const savedAt = readJson('favBarAt') as { x?: number; y?: number } | null;
+const legacyDefault = savedAt && savedAt.x === 420 && savedAt.y === 72;
 const [barAt, setBarAt] = createSignal<{ x: number; y: number }>(
-  savedAt && typeof savedAt === 'object' && Number.isFinite((savedAt as { x: number }).x) ? (savedAt as { x: number; y: number }) : { x: 420, y: 72 },
+  savedAt && typeof savedAt === 'object' && !legacyDefault && Number.isFinite(savedAt.x) && Number.isFinite(savedAt.y)
+    ? { x: savedAt.x!, y: savedAt.y! }
+    : { x: 64, y: 132 },
 );
 
 /** A wide screen's starred tools in a small bar over the chart, dragged by its

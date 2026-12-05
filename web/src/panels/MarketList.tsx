@@ -96,15 +96,25 @@ function hiddenWhy(p: Prefs, f: Field, width: number, spot: boolean): 'narrow' |
 
 /** The columns that fit beside the symbol and the price. */
 function fitting(cols: Col[], width: number, priceW: number): Col[] {
-  let left = width - 40 - (width < 400 ? 120 : 210) - 12 - priceW;
+  const pad = width < 250 ? 16 : width < 340 ? 22 : width < 400 ? 24 : 32;
+  const gap = width < 250 ? 6 : width < 400 ? 8 : 12;
+  const minSym = width < 250 ? 54 : width < 400 ? 110 : 210;
+  let left = width - pad - minSym - gap - priceW;
   const out: Col[] = [];
   for (const c of cols) {
     if (c === 'price') {
       out.push(c);
       continue;
     }
-    const need = 12 + (c === 'change' ? 58 : 64);
-    if (c !== 'change' && left < need) break;
+    const chgW = width < 250 ? 46 : 58;
+    const need = gap + (c === 'change' ? chgW : 64);
+    if (left < need) {
+      if (c === 'change' && width >= 175) {
+        out.push(c);
+        left -= need;
+      }
+      break;
+    }
     left -= need;
     out.push(c);
   }
@@ -112,7 +122,11 @@ function fitting(cols: Col[], width: number, priceW: number): Col[] {
 }
 
 const template = (cols: Col[], width: number, priceW: number) =>
-  [`minmax(${width < 400 ? 0 : 210}px, 1.6fr)`, `${priceW}px`, ...cols.slice(1).map((c) => (c === 'change' ? (width < 400 ? '58px' : 'minmax(58px, 0.6fr)') : 'minmax(0, 0.8fr)'))].join(' ');
+  [
+    `minmax(${width < 250 ? 52 : width < 400 ? 84 : 210}px, 1.6fr)`,
+    `${priceW}px`,
+    ...cols.slice(1).map((c) => (c === 'change' ? (width < 250 ? '46px' : width < 400 ? '58px' : 'minmax(58px, 0.6fr)') : 'minmax(0, 0.8fr)')),
+  ].join(' ');
 
 const HEAD: Record<Col, string> = {
   price: 'Last',
@@ -190,7 +204,7 @@ interface Choice {
   product: Product;
   sort: { key: SortKey; dir: 'asc' | 'desc' };
 }
-type IconMode = 'coin-ex' | 'coin' | 'ex' | 'ex-coin';
+export type IconMode = 'coin-ex' | 'coin' | 'ex' | 'ex-coin';
 
 const CLASSES: { id: AssetClass; label: string }[] = [
   { id: 'crypto', label: 'Crypto' },
@@ -225,6 +239,86 @@ function readChoice(): Choice {
     return fallback;
   }
 }
+export function readIconMode(): IconMode {
+  return (ICON_MODES.find((m) => m.id === readPref('market-icon'))?.id ?? 'coin-ex') as IconMode;
+}
+
+const [sharedCoinLogos, setSharedCoinLogos] = createSignal<Record<string, string>>({});
+const [sharedExLogos, setSharedExLogos] = createSignal<Record<string, string>>({});
+const [sharedCoinSparks, setSharedCoinSparks] = createSignal<Record<string, number[]>>({});
+let logosLoaded = false;
+
+function rememberCoinLogos(rows: readonly Row[]): void {
+  const add: Record<string, string> = {};
+  const addSparks: Record<string, number[]> = {};
+  let any = false;
+  let anySparks = false;
+  const cur = sharedCoinLogos();
+  const curSparks = sharedCoinSparks();
+  for (const r of rows) {
+    const k = r.label.toUpperCase();
+    if (r.logo && cur[k] !== r.logo) {
+      add[k] = r.logo;
+      any = true;
+    }
+    if (r.spark && r.spark.length > 1 && !curSparks[k]) {
+      addSparks[k] = r.spark;
+      anySparks = true;
+    }
+  }
+  if (any) setSharedCoinLogos((prev) => ({ ...prev, ...add }));
+  if (anySparks) setSharedCoinSparks((prev) => ({ ...prev, ...addSparks }));
+}
+
+function rememberExLogos(list: readonly Exchange[]): void {
+  const add: Record<string, string> = {};
+  let any = false;
+  const cur = sharedExLogos();
+  for (const e of list) {
+    const k = e.name.toLowerCase();
+    if (e.logo && cur[k] !== e.logo) {
+      add[k] = e.logo;
+      any = true;
+    }
+  }
+  if (any) setSharedExLogos((prev) => ({ ...prev, ...add }));
+}
+
+export function ensureMarketLogos(): void {
+  if (logosLoaded) return;
+  logosLoaded = true;
+  void fetch('/api/feeds/market-exchanges')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j: { futures?: { exchangeName?: string; exchangeLogo?: string }[]; spot?: { exchangeName?: string; exchangeLogo?: string }[] } | null) => {
+      const add: Record<string, string> = {};
+      for (const f of [...(j?.futures ?? []), ...(j?.spot ?? [])]) {
+        if (f?.exchangeName && f.exchangeLogo) add[f.exchangeName.toLowerCase()] = f.exchangeLogo;
+      }
+      if (Object.keys(add).length) setSharedExLogos((prev) => ({ ...prev, ...add }));
+    })
+    .catch(() => undefined);
+  void fetch('/api/feeds/market-list?mode=coins&sort=volUsd&order=desc&page=1&size=200')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j: { list?: Record<string, unknown>[] } | null) => {
+      const add: Record<string, string> = {};
+      const addSparks: Record<string, number[]> = {};
+      for (const e of j?.list ?? []) {
+        const sym = typeof e?.symbol === 'string' ? e.symbol.toUpperCase() : '';
+        const logo = typeof e?.symbolLogo === 'string' ? e.symbolLogo : '';
+        const sp = sparkOf(e?.sparkline24h);
+        if (sym && logo) add[sym] = logo;
+        if (sym && sp) addSparks[sym] = sp;
+      }
+      if (Object.keys(add).length) setSharedCoinLogos((prev) => ({ ...prev, ...add }));
+      if (Object.keys(addSparks).length) setSharedCoinSparks((prev) => ({ ...prev, ...addSparks }));
+    })
+    .catch(() => undefined);
+}
+
+export const coinLogoOf = (sym: string): string | undefined => sharedCoinLogos()[sym.toUpperCase()];
+export const exchangeLogoOf = (name: string): string | undefined => sharedExLogos()[name.toLowerCase()];
+export const coinSparkOf = (sym: string): number[] | undefined => sharedCoinSparks()[sym.toUpperCase()];
+
 function readFields(): Prefs {
   try {
     const p = JSON.parse(readPref('market-fields') ?? '{}');
@@ -392,12 +486,12 @@ const TYPE: Record<Product, string> = { all: '', perp: 'PERPETUAL', futures: 'DE
 
 /** The price column's width: the widest price as the list writes it, within the panel's share. */
 let measure: CanvasRenderingContext2D | null = null;
-function priceWidth(texts: string[], cap: number): number {
+function priceWidth(texts: string[], cap: number, compact = false): number {
   measure ??= document.createElement('canvas').getContext('2d');
-  const root = parseFloat(getComputedStyle(document.documentElement).fontSize) || 14;
-  if (measure) measure.font = `600 ${root + 1}px system-ui, -apple-system, "Segoe UI", sans-serif`;
-  const widest = texts.reduce((w, t) => Math.max(w, measure ? measure.measureText(t).width : 9 * t.length), 0);
-  return Math.min(cap, Math.max(58, Math.ceil(widest) + 10));
+  const px = compact ? 12 : (parseFloat(getComputedStyle(document.documentElement).fontSize) || 14) + 1;
+  if (measure) measure.font = `600 ${px}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+  const widest = texts.reduce((w, t) => Math.max(w, measure ? measure.measureText(t).width : (compact ? 7.5 : 9) * t.length), 0);
+  return Math.min(cap, Math.max(compact ? 48 : 58, Math.ceil(widest) + (compact ? 6 : 10)));
 }
 
 export function MarketList(props: { keyword: string; current: string | null; inList(market: string): boolean; onStar(market: string): void; onOpen(market: string): void }) {
@@ -442,7 +536,9 @@ export function MarketList(props: { keyword: string; current: string | null; inL
           e.logo ??= s.exchangeLogo;
         } else by.set(s.exchangeName, { name: s.exchangeName, logo: s.exchangeLogo, spot: true, futures: false });
       }
-      setExchanges([...by.values()]);
+      const all = [...by.values()];
+      setExchanges(all);
+      rememberExLogos(all);
     })
     .catch(() => undefined);
   const exLogo = (name: string) => exchanges().find((e) => e.name === name)?.logo;
@@ -454,7 +550,8 @@ export function MarketList(props: { keyword: string; current: string | null; inL
   /** Dated futures or spot across every exchange: the reference asks for an exchange first. */
   const pickFirst = () => crypto() && !choice().exchange && !kw() && (choice().product === 'futures' || choice().product === 'spot');
   const spotList = () => crypto() && choice().product === 'spot';
-  const size = () => (width() < 340 ? 'nar' : width() < 400 ? 'mid' : undefined);
+  const size = () => (width() < 250 ? 'xs' : width() < 340 ? 'nar' : width() < 400 ? 'mid' : undefined);
+  const icoSize = () => (size() === 'xs' ? 20 : size() === 'nar' ? 26 : 30);
   const wide = () => width() >= 440;
 
   // ---- pages
@@ -477,6 +574,7 @@ export function MarketList(props: { keyword: string; current: string | null; inL
     if (j.error) throw new Error(j.error);
     const list = j.list ?? [];
     const rows = list.map((e) => (coinMode() ? coinRow(e) : tickerRow(e))).filter((r): r is Row => r !== null);
+    rememberCoinLogos(rows);
     return { rows, total: num(j.total) ?? rows.length };
   };
 
@@ -606,7 +704,10 @@ export function MarketList(props: { keyword: string; current: string | null; inL
   };
 
   // ---- columns
-  const priceW = createMemo(() => priceWidth(rows().map((r) => fmtPrice(r.price, r.inst?.precision)), width() < 340 ? 90 : width() < 400 ? 100 : 150));
+  const priceW = createMemo(() => {
+    const compact = width() < 250;
+    return priceWidth(rows().map((r) => fmtPrice(r.price, r.inst?.precision)), compact ? 64 : width() < 340 ? 84 : width() < 400 ? 100 : 150, compact);
+  });
   const cols = createMemo(() => fitting(wanted(fields(), width(), spotList()), width(), priceW()));
   const grid = () => template(cols(), width(), priceW());
   const showSpark = () => width() >= 340 && shown(fields(), 'spark');
@@ -807,8 +908,8 @@ export function MarketList(props: { keyword: string; current: string | null; inL
                         onKeyDown={(e) => e.key === 'Enter' && open(r)}
                       >
                         <span class="mkl-sym">
-                          <span class="mkl-ico" style={{ width: `${size() === 'nar' ? 26 : 30}px`, height: `${size() === 'nar' ? 26 : 30}px` }}>
-                            <SymbolIcon mode={iconMode()} coin={{ src: r.logo, label: r.label }} exchange={r.inst ? { src: exLogo(r.inst.exchange), label: r.inst.exchange } : undefined} size={size() === 'nar' ? 26 : 30} />
+                          <span class="mkl-ico" style={{ width: `${icoSize()}px`, height: `${icoSize()}px` }}>
+                            <SymbolIcon mode={iconMode()} coin={{ src: r.logo, label: r.label }} exchange={r.inst ? { src: exLogo(r.inst.exchange), label: r.inst.exchange } : undefined} size={icoSize()} />
                           </span>
                           <span class="mkl-name">
                             <span class="mkl-l1">
@@ -945,7 +1046,7 @@ function Cell(props: { col: Col; row: Row; price: number | undefined; derivedOf(
 const ownOrigin = (src: string | undefined): string | undefined => (src && /^https:\/\//i.test(src) ? `/api/logo?url=${encodeURIComponent(src)}` : src);
 
 /** A coin's or an exchange's picture, a letter in a disc where there is none. */
-function Logo(props: { src?: string; label: string; size: number; round?: boolean }) {
+export function Logo(props: { src?: string; label: string; size: number; round?: boolean }) {
   const [failed, setFailed] = createSignal(false);
   return (
     <Show
@@ -962,7 +1063,7 @@ function Logo(props: { src?: string; label: string; size: number; round?: boolea
 }
 
 /** The row's picture as the Icon setting puts it: coin, exchange, or one with the other as a badge. */
-function SymbolIcon(props: { mode: IconMode; coin: { src?: string; label: string }; exchange?: { src?: string; label: string }; size: number }) {
+export function SymbolIcon(props: { mode: IconMode; coin: { src?: string; label: string }; exchange?: { src?: string; label: string }; size: number }) {
   const coin = () => <Logo src={props.coin.src} label={props.coin.label} size={props.size} />;
   const ex = () => (props.exchange ? <Logo src={props.exchange.src} label={props.exchange.label} size={props.size} round={false} /> : coin());
   return (
@@ -980,7 +1081,7 @@ function SymbolIcon(props: { mode: IconMode; coin: { src?: string; label: string
 }
 
 /** The day so far as a line, its start dotted across, the last close a dot. */
-function Spark(props: { closes?: number[]; width: number }) {
+export function Spark(props: { closes?: number[]; width: number }) {
   const h = 26;
   return (
     <Show when={props.closes && props.closes.length >= 2} fallback={<span class="mkl-spark" style={{ width: `${props.width}px`, height: `${h}px` }} aria-hidden="true" />}>

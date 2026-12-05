@@ -16,6 +16,7 @@ import { usage } from '../lib/fp-store';
 import { symbolOf, venueLabel } from '../lib/markets';
 import { tl, tlf } from '../lib/i18n';
 import { LANGS, useLang } from '../lib/i18n-load';
+import './indicator-dialog.css';
 
 function Swatch(props: { name: string; label: string; fallback: string }) {
   const value = () => doc.theme[props.name] ?? props.fallback;
@@ -1207,46 +1208,28 @@ export function Settings(props: { onClose(): void }) {
       d.theme = base;
     });
   };
+  const activeSectionLabel = () =>
+    [...CHART_SECTIONS, ...ACCOUNT_SECTIONS].find((s) => s.id === section())?.label ?? '';
   return (
-    <div class="backdrop" onPointerDown={() => props.onClose()}>
+    <div class="isd-backdrop" onPointerDown={() => props.onClose()}>
       <div
-        class="dialog settings"
+        class="isd isd-settings dialog settings"
+        role="dialog"
+        aria-label={tl(isAccountMode() ? 'Account & workspace' : 'Chart settings')}
         tabIndex={-1}
         ref={(el) => queueMicrotask(() => el.focus())}
         onPointerDown={(e) => e.stopPropagation()}
+        onWheel={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.key !== 'Escape') return;
           e.stopPropagation();
           props.onClose();
         }}
       >
-        <header>
-          <span class="title caps">{tl(isAccountMode() ? 'Account & workspace' : 'Chart settings')}</span>
-          <Show when={!isAccountMode()}>
-            <span class="dim" style={{ 'margin-left': '8px', 'font-size': '11px' }}>
-              {tl('Applies to all charts')}
-            </span>
-          </Show>
-          <span class="spacer" />
-          <Show when={!isAccountMode()}>
-            <input
-              class="box"
-              style={{ width: '170px', 'margin-right': '8px' }}
-              placeholder={tl('Search settings')}
-              value={query()}
-              onInput={(e) => {
-                setQuery(e.currentTarget.value);
-                const first = visibleChartSections()[0];
-                if (first && !visibleChartSections().some((s) => s.id === section())) setSection(first.id);
-              }}
-            />
-          </Show>
-          <button class="x" onClick={() => props.onClose()}>
-            {tl('esc ✕')}
-          </button>
-        </header>
-        <div class="set">
-          <nav class="set-nav">
+        <aside class="isd-side">
+          <div class="isd-title">{tl(isAccountMode() ? 'Account & workspace' : 'Chart settings')}</div>
+          <div class="isd-place">{tl(isAccountMode() ? 'Sync & profile' : 'Applies to all charts')}</div>
+          <nav class="isd-nav set-nav">
             <Show
               when={!isAccountMode()}
               fallback={
@@ -1275,7 +1258,27 @@ export function Settings(props: { onClose(): void }) {
               </For>
             </Show>
           </nav>
-          <div class="set-body">
+        </aside>
+        <section class="isd-main">
+          <header>
+            <span class="isd-heading">{tl(activeSectionLabel())}</span>
+            <Show when={!isAccountMode()}>
+              <input
+                class="isd-search"
+                placeholder={tl('Search settings')}
+                value={query()}
+                onInput={(e) => {
+                  setQuery(e.currentTarget.value);
+                  const first = visibleChartSections()[0];
+                  if (first && !visibleChartSections().some((s) => s.id === section())) setSection(first.id);
+                }}
+              />
+            </Show>
+            <button class="isd-x" aria-label={tl('Close')} onClick={() => props.onClose()}>
+              ✕
+            </button>
+          </header>
+          <div class="isd-body set-body">
             <Show when={section() === 'appearance'}><AppearanceSection /></Show>
             <Show when={section() === 'text'}><TextSection /></Show>
             <Show when={section() === 'candles'}><CandlesSection /></Show>
@@ -1294,21 +1297,19 @@ export function Settings(props: { onClose(): void }) {
             <Show when={section() === 'layouts'}><LayoutsSection /></Show>
             <Show when={section() === 'advanced'}><AdvancedSection onClose={props.onClose} /></Show>
           </div>
-        </div>
-        <footer>
-          <Show when={!isAccountMode()}>
-            <button class="btn" onClick={resetAllChartSettings}>
-              {tl('Reset all')}
+          <footer>
+            <Show when={!isAccountMode()}>
+              <button class="isd-restore" onClick={resetAllChartSettings}>
+                {tl('Reset all')}
+              </button>
+              <span class="isd-note">{tl('Changes apply at once')}</span>
+            </Show>
+            <span class="isd-grow" />
+            <button class="isd-done" onClick={() => props.onClose()}>
+              {tl('Done')}
             </button>
-            <span class="spacer" />
-            <span class="dim" style={{ 'margin-right': '10px', 'font-size': '11px' }}>
-              {tl('Changes apply at once')}
-            </span>
-          </Show>
-          <button class="btn primary" onClick={() => props.onClose()}>
-            {tl('Done')}
-          </button>
-        </footer>
+          </footer>
+        </section>
       </div>
     </div>
   );

@@ -68,7 +68,7 @@ export function CommandPalette(props: { commands: Command[]; onClose(): void }) 
         }}
       >
         <header>
-          <span class="title caps">{tl('Command')}</span>
+          <span class="title">{tl('Command')}</span>
           <input ref={input} class="q" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} placeholder={tradeOn() ? tl('new chart, 4 hours… or trade: buy 0.01 btc, chase sell $500…') : tl('new chart, 4 hours, log scale, link blue…')} />
         </header>
         <div ref={list} class="list">

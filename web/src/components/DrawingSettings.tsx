@@ -174,7 +174,7 @@ export function DrawingSettings(props: {
       <header onPointerDown={startDrag}>
         <span class="title">{KIND_NAMES[kind] ?? kind}</span>
         <span class="spacer" />
-        <button class="x" data-tip="Cancel (esc)" onClick={cancel}>
+        <button class="x isd-x" data-tip="Cancel (esc)" aria-label={tl('Close')} onClick={cancel}>
           ✕
         </button>
       </header>

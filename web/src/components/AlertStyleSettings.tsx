@@ -54,7 +54,7 @@ export function AlertStyleSettings(props: { title: string; style: AlertStyle | u
       <header>
         <span class="title">{tl('Alert line')}</span>
         <span class="spacer" />
-        <button class="x" data-tip="Cancel (esc)" onClick={() => props.onCancel()}>
+        <button class="x isd-x" data-tip="Cancel (esc)" aria-label={tl('Close')} onClick={() => props.onCancel()}>
           ✕
         </button>
       </header>

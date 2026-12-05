@@ -199,7 +199,7 @@ export function SymbolSearch(props: {
     <div class="backdrop" onPointerDown={() => props.onClose()}>
       <div class="dialog" onPointerDown={(e) => e.stopPropagation()} onKeyDown={onKeyDown}>
         <header>
-          <span class="title caps">{props.title ?? tl('Symbol')}</span>
+          <span class="title">{props.title ?? tl('Symbol')}</span>
           <input
             ref={input}
             class="q"
@@ -226,8 +226,8 @@ export function SymbolSearch(props: {
               )}
             </For>
           </div>
-          <button class="x" onClick={() => props.onClose()}>
-            {tl('esc ✕')}
+          <button class="x isd-x" aria-label={tl('Close')} onClick={() => props.onClose()}>
+            ✕
           </button>
         </header>
         <nav class="ss-groups">

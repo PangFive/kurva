@@ -193,11 +193,53 @@ export const LAYER_DEFS: readonly LayerDef[] = [
   },
 ];
 
+export type StudySource = 'coinglass' | 'deepcharts' | 'mmt' | 'derivativesmonkey' | 'muara';
+
+export const STUDY_SOURCE_LABELS: Record<StudySource, { short: string; full: string }> = {
+  coinglass: { short: 'CoinGlass', full: 'CoinGlass Legend' },
+  deepcharts: { short: 'DeepCharts', full: 'DeepCharts (live WS + CoinGlass large-trades history)' },
+  mmt: { short: 'MMT', full: 'MMT (Market Monkey Terminal)' },
+  derivativesmonkey: { short: 'GEX', full: 'GEX (Derive & Deribit Options)' },
+  muara: { short: 'Muara', full: 'Muara Native Rust Engine' },
+};
+
+export const COINGLASS_STUDY_IDS: ReadonlySet<string> = new Set([
+  // Heatmaps (2)
+  'liqheat', 'bookheat',
+  // Order Flow (22)
+  'taker', 'takerqty', 'takercount', 'futcvd', 'spotcvd',
+  'aggfuttaker', 'aggspottaker', 'aggfutvol', 'aggspotvol',
+  'obdepth', 'obdepthdelta', 'obdepthratio',
+  'aggspotdepth', 'aggspotdepthdelta', 'aggspotdepthratio',
+  'aggfutdepth', 'aggfutdepthdelta', 'aggfutdepthratio',
+  'whale1', 'whale2', 'whale3', 'whale4',
+  // Open Interest (7)
+  'oidelta', 'oium', 'oicm', 'oiagg', 'cmebtcoi', 'cmeethoi', 'oimc',
+  // Funding Rate (3)
+  'funding', 'pfr', 'avgfr',
+  // Long/Short Ratio (6)
+  'ls', 'lsacc', 'lstoppos', 'lstopacc', 'netlong', 'netshort',
+  // Liquidations (4)
+  'liq', 'liqcoin', 'liqum', 'liqcm',
+  // Market (9)
+  'fng', 'premium', 'futspot', 'indexprice', 'basis', 'marketcap', 'premiumidx', 'marginrate', 'grayscaleoi',
+]);
+
+export function studySourceOf(rawId: string): StudySource {
+  const id = (rawId.split(':')[0] ?? rawId).trim();
+  if (COINGLASS_STUDY_IDS.has(id)) return 'coinglass';
+  if (id === 'bigtraders') return 'deepcharts';
+  if (id === 'volbubbles') return 'mmt';
+  if (id === 'gex') return 'derivativesmonkey';
+  return 'muara';
+}
+
 export interface Entry extends Described {
   id: string;
   short: string;
   /** Where it draws, as the picker says it. */
   where: string;
+  source: StudySource;
   def?: StudyDefinition;
   layer?: LayerDef;
 }
@@ -207,20 +249,21 @@ export function entries(defs: readonly StudyDefinition[]): Entry[] {
   return [
     ...defs.map((def): Entry => {
       const own = STUDIES[def.kind] ?? { name: def.short, about: '', category: 'Built in' as const, keywords: '' };
-      return { ...own, id: def.kind, short: def.short, where: def.group === 'price' ? 'on price' : 'own pane', def };
+      return { ...own, id: def.kind, short: def.short, where: def.group === 'price' ? 'on price' : 'own pane', source: studySourceOf(def.kind), def };
     }),
-    ...LAYER_DEFS.map((layer): Entry => ({ ...layer, where: 'on price', layer })),
+    ...LAYER_DEFS.map((layer): Entry => ({ ...layer, where: 'on price', source: 'muara', layer })),
   ];
 }
 
 /** The search: everything typed must appear, the closest matches first. */
-export function searchEntries<T extends Pick<Entry, 'id' | 'name' | 'short' | 'keywords' | 'category'>>(list: readonly T[], query: string): T[] {
+export function searchEntries<T extends Pick<Entry, 'id' | 'name' | 'short' | 'keywords' | 'category'> & { source?: StudySource }>(list: readonly T[], query: string): T[] {
   const q = query.trim().toLowerCase();
   if (!q) return [...list];
   const words = q.split(/\s+/);
   const rank = (e: T): number => {
     const [short, name] = [e.short.toLowerCase(), e.name.toLowerCase()];
-    const text = `${name} ${short} ${e.id} ${e.keywords} ${e.category.toLowerCase()}`;
+    const src = e.source ? `${e.source} ${STUDY_SOURCE_LABELS[e.source].short.toLowerCase()} ${STUDY_SOURCE_LABELS[e.source].full.toLowerCase()}` : '';
+    const text = `${name} ${short} ${e.id} ${e.keywords} ${e.category.toLowerCase()} ${src}`;
     if (!words.every((w) => text.includes(w))) return -1;
     if (short === q || e.id === q) return 0;
     if (short.startsWith(q) || name.startsWith(q)) return 1;
@@ -282,8 +325,34 @@ export const studyTitle = (id: string): string => {
 /** What the picker writes for one on the chart: its parameters, or nothing where they would not say which. */
 export function instanceLabel(id: string): string {
   const [kind, ...params] = id.split(':');
-  // A script's settings run to a score of numbers that say nothing read in a row.
-  return params.length === 0 || kind!.startsWith('fx-') || ['vwap', 'vwaplevels', 'oi', 'vpvr', 'volumedelta', 'cvd'].includes(kind!) ? 'On chart' : params.join(' ');
+  // Multi-parameter studies and scripts run to too many numbers to list inline in the row.
+  if (
+    params.length === 0 ||
+    params.length > 3 ||
+    kind!.startsWith('fx-') ||
+    [
+      'vwap',
+      'vwaplevels',
+      'oi',
+      'vpvr',
+      'volumedelta',
+      'cvd',
+      'sessiontpo',
+      'gex',
+      'bookheat',
+      'liqheat',
+      'bigtraders',
+      'volbubbles',
+      'footprint',
+      'keylevels',
+      'rangefilter',
+      'orderblocks',
+      'fvg',
+    ].includes(kind!)
+  )
+    return 'On chart';
+  if (kind === 'vol') return params[0] && Number(params[0]) > 0 ? `MA ${params[0]}` : 'On chart';
+  return params.join(' ');
 }
 
 // ---------------------------------------------------------------- inputs

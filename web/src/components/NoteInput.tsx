@@ -26,7 +26,7 @@ export function NoteInput(props: { initial?: string; onSave(label: string): void
         }}
       >
         <header>
-          <span class="title caps">{tl('Note')}</span>
+          <span class="title">{tl('Note')}</span>
         </header>
         <input
           ref={input}

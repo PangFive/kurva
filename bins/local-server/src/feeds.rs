@@ -12,6 +12,7 @@ use sha1::Sha1;
 use tokio::sync::Mutex;
 
 const CACHE_SHORT_MS: i64 = 15_000;
+const CACHE_BOOK_LIVE_MS: i64 = 4_000;
 /// The most answers held at once, the oldest let go first past it: each is a parsed page,
 /// a footprint's tens of megabytes, and every paged or timed request has a key of its own.
 const CACHE_MOST: usize = 256;
@@ -616,7 +617,7 @@ impl FeedClient {
         let now = now_ms();
         let g = self.cache.lock().await;
         g.get(key)
-            .filter(|c| now - c.at < CACHE_SHORT_MS)
+            .filter(|c| now - c.at < c.keep)
             .map(|c| c.val.clone())
     }
 
@@ -1061,7 +1062,7 @@ impl FeedClient {
     pub async fn liquidity_heatmap(&self, q: FeedObHeatQuery) -> Value {
         let sym = q.symbol.unwrap_or_else(|| "BTCUSDT".into()).to_uppercase();
         let iv_raw = q.interval.unwrap_or_else(|| "1h".into());
-        let limit = q.limit.unwrap_or(240).clamp(30, 900);
+        let limit = q.limit.unwrap_or(240).clamp(2, 900);
         let unit = q.unit.unwrap_or_else(|| "coin".into()).to_lowercase();
         let mode = q.mode.unwrap_or_else(|| "single".into()).to_lowercase();
         let end_sec = q.end.filter(|v| *v > 0).map(|v| if v > 10_000_000_000 { v / 1000 } else { v });
@@ -1174,7 +1175,8 @@ impl FeedClient {
             "unit": unit,
             "cols": cols,
         });
-        self.set_cached(key, res.clone()).await;
+        let keep = if end_sec.is_none() { CACHE_BOOK_LIVE_MS } else { CACHE_SHORT_MS };
+        self.set_cached_for(key, res.clone(), keep).await;
         res
     }
 

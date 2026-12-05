@@ -198,10 +198,10 @@ export function Help(props: { onClose(): void }) {
         }}
       >
         <header>
-          <span class="title caps">{tl('Keyboard & mouse')}</span>
+          <span class="title">{tl('Keyboard & mouse')}</span>
           <input ref={input} class="q" placeholder={tl('Find a shortcut: undo, magnet, alert…')} value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
-          <button class="x" onClick={() => props.onClose()}>
-            {tl('esc ✕')}
+          <button class="x isd-x" aria-label={tl('Close')} onClick={() => props.onClose()}>
+            ✕
           </button>
         </header>
         <nav class="hk-sections" aria-label={tl('Sections')}>

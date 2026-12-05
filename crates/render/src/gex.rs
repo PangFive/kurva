@@ -56,7 +56,7 @@ pub fn label_rows(ys: &[f32], gap: f32) -> Vec<f32> {
     out
 }
 
-pub fn paint(f: &mut Frame, view: &View<'_>, lines: &[MergedGexLine]) -> Vec<(f64, Color)> {
+pub fn paint(f: &mut Frame, view: &View<'_>, lines: &[MergedGexLine], avoid: &[Rect]) -> Vec<(f64, Color)> {
     let plot = view.plot;
     let shown: Vec<&MergedGexLine> = lines
         .iter()
@@ -79,12 +79,22 @@ pub fn paint(f: &mut Frame, view: &View<'_>, lines: &[MergedGexLine]) -> Vec<(f6
         tags.push((l.price, base));
     }
     let rows = label_rows(&ys, view.font + 5.0);
+    let half_h = view.font * 0.5 + 3.0;
     for ((l, _), y) in shown.iter().zip(&ys).zip(rows) {
         if y > plot.bottom() || l.label.is_empty() {
             continue;
         }
+        let mut right_x = plot.right() - 8.0;
+        for r in avoid {
+            if y >= r.y - half_h && y <= r.bottom() + half_h {
+                right_x = right_x.min(r.x - 6.0);
+            }
+        }
+        if right_x <= plot.x + 24.0 {
+            continue;
+        }
         let col = view.color_for(l.kind);
-        f.text(plot.right() - 8.0, y, l.label.clone(), col, Align::Right, Baseline::Middle, view.font, Some(PILL), Some(plot));
+        f.text(right_x, y, l.label.clone(), col, Align::Right, Baseline::Middle, view.font, Some(PILL), Some(plot));
     }
     tags
 }
@@ -153,7 +163,7 @@ mod tests {
             colors: [custom_call, PUT, FLIP],
             line_width: 3.0,
         };
-        let tags = paint(&mut f, &view, &merged);
+        let tags = paint(&mut f, &view, &merged, &[]);
         assert_eq!(tags.len(), 3);
         assert_eq!(f.texts.len(), 3);
         assert!(f.texts.iter().any(|t| t.text.contains("FLIP") && !t.text.contains("60000") && t.color == FLIP));
@@ -164,5 +174,27 @@ mod tests {
         let min_y = flip_ys.iter().copied().fold(f32::MAX, f32::min);
         let max_y = flip_ys.iter().copied().fold(f32::MIN, f32::max);
         assert!((max_y - min_y - 3.0).abs() < 0.01, "expected 3px flip line height, got {}", max_y - min_y);
+    }
+
+    #[test]
+    fn labels_step_left_of_overlapping_wall_pills() {
+        let (_, items) = parse_payload("spot=60000|put,2,58000,Deribit,1");
+        let merged = muara_core::gex::merge_gex_levels(&items, true, true);
+        let mut f = Frame::default();
+        f.begin(400.0, 300.0, 1.0, Color::hex(0));
+        let y = |p: f64| 150.0 - ((p - 60000.0) / 50.0) as f32;
+        let fmt = |p: f64| muara_core::format::plain(p);
+        let view = View {
+            plot: Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 },
+            y: &y,
+            font: 11.0,
+            format: &fmt,
+            colors: [CALL, PUT, FLIP],
+            line_width: 1.0,
+        };
+        let wall_box = Rect { x: 280.0, y: 181.0, w: 116.0, h: 18.0 };
+        paint(&mut f, &view, &merged, &[wall_box]);
+        assert_eq!(f.texts.len(), 1);
+        assert!((f.texts[0].x - (wall_box.x - 6.0)).abs() < 0.01, "expected GEX label left of wall box, got {}", f.texts[0].x);
     }
 }

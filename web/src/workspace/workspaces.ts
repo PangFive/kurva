@@ -12,7 +12,7 @@
  * a line on BTCUSDT here is not on BTCUSDT there. A template can carry its
  * drawings; opening it copies them into the new workspace.
  */
-import { createSignal } from 'solid-js';
+import { batch, createSignal } from 'solid-js';
 import { unwrap } from 'solid-js/store';
 import { api, type ChartKind } from '../lib/api';
 import { dropPref, readJson, writePref } from '../lib/prefs';
@@ -134,6 +134,24 @@ function putAway(): void {
   writePref(docKey(activeWorkspace()), JSON.stringify(unwrap(doc)));
 }
 
+const panelDisposers = new Set<(panelId: string) => void>();
+
+/** Registers a cleanup hook run once a panel is no longer present in any open workspace. */
+export function onPanelClosed(fn: (panelId: string) => void): () => void {
+  panelDisposers.add(fn);
+  return () => panelDisposers.delete(fn);
+}
+
+/** True while `panelId` belongs to the active workspace or any background open workspace tab. */
+export function isPanelInOpenWorkspaces(panelId: string): boolean {
+  if (panelId in doc.panels) return true;
+  for (const tab of tabsState().tabs) {
+    const saved = readJson(docKey(tab.id)) as Partial<WorkspaceDoc> | null;
+    if (saved?.panels && panelId in saved.panels) return true;
+  }
+  return false;
+}
+
 export function switchWorkspace(id: string): void {
   const s = tabsState();
   if (id === s.active) return;
@@ -144,11 +162,13 @@ export function switchWorkspace(id: string): void {
     return;
   }
   putAway();
-  // The drawings the charts ask for next are this workspace's.
-  setWorkspaceScope(id);
-  take(next, tab.name);
-  dropPref(docKey(id));
-  setTabs({ ...s, active: id });
+  batch(() => {
+    // The drawings the charts ask for next are this workspace's.
+    setWorkspaceScope(id);
+    setTabs({ ...s, active: id });
+    take(next, tab.name);
+    dropPref(docKey(id));
+  });
 }
 
 /** Opens `layout` as a new workspace called `name`, its drawings copied in first. */
@@ -157,9 +177,11 @@ async function open(layout: Layout, name: string, drawings: readonly KeptDrawing
   if (drawings.length > 0) await plant(drawings, id);
   const s = tabsState();
   putAway();
-  setWorkspaceScope(id);
-  take(fresh(layout), name.slice(0, NAME_MAX));
-  setTabs({ active: id, tabs: [...s.tabs, { id, name: name.slice(0, NAME_MAX) }] });
+  batch(() => {
+    setWorkspaceScope(id);
+    setTabs({ active: id, tabs: [...s.tabs, { id, name: name.slice(0, NAME_MAX) }] });
+    take(fresh(layout), name.slice(0, NAME_MAX));
+  });
 }
 
 export function renameWorkspace(id: string, name: string): void {
@@ -176,12 +198,18 @@ export async function closeWorkspace(id: string): Promise<void> {
   if (s.tabs.length <= 1) return;
   const at = s.tabs.findIndex((t) => t.id === id);
   if (at < 0) return;
-  if (id === s.active) switchWorkspace(s.tabs[at + 1]?.id ?? s.tabs[at - 1]!.id);
-  const gone = validate(readJson(docKey(id)));
+  const closingActive = id === s.active;
+  const gone = closingActive ? current() : validate(readJson(docKey(id)));
+  if (closingActive) switchWorkspace(s.tabs[at + 1]?.id ?? s.tabs[at - 1]!.id);
   dropPref(docKey(id));
   const left = tabsState();
   setTabs({ ...left, tabs: left.tabs.filter((t) => t.id !== id) });
   if (gone) {
+    for (const pid of Object.keys(gone.panels)) {
+      if (!isPanelInOpenWorkspaces(pid)) {
+        for (const dispose of panelDisposers) dispose(pid);
+      }
+    }
     for (const market of chartMarkets(gone)) {
       for (const chart of ['candles', 'tpo'] as const) await api.clearDrawings(market, '', chart, id).catch(() => undefined);
     }
@@ -292,7 +320,7 @@ interface BuiltIn {
   footprint?: boolean;
   volume?: boolean;
   /** Optional custom panel arrangement instead of the default watchlist+flow+liquidations sidebar. */
-  sidebar?: 'dom-watchlist';
+  sidebar?: 'dom-watchlist' | 'why-compare';
   look: Look;
 }
 
@@ -310,6 +338,16 @@ const BUILT_IN: readonly BuiltIn[] = [
     legendShut: true,
     sidebar: 'dom-watchlist',
     look: { heat: ['book'], bubbles: true, profile: true },
+  },
+  {
+    id: 'why_compare',
+    name: 'WHY Compare',
+    shows: ['Session TPO Profile', 'GEX Levels', 'Liquidity Heatmap', 'Big traders', 'CVD', 'Compare Chart (SOL)'],
+    studies: 'sessiontpo:0:25:100:100:70:0:0:1:0:2:0:20:0:0:1:1:100:1,gex:3:2:3:7:0:1:0:0,bookheat:0:100:7:1:1:3:21:0:0:0:0:0:1:1:1:0,bigtraders:0:20:0:0:0:0:2.5:0.2:2:10:40:1:1:0:0:0:2:40:10:0:0:3:2:0:6:0,volbubbles:1:25:20:0.35:0.5:2:20:1:0:0,cvd:0:0:0',
+    hidden: 'ribbon,volume,liquidations,volbubbles:1:25:20:0.35:0.5:2:20:1:0:0:0',
+    legendShut: true,
+    sidebar: 'why-compare',
+    look: { heat: ['book'], bubbles: true, profile: true, subs: ['line'] },
   },
   { id: 'order_flow', name: 'Order flow', shows: ['Liquidity Heatmap', 'Footprint', 'Volume', 'CVD', 'Taker Buy/Sell Volume (USD)'], studies: 'bookheat,cvd,taker', footprint: true, volume: true, look: { heat: ['book'], volume: true, subs: ['line', 'hist'] } },
   { id: 'liquidation', name: 'Liquidation hunt', shows: ['Liquidation Heatmap', 'Pair Liquidations', 'Open Interest', 'Funding Rate'], studies: 'liqheat,liq,oi,funding', look: { heat: ['liq'], subs: ['hist', 'area', 'line'] } },
@@ -349,6 +387,31 @@ function builtinLayout(id: string): Layout {
     return {
       root: { kind: 'split', id: uid('split'), dir: 'row', sizes: [0.8, 0.2], children: [tabsFor(chart), sideTabs] },
       panels: Object.fromEntries([chart, watchlist, dom].map((p) => [p.id, p])),
+      links,
+      sync: { symbol: false, interval: false, crosshair: false, time: false },
+    };
+  }
+  if (b.sidebar === 'why-compare') {
+    chart.removed = 'ribbon,volume,liquidations';
+    chart.heatScale = 5;
+    const at = { link: 'green' as const, market: chart.market, timeframe: chart.timeframe };
+    const watchlist = newPanel('watchlist', at);
+    const dom = { ...newPanel('dom', at), unit: 'usd' as const };
+    const sideTabs = tabsFor(watchlist, dom);
+    sideTabs.active = watchlist.id;
+    const compareChart: ChartPanelState = {
+      ...(newPanel('chart', { link: null, market: 'binance-perp:SOLUSDT', timeframe: '5m' }) as ChartPanelState),
+      studies: 'bigtraders:0:200:0:0:0:0:2.5:0.2:2:10:40:1:1:0:0:0:2:40:10:0:0:4:500:0:500:0,gex:3:2:3:7:0:1:0:0',
+      hidden: 'ribbon,ema200,volume,liquidations',
+      removed: 'ribbon,volume,liquidations',
+      legendShut: false,
+      heatScale: 5,
+    };
+    const links = Object.fromEntries(LINK_COLORS.map((c) => [c, c === 'green' ? { market: at.market, timeframe: at.timeframe } : { market: DEFAULT_MARKET, timeframe: DEFAULT_TIMEFRAME }])) as Record<LinkColor, LinkState>;
+    const rightCol: LayoutNode = { kind: 'split', id: uid('split'), dir: 'column', sizes: [0.5, 0.5], children: [sideTabs, tabsFor(compareChart)] };
+    return {
+      root: { kind: 'split', id: uid('split'), dir: 'row', sizes: [0.76, 0.24], children: [tabsFor(chart), rightCol] },
+      panels: Object.fromEntries([chart, watchlist, dom, compareChart].map((p) => [p.id, p])),
       links,
       sync: { symbol: false, interval: false, crosshair: false, time: false },
     };

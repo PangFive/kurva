@@ -16,13 +16,14 @@ import { community, communityError, formulaDefinition, formulas, isFormulaKind, 
 import { Icon } from '../lib/icons';
 import { session } from '../lib/owner';
 import { readPref, writePref } from '../lib/prefs';
-import { anotherId, CATEGORIES, entries, instanceLabel, savedDefault, searchEntries, startingStyles, startingValues, studyId, type Entry } from '../lib/study-schema';
+import { anotherId, CATEGORIES, entries, instanceLabel, savedDefault, searchEntries, startingStyles, startingValues, studyId, STUDY_SOURCE_LABELS, type Entry, type StudySource } from '../lib/study-schema';
 import { BUILT_IN, builtIn } from '../lib/formula-sources';
 import { splitList, withLayer, type StudyStyles } from '../lib/study-style';
 import { toast } from '../lib/toasts';
 import type { ChartPanelState } from '../workspace/model';
 import { doc, patchPanel } from '../workspace/store';
 import { tl, tlf } from '../lib/i18n';
+import './indicator-dialog.css';
 
 /** What the engine keeps of a chart's list (`parse_studies`). */
 const MOST_STUDIES = 12;
@@ -33,7 +34,8 @@ const TABS: readonly { id: Tab; label: string }[] = [
   { id: 'community', label: 'Community' },
   { id: 'mine', label: 'My scripts' },
 ];
-type S3Cat = 'all' | 'templates' | 'favorite' | 'on_chart' | 'heatmaps' | 'order_flow' | 'oi' | 'funding' | 'ls' | 'liq' | 'market' | 'technical';
+type S3SourceCat = 'src_coinglass' | 'src_deepcharts' | 'src_mmt' | 'src_gex' | 'src_muara';
+type S3Cat = 'all' | 'templates' | 'favorite' | 'on_chart' | 'heatmaps' | 'order_flow' | 'oi' | 'funding' | 'ls' | 'liq' | 'market' | 'technical' | S3SourceCat;
 const S3_CATS: readonly { id: S3Cat; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'templates', label: 'Popular templates' },
@@ -48,8 +50,17 @@ const S3_CATS: readonly { id: S3Cat; label: string }[] = [
   { id: 'market', label: 'Market' },
   { id: 'technical', label: 'Technical' },
 ];
+const SOURCE_CATS: readonly { id: S3SourceCat; label: string; source: StudySource }[] = [
+  { id: 'src_coinglass', label: 'CoinGlass Legend', source: 'coinglass' },
+  { id: 'src_deepcharts', label: 'DeepCharts', source: 'deepcharts' },
+  { id: 'src_mmt', label: 'MMT', source: 'mmt' },
+  { id: 'src_gex', label: 'GEX', source: 'derivativesmonkey' },
+  { id: 'src_muara', label: 'Muara Native', source: 'muara' },
+];
+const sourceOfCat = (c: S3Cat): StudySource | undefined => SOURCE_CATS.find((s) => s.id === c)?.source;
 const POPULAR_TEMPLATES: readonly { id: string; name: string; desc: string; studies: string; footprint?: boolean }[] = [
   { id: 'whyorderflow', name: 'WHY Order Flow', desc: 'Session TPO + GEX Levels + Liquidity Heatmap + Big traders', studies: 'sessiontpo:0:23:100:100:70:0:0:1:0:2:0:20:0:0:1:1:100:1,gex:3:2:3:7:0:1:0:0,bookheat:0:100:7:1:1:3:21:0:0:0:0:0:1:1:1:0,bigtraders:0:25:0:0:0:0:2.5:0.2:2:10:40:1:1:0:0:0:2:40:10:0:0:3:2:0:6:0' },
+  { id: 'whycompare', name: 'WHY Compare', desc: 'Session TPO + GEX Levels + Liquidity Heatmap + Big traders (20) + CVD', studies: 'sessiontpo:0:25:100:100:70:0:0:1:0:2:0:20:0:0:1:1:100:1,gex:3:2:3:7:0:1:0:0,bookheat:0:100:7:1:1:3:21:0:0:0:0:0:1:1:1:0,bigtraders:0:20:0:0:0:0:2.5:0.2:2:10:40:1:1:0:0:0:2:40:10:0:0:3:2:0:6:0,volbubbles:1:25:20:0.35:0.5:2:20:1:0:0,cvd:0:0:0' },
   { id: 'orderflow', name: 'Order flow', desc: 'Footprint + Net Taker Flow + Aggregated CVD', studies: 'flow,futcvd,spotcvd', footprint: true },
   { id: 'liqhunt', name: 'Liquidation hunt', desc: 'Liquidation Heatmap + Liquidations History + GEX', studies: 'liqheat,liq,gex' },
   { id: 'derivs', name: 'Derivatives sentiment', desc: 'Funding Rate + Long/Short Ratio + Aggregated OI', studies: 'funding,ls,oi' },
@@ -100,7 +111,7 @@ export function IndicatorPicker(props: { panel: ChartPanelState; onClose(): void
   const removed = () => splitList(props.panel.removed);
   const on = (kind: string) => active().filter((id) => id.split(':')[0] === kind);
   /** Muara's own scripts, listed and starred as the indicators they sit beside: no author's mark, nothing to copy. */
-  const ours = Object.entries(BUILT_IN).map(([id, b]): Listed => ({ id: `fx-${id}`, name: b.name, short: b.name, category: 'Flow and positioning', keywords: b.keywords, about: b.about, where: b.where, def: { kind: `fx-${id}`, short: b.name, group: 'formula', params: [] } }));
+  const ours = Object.entries(BUILT_IN).map(([id, b]): Listed => ({ id: `fx-${id}`, name: b.name, short: b.name, category: 'Flow and positioning', keywords: b.keywords, about: b.about, where: b.where, source: 'muara', def: { kind: `fx-${id}`, short: b.name, group: 'formula', params: [] } }));
   const builtins = createMemo(() => [...(defs.state === 'ready' ? entries(defs()!) : []).filter((e) => !(props.panel.tpo && e.layer?.candles)), ...(defs.state === 'ready' ? ours : [])]);
   /** The reader's own scripts: added as any indicator is, with the settings they write. */
   const mine = createMemo(() =>
@@ -120,6 +131,7 @@ export function IndicatorPicker(props: { panel: ChartPanelState; onClose(): void
         keywords: 'frost script custom own formula code mine',
         about,
         where: f.removed ? 'removed' : '',
+        source: 'muara',
         def: f.removed ? undefined : { kind, short: f.name, group: 'price', params: [] },
         tag: f.removed ? undefined : f.public ? 'public' : 'private',
       };
@@ -131,7 +143,7 @@ export function IndicatorPicker(props: { panel: ChartPanelState; onClose(): void
     (community() ?? []).map((s): Listed => {
       const kind = `fx-${s.id}`;
       const about = `@${s.username}: ${s.about.replace(/\s+/g, ' ')}${s.more ? '…' : ''}`;
-      return { id: kind, name: s.name, short: s.name, category: 'Frost Script', keywords: `${s.username} @${s.username} frost script community ${s.about}`, about, where: '', def: { kind, short: s.name, group: 'price', params: [] }, by: s.username };
+      return { id: kind, name: s.name, short: s.name, category: 'Frost Script', keywords: `${s.username} @${s.username} frost script community ${s.about}`, about, where: '', source: 'muara', def: { kind, short: s.name, group: 'price', params: [] }, by: s.username };
     }),
   );
   const write = (id?: string) => {
@@ -285,10 +297,15 @@ export function IndicatorPicker(props: { panel: ChartPanelState; onClose(): void
           <span class="ishort">{e.short}</span>
         </Show>
         <span class="spacer" />
+        <Show when={!e.by && !e.tag}>
+          <span class={`itag isrc src-${e.source}`} data-tip={`Source: ${STUDY_SOURCE_LABELS[e.source].full}`}>
+            {STUDY_SOURCE_LABELS[e.source].short}
+          </span>
+        </Show>
         <span class="itag">{tl(e.layer || e.def?.group === 'price' ? 'Main chart' : 'Sub-pane')}</span>
-        {/* A script the moderator removed says so, on the chart or not. */}
-        <Show when={!shown() || e.where === 'removed'}>
-          <span class="where">{e.layer && !removed().includes(e.id) ? tl('hidden') : e.where}</span>
+        {/* A script the moderator removed, or a built-in layer hidden from this chart. */}
+        <Show when={e.where === 'removed' || (e.layer && !shown() && !removed().includes(e.id))}>
+          <span class="where">{e.where === 'removed' ? tl('removed') : tl('hidden')}</span>
         </Show>
         <Show
           when={e.layer}
@@ -401,10 +418,13 @@ export function IndicatorPicker(props: { panel: ChartPanelState; onClose(): void
   );
 
   return (
-    <div class="backdrop" onPointerDown={() => props.onClose()}>
+    <div class="isd-backdrop" onPointerDown={() => props.onClose()}>
       <div
-        class="dialog medium picker"
+        class="isd isd-picker dialog picker"
+        role="dialog"
+        aria-label={tl('Indicators')}
         onPointerDown={(e) => e.stopPropagation()}
+        onWheel={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
             e.stopPropagation();
@@ -418,34 +438,11 @@ export function IndicatorPicker(props: { panel: ChartPanelState; onClose(): void
           }
         }}
       >
-        <header>
-          <span class="title caps" style={{ 'margin-right': '10px', 'white-space': 'nowrap' }}>
-            {tl('Indicators')} · {tl('On the chart')} {active().length}
-          </span>
-          <Icon name="search" size={12} />
-          <input ref={input} class="q" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} placeholder={tl('Search indicators')} aria-label={tl('Search indicators')} />
-          <button class="x" onClick={() => props.onClose()}>
-            {tl('esc ✕')}
-          </button>
-        </header>
-        <nav class="ind-tabs" role="tablist" aria-label={tl('Which indicators')}>
-          <For each={TABS}>
-            {(t) => (
-              <button role="tab" aria-selected={tab() === t.id} classList={{ on: tab() === t.id }} onClick={() => choose(t.id)}>
-                <Show when={t.id !== 'built-in'}>
-                  <Icon name="ice" size={11} />
-                </Show>
-                {tl(t.label)}
-                <Show when={q()}>
-                  <span class="n">{found()[t.id].length}</span>
-                </Show>
-              </button>
-            )}
-          </For>
-        </nav>
-        <div class="set" style={{ flex: '1 1 auto', 'min-height': 0, display: 'flex' }}>
-          <Show when={tab() === 'built-in'}>
-            <nav class="set-nav" style={{ 'min-width': '158px', 'overflow-y': 'auto' }}>
+        <aside class="isd-side">
+          <div class="isd-title">{tl('Indicators')}</div>
+          <div class="isd-place">{tl('On the chart')} · {active().length}</div>
+          <nav class="isd-nav set-nav">
+            <Show when={tab() === 'built-in'}>
               <For each={S3_CATS}>
                 {(c) => {
                   const cnt = () => {
@@ -463,11 +460,51 @@ export function IndicatorPicker(props: { panel: ChartPanelState; onClose(): void
                   );
                 }}
               </For>
-            </nav>
-          </Show>
-          <div class="list" ref={list} role="listbox" style={{ flex: '1 1 auto' }}>
+              <div class="set-nav-cap">{tl('By source')}</div>
+              <For each={SOURCE_CATS}>
+                {(c) => (
+                  <button classList={{ on: cat() === c.id }} onClick={() => setCat(c.id)}>
+                    <span>{tl(c.label)}</span>
+                    <span class="dim" style={{ 'margin-left': 'auto', 'font-size': '11px' }}>{builtins().filter((e) => e.source === c.source).length}</span>
+                  </button>
+                )}
+              </For>
+            </Show>
+            <Show when={tab() !== 'built-in'}>
+              <button class="on" onClick={() => choose('built-in')}>
+                <span>← {tl('Built-in')}</span>
+              </button>
+            </Show>
+          </nav>
+        </aside>
+        <section class="isd-main">
+          <header class="isd-picker-head">
+            <div class="isd-search-wrap">
+              <Icon name="search" size={13} />
+              <input ref={input} class="isd-search q" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} placeholder={tl('Search indicators')} aria-label={tl('Search indicators')} />
+            </div>
+            <button class="isd-x" aria-label={tl('Close')} onClick={() => props.onClose()}>
+              ✕
+            </button>
+          </header>
+          <nav class="ind-tabs" role="tablist" aria-label={tl('Which indicators')}>
+            <For each={TABS}>
+              {(t) => (
+                <button role="tab" aria-selected={tab() === t.id} classList={{ on: tab() === t.id }} onClick={() => choose(t.id)}>
+                  <Show when={t.id !== 'built-in'}>
+                    <Icon name="ice" size={11} />
+                  </Show>
+                  {tl(t.label)}
+                  <Show when={q()}>
+                    <span class="n">{found()[t.id].length}</span>
+                  </Show>
+                </button>
+              )}
+            </For>
+          </nav>
+          <div class="list" ref={list} role="listbox">
             <Show when={tab() === 'built-in' && cat() === 'templates' && !q()}>
-              <div class="themes" style={{ padding: '10px' }}>
+              <div class="themes" style={{ padding: '14px 20px' }}>
                 <For each={POPULAR_TEMPLATES}>
                   {(tpl) => (
                     <button
@@ -492,14 +529,18 @@ export function IndicatorPicker(props: { panel: ChartPanelState; onClose(): void
                 <Show when={flat().length > 0 || (!q() && tab() === 'built-in')} fallback={<Empty />}>
                   <For each={sections()}>
                     {(section, s) => {
-                      const items = () =>
-                        tab() !== 'built-in' || q() || cat() === 'all'
+                      const items = () => {
+                        const src = sourceOfCat(cat());
+                        return tab() !== 'built-in' || q() || cat() === 'all'
                           ? section.items
                           : cat() === 'favorite'
                             ? section.items.filter((e) => favourites().includes(e.id))
                             : cat() === 'on_chart'
                               ? section.items.filter((e) => (e.layer ? !hidden().includes(e.id) : on(e.id).length > 0))
-                              : section.items.filter((e) => s3CategoryOf(e) === cat());
+                              : src
+                                ? section.items.filter((e) => e.source === src)
+                                : section.items.filter((e) => s3CategoryOf(e) === cat());
+                      };
                       return (
                         <Show when={items().length > 0}>
                           <Show when={tl(section.title)}>
@@ -516,13 +557,13 @@ export function IndicatorPicker(props: { panel: ChartPanelState; onClose(): void
               </Show>
             </Show>
           </div>
-        </div>
-        <footer class="ind-about">
-          <span>{current()?.about ?? blurb()}</span>
-          <button class="dbtn fx-write" data-tip="An indicator of your own, in a few lines of Frost Script" onClick={() => write()}>
-            <Icon name="ice" size={12} /> {tl('New Frost Script')}
-          </button>
-        </footer>
+          <footer class="ind-about">
+            <span class="ind-about-text">{current() ? (!current()!.by && !current()!.tag ? `[${STUDY_SOURCE_LABELS[current()!.source].full}] · ${current()!.about}` : current()!.about) : blurb()}</span>
+            <button class="fx-write" data-tip="An indicator of your own, in a few lines of Frost Script" onClick={() => write()}>
+              <Icon name="ice" size={12} /> {tl('New Frost Script')}
+            </button>
+          </footer>
+        </section>
       </div>
     </div>
   );

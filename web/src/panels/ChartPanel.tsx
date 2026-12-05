@@ -20,7 +20,7 @@ import { before, DrawingHistory, type DrawingChange, type DrawingRef, type Step 
 import { captureChart } from '../lib/capture';
 import { demoRate, forceFlatRenderer } from '../lib/demo';
 import { flowMarks, watchFlowMarks } from '../lib/flow-marks';
-import { watchBigTrades } from '../lib/big-trades-feed';
+import { watchBigTrades, type BigTradesWatch } from '../lib/big-trades-feed';
 import { fetchFootprint, flatten, foldMinutes, fromHours, recordedMarkets, SeenBars, type Levels, type Minute } from '../lib/footprint';
 import { formulaOf, formulaRuns } from '../lib/formulas';
 import { replayFootprint, REPLAY_SPEEDS, REPLAY_STEPS } from '../lib/replay';
@@ -49,6 +49,7 @@ import { TIMEFRAMES, tfLabel, tfMs, tfName } from '../lib/timeframes';
 import { tabsOf, TPO_SPLITS, tpoFits, type ChartPanelState } from '../workspace/model';
 import { canSplit, mergeLeft, mergeRight, splitProfile, toggleExpanded } from '../lib/tpo-edits';
 import { behindMaximized, doc, marketOf, maximized, patchPanel, setPanelMarket, setPanelTimeframe, setThemeValue, timeframeOf, toggleFavoriteTimeframe, toggleMaximized } from '../workspace/store';
+import { isPanelInOpenWorkspaces, onPanelClosed } from '../workspace/workspaces';
 import { tl, tlf } from '../lib/i18n';
 
 // Drawing settings load when a drawing is first selected: nobody needs them to see a chart.
@@ -202,6 +203,30 @@ function patternParts(p: ShownPattern): { kind: string; points: DrawingPoint[]; 
   ];
 }
 
+let cachedRecorded: Map<string, number> | null = null;
+let cachedKit: FpKit | null = null;
+const panelSnapshots = new Map<string, { status: ChartStatus; studies: StudyMeta[]; legend: Legend | null }>();
+const panelBigWatches = new Map<string, { market: string; sid: string; watch: BigTradesWatch }>();
+const panelFlowFeeds = new Map<string, FlowHistoryFeed>();
+const panelFpDrawn = new Map<string, string>();
+const panelFpHeld = new Map<string, { drawing: string; by?: number; held: Map<number, Levels>; bars: readonly Levels[] }>();
+const panelBubbleState = new Map<string, { key: string; held: Map<number, Levels> }>();
+
+export function disposePanel(panelId: string): void {
+  const bw = panelBigWatches.get(panelId);
+  if (bw) {
+    bw.watch.stop();
+    panelBigWatches.delete(panelId);
+  }
+  panelFlowFeeds.delete(panelId);
+  panelFpDrawn.delete(panelId);
+  panelFpHeld.delete(panelId);
+  panelBubbleState.delete(panelId);
+  panelSnapshots.delete(panelId);
+  releaseChart(panelId, false);
+}
+onPanelClosed(disposePanel);
+
 /**
  * The training view's chart: its markets alone, on one timeframe, candles
  * only, its drawings its own — and the account's positions laid over them,
@@ -305,9 +330,22 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   // The panel's canvases and engine slot outlive this mount: see holdChart.
   const chart = holdChart(id, {
     cursor: setCursor,
-    legend: setLegend,
-    studies: setStudies,
-    status: setStatus,
+    legend: (value) => {
+      setLegend(value);
+      const cur = panelSnapshots.get(id);
+      if (cur) cur.legend = value;
+    },
+    studies: (value) => {
+      setStudies(value);
+      const cur = panelSnapshots.get(id);
+      if (cur) cur.studies = value;
+    },
+    status: (value) => {
+      setStatus(value);
+      const cur = panelSnapshots.get(id);
+      if (cur) cur.status = value;
+      else panelSnapshots.set(id, { status: value, studies: untrack(studies), legend: untrack(legend) });
+    },
     event: (e) => onEvent(e),
     replay: (value) => {
       setReplayState(value);
@@ -318,6 +356,15 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     bars: (value) => live?.setBars(value),
   });
   const sid = chart.id;
+  const warmSlot = chart.created;
+  if (warmSlot) {
+    const snap = panelSnapshots.get(id);
+    if (snap) {
+      setStatus(snap.status);
+      setStudies(snap.studies);
+      setLegend(snap.legend);
+    }
+  }
   const price = () => {
     const p = lastPrice(id);
     return p && p.market === market() ? p : null;
@@ -339,40 +386,48 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   // The Big traders study's trades, taken in this browser while the study is on:
   // the market's live fills as they come, the feed's big trades before.
   const bigTradersOn = createMemo(() => !props.training && !isRatio(market()) && splitList(props.panel.studies).some((s) => s.split(':')[0] === 'bigtraders'));
-  /** How far back the study reads (History) and, where its input is the trades as they come, the minimum below which none need be sent. */
-  const bigTradersReach = createMemo(
-    () => {
-      const spec = splitList(props.panel.studies).find((s) => s.split(':')[0] === 'bigtraders');
-      const at = (spec ?? '').split(':');
-      const num = (i: number, fallback: number) => {
-        const v = Number(at[i]);
-        return at[i] !== undefined && at[i] !== '' && Number.isFinite(v) ? v : fallback;
-      };
-      // 1 hour, 4 hours, a day, a week, two weeks, a month; or Custom bars: that many of the chart's bars, a month at the most.
-      const month = 31 * 86_400_000;
-      const pick = Math.round(num(22, 0));
-      const span = pick === 6 ? Math.min(month, Math.max(1, Math.round(num(23, 500))) * tfMs(timeframe())) : ([3_600_000, 4 * 3_600_000, 86_400_000, 7 * 86_400_000, 14 * 86_400_000, month][pick] ?? 3_600_000);
-      // With orders as the input the engine joins rows of one millisecond first, so each row has to reach it.
-      const min = Math.round(num(1, 0)) === 0 ? Math.max(0, num(2, 30)) : 0;
-      return { span, min };
-    },
-    undefined,
-    { equals: (a, b) => a.span === b.span && a.min === b.min },
-  );
+  /** How far back the study reads (History). */
+  const bigTradersSpan = createMemo(() => {
+    const spec = splitList(props.panel.studies).find((s) => s.split(':')[0] === 'bigtraders');
+    const at = (spec ?? '').split(':');
+    const num = (i: number, fallback: number) => {
+      const v = Number(at[i]);
+      return at[i] !== undefined && at[i] !== '' && Number.isFinite(v) ? v : fallback;
+    };
+    // 1 hour, 4 hours, a day, a week, two weeks, a month; or Custom bars: that many of the chart's bars, a month at the most.
+    const month = 31 * 86_400_000;
+    const pick = Math.round(num(22, 0));
+    return pick === 6 ? Math.min(month, Math.max(1, Math.round(num(23, 500))) * tfMs(timeframe())) : ([3_600_000, 4 * 3_600_000, 86_400_000, 7 * 86_400_000, 14 * 86_400_000, month][pick] ?? 3_600_000);
+  });
   createEffect(() => {
-    // Afresh for each market and reach: what the last one heard goes with it.
+    const m = market();
+    const on = bigTradersOn();
+    const prev = panelBigWatches.get(id);
+    if (on && prev && prev.market === m && prev.sid === sid) {
+      prev.watch.setSpan(untrack(bigTradersSpan));
+      return;
+    }
+    if (prev) {
+      prev.watch.stop();
+      panelBigWatches.delete(id);
+    }
+    // Afresh only when market or study toggle changes: changing Filter min, History, or workspace tab keeps live fills intact.
     send({ t: 'bigTrades', id: sid, flat: new Float64Array() });
     send({ t: 'bigFills', id: sid, flat: new Float64Array(), fresh: true });
-    if (!bigTradersOn()) return;
+    if (!on) return;
     const watch = watchBigTrades(
-      market(),
+      m,
       {
         history: (flat) => send({ t: 'bigTrades', id: sid, flat }),
         fills: (flat, fresh) => send({ t: 'bigFills', id: sid, flat, fresh }),
       },
-      bigTradersReach(),
+      { span: untrack(bigTradersSpan), min: 0 },
     );
-    onCleanup(() => watch.stop());
+    panelBigWatches.set(id, { market: m, sid, watch });
+  });
+  createEffect(() => {
+    const span = bigTradersSpan();
+    panelBigWatches.get(id)?.watch.setSpan(span);
   });
   /** The row under the pointer, with the numbers that made it. */
   const hoveredCell = () => {
@@ -389,15 +444,16 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   // ---------------------------------------------------------------- footprint
   // Volume by price, in place of the candles. The server records nine markets
   // at a minute apiece; a chart of longer bars adds those minutes together.
-  const [recorded, setRecorded] = createSignal<Map<string, number>>(new Map());
+  const [recorded, setRecorded] = createSignal<Map<string, number>>(cachedRecorded ?? new Map());
   /** Whether the server's list is in: until it is, no market can be told for the browser to record. */
-  const [recordedRead, setRecordedRead] = createSignal(false);
+  const [recordedRead, setRecordedRead] = createSignal(cachedRecorded !== null);
   void recordedMarkets().then((m) => {
+    cachedRecorded = m;
     setRecorded(m);
     setRecordedRead(true);
   });
   /** The recorder, trade streams and minute book, once this chart has needed them. */
-  const [kit, setKit] = createSignal<FpKit | null>(null);
+  const [kit, setKit] = createSignal<FpKit | null>(cachedKit);
   /** The footprint comes from this browser's own recordings, not the server's. */
   const browserFootprint = () => !recorded().has(market()) && recorderSettings().on && recordable(market());
   /** Whether this market's footprint can be asked for at all. */
@@ -556,18 +612,25 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     const k = kit();
     const tick = marketTick();
     if (!bubblesFlow() || !browserFootprint() || !k || !(tick > 0)) {
-      send({ t: 'bubbleBins', id: sid, flat: new Float64Array(), bin: 0 });
+      if (!bubblesFlow() || !browserFootprint()) {
+        panelBubbleState.delete(id);
+        send({ t: 'bubbleBins', id: sid, flat: new Float64Array(), bin: 0 });
+      }
       return;
     }
     const market_ = market();
     const barMs = tfMs(timeframe());
     // 25 of the exchange's ticks a row, as the reference bins BTC at $2.5.
     const want = bubbleBinSetting() || 25 * tick;
+    const bKey = `${market_}|${barMs}|${want}`;
+    const cached = panelBubbleState.get(id);
+    const isWarmBubble = warmSlot && cached?.key === bKey && cached.held.size > 0;
     let alive = true;
     let busy = false;
     let again: boolean | null = null;
     /** The bars read so far, by time: after the first read only the bar under way and any after it are read again. */
-    let held = new Map<number, Levels>();
+    let held = isWarmBubble ? cached!.held : new Map<number, Levels>();
+    panelBubbleState.set(id, { key: bKey, held });
     const load = async (full: boolean) => {
       if (busy) return void (again = (again ?? false) || full);
       busy = true;
@@ -579,7 +642,10 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         const since = full || held.size === 0 ? from : Math.max(from, ...held.keys());
         const fp = await k.recordedFootprint(market_, barMs, since, { ticks: by, unit: 'coins' }, by).catch(() => null);
         if (alive && fp) {
-          if (since === from) held = new Map();
+          if (since === from) {
+            held = new Map();
+            panelBubbleState.set(id, { key: bKey, held });
+          }
           for (const bar of fp.bars) held.set(bar.time, bar);
           for (const t of held.keys()) if (t < from) held.delete(t);
           send({ t: 'bubbleBins', id: sid, flat: flatten([...held.values()].sort((a, b) => a.time - b.time)), bin: by * level });
@@ -592,7 +658,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         void load(next);
       }
     };
-    void load(true);
+    void load(!isWarmBubble);
     // The recording tells of new trades every second: read again at most every two seconds,
     // not only once it falls quiet, which it never does on a busy market.
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -617,12 +683,19 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   // records a market the server does not: a layout of the server's markets never loads it.
   createEffect(() => {
     const needed = !props.training && (props.panel.footprint === true || sideFlow() || (recordedRead() && browserFootprint()));
-    if (needed && !kit()) void import('../lib/fp-kit').then(setKit, () => undefined);
+    if (needed && !kit())
+      void import('../lib/fp-kit').then(
+        (k) => {
+          cachedKit = k;
+          setKit(k);
+        },
+        () => undefined,
+      );
   });
   /** The bars and settings the footprint on the chart is of. */
-  let fpDrawn = '';
+  let fpDrawn = warmSlot ? (panelFpDrawn.get(id) ?? '') : '';
   /** The footprint's bars on the chart now, oldest first: a right-click looks its bar up in them. */
-  let fpBars: readonly Levels[] = [];
+  let fpBars: readonly Levels[] = warmSlot ? (panelFpHeld.get(id)?.bars ?? []) : [];
   /** Bars filled by hand from a right-click on one with no cells (lib/fp-hand). */
   const hand = createMemo(() => kit()?.handFills());
   /** The bar a right-click may offer to fill: under the pointer, with nothing of its footprint, or only part. */
@@ -634,6 +707,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   createEffect(() => {
     const flow = sideFlow();
     if (!footprintOn() && !flow) {
+      panelFpDrawn.delete(id);
+      panelFpHeld.delete(id);
       send({ t: 'footprint', id: sid, flat: new Float64Array(), grid: 0, fitted: true });
       setFpLoading(false);
       fpDrawn = '';
@@ -645,17 +720,21 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       setFpLoading(true);
       return;
     }
-    setFpLoading(true);
-    setFpSince(null);
-    setFpNone(false);
     const market_ = market();
     const barMs = tfMs(timeframe());
     const settings = flow ? { ticks: 0, unit: 'coins' as const } : { ticks: props.panel.footprintTicks, unit: props.panel.footprintUnit === 'usd' ? ('usd' as const) : ('coins' as const) };
     // What was drawn is another market's or timeframe's: gone until this one's
     // lands. Going in or out of a replay it is the same bars, and stays.
     const drawing = `${market_}|${barMs}|${settings.ticks}|${settings.unit}|${flow}`;
+    const prevFp = panelFpHeld.get(id);
+    const warmFp = warmSlot && prevFp?.drawing === drawing ? prevFp : undefined;
+    const warmHistory = Boolean(warmFp && panelFlowFeeds.get(id)?.hasHistory() && warmFp.held.size > 0);
+    setFpLoading(!warmHistory);
+    setFpSince(warmHistory ? ([...warmFp!.held.values()].find((b) => b.levels.length > 0)?.time ?? null) : null);
+    setFpNone(false);
     if (drawing !== fpDrawn) send({ t: 'footprint', id: sid, flat: new Float64Array(), grid: 0, fitted: true });
     fpDrawn = drawing;
+    panelFpDrawn.set(id, drawing);
     if (replaying()) {
       // Bars either side of the cursor, asked for ahead of it: a replay's next
       // bar is drawn at once, and none past the cursor ever reach the chart.
@@ -693,16 +772,23 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       // The history feed's footprint (up to 1000 bars a page, paged back) with this
       // browser's recorded trades filling what it lacks (see FlowHistoryFeed.pack).
       const from = Date.now() - recorderSettings().days * 86_400_000;
-      const flowHistory = new FlowHistoryFeed();
+      let flowHistory = panelFlowFeeds.get(id);
+      if (!flowHistory) {
+        flowHistory = new FlowHistoryFeed();
+        panelFlowFeeds.set(id, flowHistory);
+      }
       let dropped = false;
-      let by: number | undefined;
-      let held = new Map<number, Levels>();
+      let by: number | undefined = warmFp?.by;
+      let held = warmFp?.held ?? new Map<number, Levels>();
       let busy = false;
       let again: boolean | null = null;
+      if (warmHistory) setFpHistoryCovered(true);
       const pushMerged = () => {
         const recordedBars = [...held.values()].sort((a, b) => a.time - b.time);
         const packed = flowHistory.pack(recordedBars);
         setFpHistoryCovered(flowHistory.hasHistory());
+        fpBars = recordedBars;
+        panelFpHeld.set(id, { drawing, by, held, bars: recordedBars });
         if (packed.count > 0) {
           // Only what changed past the bars the worker already holds, handed over rather than copied:
           // the history is days of bars, and the recording tells of new trades every second.
@@ -720,7 +806,6 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           setFpNone(false);
           setFpSince(recordedBars.find((b) => b.levels.length > 0)?.time ?? Date.now() - barMs * packed.count);
         } else {
-          fpBars = recordedBars;
           flowHistory.forgetSent();
           send({ t: 'footprint', id: sid, flat: flatten(recordedBars), grid: packed.grid, fitted: settings.ticks === 0 });
           setFpNone(recordedBars.length === 0);
@@ -751,7 +836,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           void load(next);
         }
       };
-      void load(true);
+      void load(!warmHistory);
       const off = k.onRecorded(market_, (full) => void load(full));
       const pullOlder = () => {
         const edge = status().visibleFromMs;
@@ -1277,8 +1362,12 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       cancelAnimationFrame(glide.frame);
       chartControllers.delete(id);
       setControllersChanged((n) => n + 1);
-      // A tab switched away keeps its chart; a closed panel frees it.
-      releaseChart(id, id in doc.panels);
+      // A tab or open workspace switched away keeps its chart; a closed panel frees it.
+      if (id in doc.panels || isPanelInOpenWorkspaces(id)) {
+        releaseChart(id, true);
+      } else {
+        disposePanel(id);
+      }
     });
   });
 
@@ -2038,7 +2127,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   // What it holds changed, with the width it had.
   createEffect(
     on(
-      [() => doc.timeframes.length, timeframe, market, footprintOn, tpoShown, studyCount, () => status().live, () => status().relayed, () => price() !== null, replaying],
+      [() => doc.timeframes.length, timeframe, market, footprintOn, tpoShown, studyCount, () => status().live, () => status().relayed, () => price() !== null, () => !!derivs(), replaying],
       () => queueMicrotask(fitToolbar),
       { defer: true },
     ),

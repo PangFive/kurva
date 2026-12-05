@@ -80,10 +80,10 @@ export function ReferralDialog(props: { onClose(): void }) {
         }}
       >
         <header>
-          <span class="title caps">{tl('Support Muara')}</span>
+          <span class="title">{tl('Support Muara')}</span>
           <span class="spacer" />
-          <button class="x" onClick={() => props.onClose()}>
-            {tl('esc ✕')}
+          <button class="x isd-x" aria-label={tl('Close')} onClick={() => props.onClose()}>
+            ✕
           </button>
         </header>
         <div class="ref-body">

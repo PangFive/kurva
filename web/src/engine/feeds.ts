@@ -70,6 +70,9 @@ const KLINE_MAP: Record<string, string> = {
 };
 
 const REFRESH_MS = 30_000;
+/** Lightweight refresh of the newest resting-liquidity columns so the right-side book profile tracks fast moves. */
+const BOOK_REFRESH_MS = 5_000;
+const BOOK_TAIL_LIMIT = 4;
 
 /** Columns in a page of the liquidity heatmap, as the reference asks for them. */
 const BOOK_PAGE = 300;
@@ -81,6 +84,7 @@ interface BookPages {
   key: string;
   sym: string;
   url: string;
+  tailUrl: string;
   unit: 'usd' | 'coin';
   mode: 'single' | 'agg';
   step: number;
@@ -118,6 +122,7 @@ function parseStudyTokens(studies: string): { kind: string; params: number[] }[]
 export class StudyFeeds {
   private key = '';
   private timer: ReturnType<typeof setInterval> | undefined;
+  private bookTimer: ReturnType<typeof setInterval> | undefined;
   private ac: AbortController | null = null;
   private req = 0;
   private book: BookPages | null = null;
@@ -152,6 +157,13 @@ export class StudyFeeds {
     const load = () => void this.fetchAll(sym, timeframe, active, sig);
     load();
     this.timer = setInterval(load, REFRESH_MS);
+    if (active.some((t) => t.kind === 'bookheat')) {
+      this.bookTimer = setInterval(() => {
+        const book = this.book;
+        if (!book || book.key !== sig || book.cols.size === 0 || this.bookPending) return;
+        void this.bookPage(book, undefined, undefined, book.tailUrl);
+      }, BOOK_REFRESH_MS);
+    }
   }
 
   /**
@@ -173,9 +185,10 @@ export class StudyFeeds {
   }
 
   /** One page of the heatmap, merged into what is held and the whole handed to the engine. */
-  private async bookPage(book: BookPages, end?: number, signal?: AbortSignal): Promise<void> {
+  private async bookPage(book: BookPages, end?: number, signal?: AbortSignal, overrideUrl?: string): Promise<void> {
     try {
-      const r = await fetch(end === undefined ? book.url : `${book.url}&end=${Math.floor(end)}`, { signal });
+      const target = overrideUrl ?? (end === undefined ? book.url : `${book.url}&end=${Math.floor(end)}`);
+      const r = await fetch(target, { signal });
       if (!r.ok || !(r.headers.get('content-type') ?? '').includes('application/octet-stream')) return;
       const buf = await r.arrayBuffer();
       if (this.book !== book || buf.byteLength < 8 || buf.byteLength % 8 !== 0) return;
@@ -231,6 +244,8 @@ export class StudyFeeds {
     this.bookPending = false;
     clearInterval(this.timer);
     this.timer = undefined;
+    clearInterval(this.bookTimer);
+    this.bookTimer = undefined;
     this.ac?.abort();
     this.ac = null;
   }
@@ -298,11 +313,13 @@ export class StudyFeeds {
         // As raw float64s, a page of 300 columns: the newest again each refresh,
         // older pages as the chart is scrolled back (visibleFrom).
         const url = `/api/feeds/liquidity-heatmap?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(timeframe)}&limit=${BOOK_PAGE}&unit=${unit}&mode=${mode}&format=bin`;
-        if (!this.book || this.book.key !== sig || this.book.url !== url) {
-          this.book = { key: sig, sym, url, unit, mode, step: 0, cols: new Map(), oldest: Infinity, interval: 0, loading: false, done: false };
+        const tailUrl = `/api/feeds/liquidity-heatmap?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(timeframe)}&limit=${BOOK_TAIL_LIMIT}&unit=${unit}&mode=${mode}&format=bin`;
+        const fresh = !this.book || this.book.key !== sig || this.book.url !== url;
+        if (fresh) {
+          this.book = { key: sig, sym, url, tailUrl, unit, mode, step: 0, cols: new Map(), oldest: Infinity, interval: 0, loading: false, done: false };
           this.bookPending = true;
         }
-        jobs.push(this.bookPage(this.book, undefined, ac.signal));
+        jobs.push(this.bookPage(this.book!, undefined, ac.signal, fresh || this.book!.cols.size === 0 ? undefined : tailUrl));
       } else if (s.kind === 'gex') {
         const srcCode = Math.round(s.params[0] ?? 3);
         const activeSrcs = activeGexSources(decodeGexSource(srcCode));

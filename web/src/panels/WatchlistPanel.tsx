@@ -11,14 +11,14 @@
  * until its stream speaks; the price then glows the way it moved, fading out
  * once it rests.
  */
-import { batch, createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
+import { batch, createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { mobile, setOverlay } from '../app/ui';
 import { call } from '../engine/client';
 import { dayOf, lastOf, watchDay, type Day } from '../lib/day-feed';
 import { catalog, type Catalog } from '../lib/api';
 import { useDismiss } from '../lib/dismiss';
-import { formatPct, formatPrice, formatTurnover, formatVolume, priceDecimals } from '../lib/format';
+import { formatPct, formatPrice, formatTurnover, priceDecimals } from '../lib/format';
 import { formatCountdown, useDerivativesMetrics } from '../lib/derivatives-feed';
 import { Icon } from '../lib/icons';
 import { ExchangeLogo, exchangeOfVenue, kindLabel } from '../lib/exchanges';
@@ -29,7 +29,7 @@ import { doc, marketOf, patchPanel, setLinkMarket, setPanelMarket, targetChart, 
 import { tl, tlf } from '../lib/i18n';
 import type { SymbolCard } from '../engine/protocol';
 import { tfLabel } from '../lib/timeframes';
-import { MarketList } from './MarketList';
+import { coinLogoOf, coinSparkOf, ensureMarketLogos, exchangeLogoOf, Logo, MarketList, readIconMode, Spark, SymbolIcon } from './MarketList';
 import './symbol-card.css';
 
 interface Row {
@@ -61,71 +61,9 @@ const GLOW_MS = 600;
 /** How far a press travels before it is a drag rather than a click. */
 const DRAG_PX = 4;
 
-const COIN_COLORS: Record<string, [string, string]> = {
-  BTC: ['#f7931a', '₿'],
-  ETH: ['#627eea', 'Ξ'],
-  SOL: ['#14f195', 'S'],
-  ZEC: ['#ecb244', 'ⓩ'],
-  XRP: ['#3b82f6', '✕'],
-  BNB: ['#f3ba2f', 'B'],
-  DOGE: ['#c2a633', 'Ð'],
-  ADA: ['#2563eb', 'A'],
-  AVAX: ['#e84142', 'A'],
-  SUI: ['#4da2ff', 'S'],
-  HYPE: ['#2dd4bf', 'H'],
-  EVAA: ['#5a45ff', 'E'],
-  LINK: ['#2a5ada', 'L'],
-  LTC: ['#345d9d', 'Ł'],
-  TON: ['#0098ea', 'T'],
-  PEPE: ['#3fa34d', 'P'],
-  ARB: ['#28a0f0', 'A'],
-  OP: ['#ff0420', 'O'],
-};
-
 function baseCoin(item: string): string {
   const sym = symbolOf(item).toUpperCase().replace(/\.P$/, '');
   return sym.replace(/(USDT|USDC|USD|BUSD|FDUSD|PERP)$/, '') || sym;
-}
-
-function coinBadge(coin: string): { bg: string; glyph: string } {
-  const hit = COIN_COLORS[coin];
-  if (hit) return { bg: hit[0], glyph: hit[1] };
-  let h = 0;
-  for (let i = 0; i < coin.length; i++) h = (h * 31 + coin.charCodeAt(i)) % 360;
-  return { bg: `hsl(${h} 62% 46%)`, glyph: coin.slice(0, 1) };
-}
-
-function Sparkline(props: { pts: number[]; up: boolean }) {
-  const geom = () => {
-    const arr = props.pts;
-    const W = 58;
-    const H = 22;
-    const padX = 2;
-    const padY = 2.5;
-    if (arr.length < 2) {
-      return { d: `M${padX},${H / 2} L${W - padX},${H / 2}`, baseY: H / 2, ex: W - padX, ey: H / 2 };
-    }
-    const min = Math.min(...arr);
-    const max = Math.max(...arr);
-    const span = Math.max(1e-9, max - min);
-    const yOf = (v: number) => H - padY - ((v - min) / span) * (H - padY * 2);
-    const xOf = (i: number) => padX + (i / (arr.length - 1)) * (W - padX * 2);
-    const d = arr.map((v, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(' ');
-    return {
-      d,
-      baseY: yOf(arr[0]!),
-      ex: xOf(arr.length - 1),
-      ey: yOf(arr[arr.length - 1]!),
-    };
-  };
-  const col = () => (props.up ? 'var(--bull)' : 'var(--bear)');
-  return (
-    <svg class="wl-spark-svg" width="58" height="22" viewBox="0 0 58 22" aria-hidden="true">
-      <line x1="2" y1={geom().baseY} x2="56" y2={geom().baseY} stroke={col()} stroke-opacity="0.35" stroke-dasharray="2 2" stroke-width="1" />
-      <path d={geom().d} fill="none" stroke={col()} stroke-width="1.35" stroke-linejoin="round" stroke-linecap="round" />
-      <circle cx={geom().ex} cy={geom().ey} r="2" fill={col()} />
-    </svg>
-  );
 }
 
 const sparkCache = new Map<string, { at: number; pts: number[] }>();
@@ -306,6 +244,20 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
   const [splitDrag, setSplitDrag] = createSignal(false);
   let panelRoot!: HTMLDivElement;
   let detailBodyRef: HTMLDivElement | undefined;
+  const [wlWidth, setWlWidth] = createSignal(320);
+  onMount(() => {
+    ensureMarketLogos();
+    const ro = new ResizeObserver(([e]) => setWlWidth(Math.round(e!.contentRect.width)));
+    ro.observe(panelRoot);
+    onCleanup(() => ro.disconnect());
+  });
+  const wlSize = () => (wlWidth() < 250 ? 'xs' : wlWidth() < 340 ? 'nar' : wlWidth() < 400 ? 'mid' : undefined);
+  const wlIconSize = () => (wlSize() === 'xs' ? 20 : wlSize() === 'nar' ? 26 : 30);
+  const wlShowSpark = () => wlWidth() >= 310;
+  const wlGrid = () =>
+    wlWidth() < 250
+      ? 'minmax(52px, 1.6fr) 62px 46px'
+      : `minmax(${wlWidth() < 400 ? 84 : 210}px, 1.6fr) ${wlWidth() < 340 ? '68px' : '78px'} ${wlWidth() < 400 ? '54px' : 'minmax(58px, 0.6fr)'}`;
   const saveDetailHeight = (h: number | null) => {
     setDetailHeight(h);
     try {
@@ -549,10 +501,16 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
     return i >= start && i < end;
   };
 
+  const sparkFor = (item: string) => {
+    const s = sparks[item];
+    if (s && s.length > 2) return s;
+    return coinSparkOf(baseCoin(item)) ?? s;
+  };
+
   /** Rolling 24h % change (from 24h-ago hourly open when available, else UTC daily change). */
   const rowChangePct = (item: string, row: Row | undefined): number | null => {
     if (!row) return null;
-    const pts = sparks[item];
+    const pts = sparkFor(item);
     if (pts && pts.length >= 2 && pts[0]! > 0) {
       return ((row.last - pts[0]!) / pts[0]!) * 100;
     }
@@ -621,161 +579,162 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
           <Icon name="plus" size={13} />
         </button>
       </div>
-      <Show when={tab() === 'watchlist'}>
-      <div class="wl-filters">
-        <button type="button" class="wl-fpill active" onClick={() => setKindFilter('all')}>
-          Crypto
-        </button>
-        <span class="spacer" />
-        <select class="wl-ex-sel" aria-label="Filter exchange" value={exFilter()} onChange={(e) => setExFilter(e.currentTarget.value)}>
-          <option value="all">All exchanges</option>
-          <option value="binance">Binance</option>
-          <option value="bybit">Bybit</option>
-          <option value="okx">OKX</option>
-        </select>
-        <select class="wl-ex-sel" aria-label="Filter product" value={kindFilter()} onChange={(e) => setKindFilter(e.currentTarget.value as 'all' | 'perp' | 'spot')}>
-          <option value="perp">Perpetual</option>
-          <option value="spot">Spot</option>
-          <option value="all">All types</option>
-        </select>
-        <button class="iconbtn" data-tip="Add a section" onClick={() => addSection(null)}>
-          <Icon name="section" size={12} />
-        </button>
-      </div>
-      <div class="wl-head">
-        <span>{tl('Symbol')}</span>
-        <span class="r spark-h" aria-hidden="true" />
-        <span class="r">{tl('Last')}</span>
-        <span class="r chg" data-tip="Change since the day's open, 00:00 UTC">
-          24h
-        </span>
-      </div>
-      </Show>
       <Show
         when={tab() === 'watchlist'}
         fallback={<MarketList keyword={query()} current={current()} inList={inList} onStar={toggleStar} onOpen={open} />}
       >
-      <div class="scroll wl-list" ref={list} onContextMenu={(e) => openMenu(e, null)}>
-        <For each={filteredShown()}>
-          {(item) =>
-            isSection(item) ? (
-              <div
-                class="wl-section"
-                data-item={item}
-                classList={{ dragging: moving(item) }}
-                onPointerDown={(e) => onDown(e, item)}
-                onClick={() => !dragged && editing() === null && toggle(sectionName(item))}
-                onDblClick={() => setEditing(sectionName(item))}
-                onContextMenu={(e) => openMenu(e, item)}
-              >
-                <span class="chev" classList={{ shut: collapsed().includes(sectionName(item)) }}>
-                  <Icon name="chevron" size={11} stroke={2.2} />
-                </span>
-                <Show when={editing() === sectionName(item)} fallback={<span class="name">{sectionName(item)}</span>}>
-                  <input
-                    class="wl-rename"
-                    value={sectionName(item)}
-                    maxLength={SECTION_NAME_MAX}
-                    ref={(el) =>
-                      setTimeout(() => {
-                        el.focus();
-                        el.select();
-                      })
-                    }
-                    onClick={(e) => e.stopPropagation()}
-                    onBlur={(e) => rename(sectionName(item), e.currentTarget.value)}
-                    onKeyDown={(e) => {
-                      e.stopPropagation();
-                      if (e.key === 'Enter') e.currentTarget.blur();
-                      if (e.key === 'Escape') {
-                        e.currentTarget.value = sectionName(item);
-                        e.currentTarget.blur();
-                      }
-                    }}
-                  />
-                </Show>
-                <span class="dim num">{sectionCount(item)}</span>
-              </div>
-            ) : (
-              <div
-                class="wl-row"
-                data-item={item}
-                classList={{ active: item === current(), dragging: moving(item) }}
-                data-tip={`${symbolOf(item)} · ${venueLabel(item)}`}
-                onPointerDown={(e) => onDown(e, item)}
-                onPointerEnter={() => warm(item)}
-                onPointerLeave={() => clearTimeout(hoverTimer)}
-                onClick={() => !dragged && open(item)}
-                onContextMenu={(e) => openMenu(e, item)}
-              >
-                <Show when={flags()[item]}>{(c) => <span class="flag" style={{ background: FLAG_COLORS[c()] }} />}</Show>
-                <span class="sym">
-                  {(() => {
-                    const coin = baseCoin(item);
-                    const badge = coinBadge(coin);
-                    const ex = exchangeOfVenue(parseMarket(item)?.venue ?? 'binance');
-                    const exName = ex.name;
-                    const kind = kindLabel(item) === 'PERP' ? 'Perpetual' : kindLabel(item) || 'Spot';
-                    return (
-                      <>
-                        <span class="wl-avatar" style={{ background: badge.bg }}>
-                          <span class="wl-avatar-g">{badge.glyph}</span>
-                          <span class="wl-avatar-ex">
-                            <ExchangeLogo exchange={ex} size={10} />
-                          </span>
-                        </span>
-                        <span class="wl-sym-txt">
-                          <span class="wl-l1">
-                            <span class="name">{coin}</span>
-                            <button
-                              type="button"
-                              class="wl-star"
-                              classList={{ on: inList(item) }}
-                              aria-label="Star"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleStar(item);
-                              }}
-                            >
-                              ★
-                            </button>
-                          </span>
-                          <span class="wl-sub">{exName} {kind}</span>
-                        </span>
-                      </>
-                    );
-                  })()}
-                </span>
-                <span class="wl-spark">
-                  <Sparkline pts={sparks[item] ?? []} up={(rowChangePct(item, rows[item]) ?? 0) >= 0} />
-                </span>
-                <span class="num r muted last" classList={{ stale: rows[item]?.stale, up: rows[item]?.move === 1, down: rows[item]?.move === -1 }}>
-                  {rows[item] ? formatPrice(rows[item]!.last, digits(item, rows[item]!.last)) : '—'}
-                </span>
-                <span class="num r chg" classList={{ stale: rows[item]?.stale, bull: (rowChangePct(item, rows[item]) ?? 0) > 0, bear: (rowChangePct(item, rows[item]) ?? 0) < 0, dim: rowChangePct(item, rows[item]) === null }}>
-                  {formatPct(rowChangePct(item, rows[item]))}
-                </span>
-                <button
-                  class="x"
-                  data-tip="Remove from the watchlist"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    remove(item);
-                  }}
-                >
-                  <Icon name="close" size={10} stroke={2.4} />
-                </button>
-              </div>
-            )
-          }
-        </For>
-        <Show when={items().length === 0}>
-          <div class="empty">{tl('Empty. Add a market with + above.')}</div>
-        </Show>
-        <Show when={drag()?.to != null}>
-          <div class="wl-drop" style={{ top: `${Math.max(0, drag()!.lineY - 1)}px` }} />
-        </Show>
-      </div>
+        <div class="mkl wl-mkl" data-size={wlSize()}>
+          <div class="mkl-bar wl-bar">
+            <div class="mkl-cats" role="tablist" aria-label={tl('Category')}>
+              <button type="button" class="wl-cat-btn" aria-pressed="true" onClick={() => setKindFilter('all')}>
+                Crypto
+              </button>
+            </div>
+            <label class="mkl-drop wl-drop-sel">
+              <select class="wl-ex-sel" aria-label="Filter exchange" value={exFilter()} onChange={(e) => setExFilter(e.currentTarget.value)}>
+                <option value="all">All exchanges</option>
+                <option value="binance">Binance</option>
+                <option value="bybit">Bybit</option>
+                <option value="okx">OKX</option>
+                <option value="hyperliquid">Hyperliquid</option>
+              </select>
+            </label>
+            <label class="mkl-drop wl-drop-sel">
+              <select class="wl-ex-sel" aria-label="Filter product" value={kindFilter()} onChange={(e) => setKindFilter(e.currentTarget.value as 'all' | 'perp' | 'spot')}>
+                <option value="perp">Perpetual</option>
+                <option value="spot">Spot</option>
+                <option value="all">All types</option>
+              </select>
+            </label>
+            <button type="button" class="mkl-drop" data-icon="" data-tip="Add a section" aria-label="Add a section" onClick={() => addSection(null)}>
+              <Icon name="section" size={14} />
+            </button>
+          </div>
+          <div class="mkl-th" style={{ 'grid-template-columns': wlGrid() }}>
+            <span>{tl('Symbol')}</span>
+            <span>{tl('Last')}</span>
+            <span data-tip="Change since the day's open, 00:00 UTC">24h</span>
+          </div>
+          <div class="mkl-rows wl-list" ref={list} onContextMenu={(e) => openMenu(e, null)}>
+            <For each={filteredShown()}>
+              {(item) =>
+                isSection(item) ? (
+                  <div
+                    class="wl-section"
+                    data-item={item}
+                    classList={{ dragging: moving(item) }}
+                    onPointerDown={(e) => onDown(e, item)}
+                    onClick={() => !dragged && editing() === null && toggle(sectionName(item))}
+                    onDblClick={() => setEditing(sectionName(item))}
+                    onContextMenu={(e) => openMenu(e, item)}
+                  >
+                    <span class="chev" classList={{ shut: collapsed().includes(sectionName(item)) }}>
+                      <Icon name="chevron" size={11} stroke={2.2} />
+                    </span>
+                    <Show when={editing() === sectionName(item)} fallback={<span class="name">{sectionName(item)}</span>}>
+                      <input
+                        class="wl-rename"
+                        value={sectionName(item)}
+                        maxLength={SECTION_NAME_MAX}
+                        ref={(el) =>
+                          setTimeout(() => {
+                            el.focus();
+                            el.select();
+                          })
+                        }
+                        onClick={(e) => e.stopPropagation()}
+                        onBlur={(e) => rename(sectionName(item), e.currentTarget.value)}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === 'Enter') e.currentTarget.blur();
+                          if (e.key === 'Escape') {
+                            e.currentTarget.value = sectionName(item);
+                            e.currentTarget.blur();
+                          }
+                        }}
+                      />
+                    </Show>
+                    <span class="dim num">{sectionCount(item)}</span>
+                  </div>
+                ) : (
+                  <div
+                    class="mkl-tr wl-tr"
+                    data-item={item}
+                    data-cur={item === current() ? '' : undefined}
+                    classList={{ active: item === current(), dragging: moving(item) }}
+                    style={{ 'grid-template-columns': wlGrid() }}
+                    data-tip={`${symbolOf(item)} · ${venueLabel(item)}`}
+                    onPointerDown={(e) => onDown(e, item)}
+                    onPointerEnter={() => warm(item)}
+                    onPointerLeave={() => clearTimeout(hoverTimer)}
+                    onClick={() => !dragged && open(item)}
+                    onContextMenu={(e) => openMenu(e, item)}
+                  >
+                    <Show when={flags()[item]}>{(c) => <span class="flag" style={{ background: FLAG_COLORS[c()] }} />}</Show>
+                    <span class="mkl-sym">
+                      {(() => {
+                        const coin = baseCoin(item);
+                        const ex = exchangeOfVenue(parseMarket(item)?.venue ?? 'binance');
+                        const exName = ex.name;
+                        const kind = kindLabel(item) === 'PERP' ? 'Perpetual' : kindLabel(item) || 'Spot';
+                        return (
+                          <>
+                            <span class="mkl-ico" style={{ width: `${wlIconSize()}px`, height: `${wlIconSize()}px` }}>
+                              <SymbolIcon
+                                mode={readIconMode()}
+                                coin={{ src: coinLogoOf(coin), label: coin }}
+                                exchange={{ src: exchangeLogoOf(exName), label: exName }}
+                                size={wlIconSize()}
+                              />
+                            </span>
+                            <span class="mkl-name">
+                              <span class="mkl-l1">
+                                <b>{coin}</b>
+                                <button
+                                  type="button"
+                                  class="mkl-star"
+                                  aria-pressed={inList(item)}
+                                  aria-label={tl('Remove from watchlist')}
+                                  title={tl('Remove from watchlist')}
+                                  onPointerDown={(e) => e.stopPropagation()}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleStar(item);
+                                  }}
+                                >
+                                  <Icon name="star" size={15} fill />
+                                </button>
+                              </span>
+                              <span class="mkl-l2">{exName} {kind}</span>
+                            </span>
+                            <Show when={wlShowSpark()}>
+                              <Spark closes={sparkFor(item)} width={wlWidth() < 400 ? 34 : 64} />
+                            </Show>
+                          </>
+                        );
+                      })()}
+                    </span>
+                    <span classList={{ stale: rows[item]?.stale }}>
+                      <i class="mkl-pxv">{rows[item] ? formatPrice(rows[item]!.last, digits(item, rows[item]!.last)) : '—'}</i>
+                    </span>
+                    <span
+                      data-sign={(rowChangePct(item, rows[item]) ?? 0) > 0 ? 'up' : (rowChangePct(item, rows[item]) ?? 0) < 0 ? 'down' : undefined}
+                      classList={{ stale: rows[item]?.stale }}
+                    >
+                      {formatPct(rowChangePct(item, rows[item]))}
+                    </span>
+                  </div>
+                )
+              }
+            </For>
+            <Show when={items().length === 0}>
+              <div class="empty">{tl('Empty. Add a market with + above.')}</div>
+            </Show>
+            <Show when={drag()?.to != null}>
+              <div class="wl-drop" style={{ top: `${Math.max(0, drag()!.lineY - 1)}px` }} />
+            </Show>
+          </div>
+        </div>
       </Show>
       <Show when={derivs()}>
         {(d) => {
@@ -798,12 +757,7 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
               <button class="mx-detail-head" onClick={() => setDetailOpen((v) => !v)}>
                 {(() => {
                   const coin = baseCoin(detailMarket());
-                  const badge = coinBadge(coin);
-                  return (
-                    <span class="wl-avatar sm" style={{ background: badge.bg }}>
-                      <span class="wl-avatar-g">{badge.glyph}</span>
-                    </span>
-                  );
+                  return <Logo src={coinLogoOf(coin)} label={coin} size={18} />;
                 })()}
                 <span class="sym-name">{symbolOf(detailMarket())}</span>
                 <span class="num price" classList={{ bull: d().changePct >= 0, bear: d().changePct < 0 }}>{formatPrice(d().lastPrice, dec)}</span>

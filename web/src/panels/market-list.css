@@ -73,6 +73,17 @@
 .mkl[data-size=nar] .mkl-sym { gap: 6px; }
 .mkl[data-size=nar] .mkl-ico { width: 26px; height: 26px; }
 .mkl[data-size=nar] .mkl-l2 { font-size: 11px; }
+.mkl[data-size=xs] .mkl-th, .mkl[data-size=xs] .mkl-tr { gap: 6px; padding: 0 8px; font-size: 12px; }
+.mkl[data-size=xs] .mkl-tr { height: 46px; }
+.mkl[data-size=xs] .mkl-sym { gap: 5px; }
+.mkl[data-size=xs] .mkl-ico { width: 20px; height: 20px; }
+.mkl[data-size=xs] .mkl-exi { right: -3px; bottom: -3px; transform: scale(0.72); transform-origin: bottom right; }
+.mkl[data-size=xs] .mkl-l1 { gap: 3px; }
+.mkl[data-size=xs] .mkl-l1 > b { font-size: 12px; }
+.mkl[data-size=xs] .mkl-l2 { font-size: 10px; }
+.mkl[data-size=xs] .mkl-star { display: none; }
+.mkl[data-size=xs] .mkl-tr:hover .mkl-star { display: inline-grid; }
+.mkl[data-size=xs] .mkl-pxv { margin: 0; padding: 0; }
 
 /* Menus: exchanges, contract types, and the Columns picker. */
 .mkl-menu { position: fixed; z-index: 80; display: flex; flex-direction: column; max-height: min(520px, 70vh); padding: 6px; overflow-y: auto; border: 1px solid var(--mkl-line); border-radius: 10px; background: var(--surface); box-shadow: 0 12px 36px #000b; min-width: 140px; }

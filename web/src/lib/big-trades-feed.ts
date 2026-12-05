@@ -34,6 +34,7 @@ const FLUSH_MS = 250;
 const HOLE_MS = 3_000;
 
 export interface BigTradesWatch {
+  setSpan(span: number): void;
   stop(): void;
 }
 
@@ -103,13 +104,21 @@ export function watchBigTrades(market: string, hands: BigTradesHands, options: B
   let pending: number[] = [];
   let fresh = true;
 
+  let earliest = opened;
   const handHistory = () => {
     const cut = liveFrom ?? Infinity;
     const rows = [...[...before.values()].filter((r) => r[0] < cut), ...holes.values()];
     hands.history(flatten(rows, options.min));
   };
+  const loadSpan = (span: number) => {
+    const targetStart = opened - Math.max(0, span);
+    if (targetStart >= earliest) return;
+    const endMs = earliest;
+    earliest = targetStart;
+    void feedRows(market, targetStart, endMs, before, isAlive).then(() => alive && handHistory());
+  };
   // Back to `span` before now: what the page had not heard.
-  void feedRows(market, opened - options.span, opened, before, isAlive).then(() => alive && handHistory());
+  loadSpan(options.span);
 
   const flush = () => {
     if (!pending.length) return;
@@ -139,6 +148,7 @@ export function watchBigTrades(market: string, hands: BigTradesHands, options: B
     },
   });
   return {
+    setSpan: loadSpan,
     stop() {
       alive = false;
       clearInterval(timer);

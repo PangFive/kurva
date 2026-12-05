@@ -1745,8 +1745,13 @@ impl Chart {
         }
     }
 
-    /// The price at a time: the close of the bar that time falls in.
+    /// The price at a time: the close of the bar that time falls in, including the live forming bar.
     fn close_at(&self, time: i64) -> Option<f64> {
+        if let Some(live) = self.live {
+            if time >= live.open_time {
+                return Some(live.close);
+            }
+        }
         let i = self.times.partition_point(|t| *t <= time as f64);
         i.checked_sub(1).and_then(|i| self.bar(i)).map(|b| b.close)
     }
@@ -3452,6 +3457,40 @@ impl Chart {
         }
         // The long EMA is worked out still, for what reads it, but no longer drawn: an EMA study of 200 is.
 
+        // ---- the book's walls, tagged at the right edge with what rests there
+        if !tpo {
+            if let Some(spec) = self.shown_spec(StudyKind::BookHeat) {
+                let at = |i: usize, d: f64| spec.params.get(i).copied().unwrap_or(d);
+                let grid = &self.heatmaps[1];
+                if at(4, 1.0) == 1.0 && !grid.is_empty() {
+                    let mid_at = |t: i64| self.close_at(t);
+                    let walls = self.book_walls_scan(&mid_at, crate::walls::base_usd(&self.wall_symbol), at(5, 3.0).clamp(0.2, 50.0) / 100.0);
+                    let x_of = |t: i64| time_to_logical(&self.times, t as f64).map(|l| self.time.x(l) as f32);
+                    let y = |p: f64| price.scale.y(p) as f32;
+                    let now_ms = grid.times.last().copied().unwrap_or(0);
+                    // A character at the tag's size, a touch wider for its weight.
+                    let char_width = self.char_width * 10.5 / self.theme.font_px.max(1.0) * 1.05;
+                    f.clip(Some(price.plot));
+                    *self.wall_boxes.borrow_mut() = crate::walls::paint(f, price.plot, &x_of, &y, grid.step, &walls, char_width, self.selected_wall, now_ms);
+                    f.clip(None);
+                    if let Some((wp, _)) = self.selected_wall {
+                        let wy = y(wp + grid.step / 2.0);
+                        if wy >= price.plot.y && wy <= price.plot.bottom() {
+                            let label = format_price(wp, Some(self.precision()));
+                            f.rect(price.plot.right(), wy - 9.0, self.axis_width, 18.0, Color::hex(0xe8c818));
+                            f.text(price.plot.right() + 6.0, wy + 0.5, label, Color::hex(0x111319), Align::Left, Baseline::Middle, t.font_px.max(10.0), None, None);
+                        }
+                    }
+                } else {
+                    self.wall_boxes.borrow_mut().clear();
+                }
+            } else {
+                self.wall_boxes.borrow_mut().clear();
+            }
+        } else {
+            self.wall_boxes.borrow_mut().clear();
+        }
+
         // ---- gamma exposure walls, over the candles and under the studies
         let mut gex_tags: Vec<(f64, Color)> = Vec::new();
         if !self.gex_raw.is_empty() {
@@ -3485,43 +3524,12 @@ impl Chart {
                         colors,
                         line_width,
                     };
-                    gex_tags = crate::gex::paint(f, &view, &merged);
-                }
-            }
-        }
-
-        // ---- the book's walls, tagged at the right edge with what rests there
-        if !tpo {
-            if let Some(spec) = self.shown_spec(StudyKind::BookHeat) {
-                let at = |i: usize, d: f64| spec.params.get(i).copied().unwrap_or(d);
-                let grid = &self.heatmaps[1];
-                if at(4, 1.0) == 1.0 && !grid.is_empty() {
-                    let mid_at = |t: i64| self.close_at(t);
-                    let walls = self.book_walls_scan(&mid_at, crate::walls::base_usd(&self.wall_symbol), at(5, 3.0).clamp(0.2, 50.0) / 100.0);
-                    let x_of = |t: i64| time_to_logical(&self.times, t as f64).map(|l| self.time.x(l) as f32);
-                    let y = |p: f64| price.scale.y(p) as f32;
-                    let now_ms = grid.times.last().copied().unwrap_or(0);
-                    // A character at the tag's size, a touch wider for its weight.
-                    let char_width = self.char_width * 10.5 / self.theme.font_px.max(1.0) * 1.05;
+                    let wall_rects: Vec<Rect> = self.wall_boxes.borrow().iter().map(|(r, _, _)| *r).collect();
                     f.clip(Some(price.plot));
-                    *self.wall_boxes.borrow_mut() = crate::walls::paint(f, price.plot, &x_of, &y, grid.step, &walls, char_width, self.selected_wall, now_ms);
+                    gex_tags = crate::gex::paint(f, &view, &merged, &wall_rects);
                     f.clip(None);
-                    if let Some((wp, _)) = self.selected_wall {
-                        let wy = y(wp + grid.step / 2.0);
-                        if wy >= price.plot.y && wy <= price.plot.bottom() {
-                            let label = format_price(wp, Some(self.precision()));
-                            f.rect(price.plot.right(), wy - 9.0, self.axis_width, 18.0, Color::hex(0xe8c818));
-                            f.text(price.plot.right() + 6.0, wy + 0.5, label, Color::hex(0x111319), Align::Left, Baseline::Middle, t.font_px.max(10.0), None, None);
-                        }
-                    }
-                } else {
-                    self.wall_boxes.borrow_mut().clear();
                 }
-            } else {
-                self.wall_boxes.borrow_mut().clear();
             }
-        } else {
-            self.wall_boxes.borrow_mut().clear();
         }
 
         // ---- studies, each in its pane
@@ -7497,7 +7505,7 @@ mod tests {
     fn a_profile_s_histogram_grows_from_its_own_start_and_scrolls_with_it() {
         let bars = Color::hex(0x123456).with_alpha(224);
         let style = DrawingStyle::from_pairs([("vpType", "volume"), ("vpVaColor", "#123456"), ("vpOutColor", "#123456"), ("vpPocColor", "#123456")]);
-        let mut c = chart();
+        let c = chart();
         let on_screen = |c: &Chart, shape: &DrawingShape| -> Vec<f32> {
             let placed = c.place(shape, false).unwrap();
             let mut f = Frame::default();
@@ -8393,5 +8401,20 @@ mod tests {
         c.set_drawings(vec![d]);
         let coarse = c.place(&c.drawings[0], false).unwrap().vprofile.unwrap();
         assert!(coarse.rows.len() * 4 < prof.rows.len(), "vpTicks=100 ({}) must be much coarser than vpTicks=10 ({})", coarse.rows.len(), prof.rows.len());
+    }
+
+    #[test]
+    fn close_at_tracks_live_forming_bar() {
+        let mut c = chart();
+        let (closed_open, closed_close) = {
+            let last = c.candles.last().unwrap();
+            (last.open_time, last.close)
+        };
+        let live_open = closed_open + 300_000;
+        let live_price = closed_close + 250.0;
+        c.set_live(Some(LiveBar { open_time: live_open, open: closed_close, high: live_price, low: closed_close, close: live_price, volume: 10.0, closed: false }));
+        assert_eq!(c.close_at(closed_open), Some(closed_close));
+        assert_eq!(c.close_at(live_open), Some(live_price));
+        assert_eq!(c.close_at(i64::MAX), Some(live_price));
     }
 }

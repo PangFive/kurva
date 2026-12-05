@@ -50,6 +50,41 @@ export const LAYOUTS: readonly LayoutPreset[] = [
     },
   },
   {
+    id: 'why-compare',
+    name: 'WHY Compare',
+    note: 'Dual chart compare: Main BTC 5m (Session TPO, GEX, Liquidity Heatmap, Big traders 20, CVD) + Compare SOL 5m (Big traders 200, GEX), Watchlist & DOM',
+    build: () => {
+      const green = { market: 'binance-perp:BTCUSDT', timeframe: '5m' };
+      const at = { link: 'green' as const, ...green };
+      const chart: ChartPanelState = {
+        ...bareChart(at),
+        studies: 'sessiontpo:0:25:100:100:70:0:0:1:0:2:0:20:0:0:1:1:100:1,gex:3:2:3:7:0:1:0:0,bookheat:0:100:7:1:1:3:21:0:0:0:0:0:1:1:1:0,bigtraders:0:20:0:0:0:0:2.5:0.2:2:10:40:1:1:0:0:0:2:40:10:0:0:3:2:0:6:0,volbubbles:1:25:20:0.35:0.5:2:20:1:0:0,cvd:0:0:0',
+        hidden: 'ribbon,volume,liquidations,volbubbles:1:25:20:0.35:0.5:2:20:1:0:0:0',
+        removed: 'ribbon,volume,liquidations',
+        legendShut: true,
+        heatScale: 5,
+      };
+      const watchlist = newPanel('watchlist', at);
+      const dom = { ...newPanel('dom', at), unit: 'usd' as const };
+      const sideTabs = tabsFor(watchlist, dom);
+      sideTabs.active = watchlist.id;
+      const compareChart: ChartPanelState = {
+        ...bareChart({ link: null, market: 'binance-perp:SOLUSDT', timeframe: '5m' }),
+        studies: 'bigtraders:0:200:0:0:0:0:2.5:0.2:2:10:40:1:1:0:0:0:2:40:10:0:0:4:500:0:500:0,gex:3:2:3:7:0:1:0:0',
+        hidden: 'ribbon,ema200,volume,liquidations',
+        removed: 'ribbon,volume,liquidations',
+        legendShut: false,
+        heatScale: 5,
+      };
+      return {
+        root: split('row', [0.76, 0.24], [tabsFor(chart), split('column', [0.5, 0.5], [sideTabs, tabsFor(compareChart)])]),
+        panels: byId(chart, watchlist, dom, compareChart),
+        links: links(green),
+        sync: { symbol: false, interval: false, crosshair: false, time: false },
+      };
+    },
+  },
+  {
     id: 'blank',
     name: 'Blank',
     note: 'Clean chart beside Watchlist, DOM and Liquidations',
