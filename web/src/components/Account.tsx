@@ -6,6 +6,7 @@ import { noteUsername, username } from '../lib/username';
 import { UsernameClaim } from './Username';
 import { deviceZone, formatDateTime, LOCAL_ZONE, offsetMinutes, timeZone } from '../lib/timezone';
 import { tl } from '../lib/i18n';
+import { confirmDialog } from '../lib/dialog';
 
 /** The clock the reader reads the page in, which their Telegram messages follow. */
 export const clock = () => {
@@ -80,14 +81,26 @@ export function AccountCard(props: { onSignedIn?: () => void }) {
 
   const [leaving, setLeaving] = createSignal(false);
   const signOut = async () => {
-    if (!confirm('Sign out of this browser? Everything stays with your account; this browser starts empty until you sign in again.')) return;
+    const ok = await confirmDialog({
+      title: tl('Sign out'),
+      message: tl('Sign out of this browser? Everything stays with your account; this browser starts empty until you sign in again.'),
+      confirmLabel: tl('Sign out'),
+      danger: true,
+    });
+    if (!ok) return;
     setLeaving(true);
     // Ended on the server when it can be; dropped here whatever happens.
     await api.signOut().catch(() => undefined);
     startOver();
   };
   const signOutEverywhere = async () => {
-    if (!confirm('Sign out of every browser signed in to this account, this one too? Each one has to sign in with Telegram again.')) return;
+    const ok = await confirmDialog({
+      title: tl('Sign out everywhere'),
+      message: tl('Sign out of every browser signed in to this account, this one too? Each one has to sign in with Telegram again.'),
+      confirmLabel: tl('Sign out all'),
+      danger: true,
+    });
+    if (!ok) return;
     setLeaving(true);
     try {
       await api.signOutEverywhere();

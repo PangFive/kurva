@@ -148,6 +148,8 @@ export interface WatchlistPanelState extends PanelBase {
   collapsed: string[];
   /** Colour flags by market. */
   flags: Record<string, string>;
+  /** Whether the symbol details drawer at the foot of the watchlist is expanded (default true). */
+  detailOpen?: boolean;
 }
 
 export interface ValuesPanelState extends PanelBase {
@@ -309,7 +311,7 @@ export interface WorkspaceDoc {
 
 export type DropZone = 'center' | 'left' | 'right' | 'top' | 'bottom';
 
-export const DEFAULT_STUDIES = '';
+export const DEFAULT_STUDIES = 'vpvr:200:70:14:0';
 export const DEFAULT_TIMEFRAME = '1h';
 /** The coins, then the market around them: the index perpetuals, the VIX, and the crypto market's own measures. */
 export const DEFAULT_WATCHLIST = [
@@ -500,6 +502,7 @@ function readPanel(id: string, raw: unknown): Panel | null {
     if (isObj(raw.flags)) {
       for (const [m, c] of Object.entries(raw.flags)) if (p.markets.includes(m) && typeof c === 'string' && FLAGS.includes(c)) p.flags[m] = c;
     }
+    if (typeof raw.detailOpen === 'boolean') p.detailOpen = raw.detailOpen;
   } else if (p.type === 'alerts') {
     if (raw.tab === 'log') p.tab = 'log';
     if (raw.sort === 'symbol' || raw.sort === 'state') p.sort = raw.sort;

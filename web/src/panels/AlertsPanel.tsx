@@ -24,6 +24,7 @@ import {
 } from '../lib/alerts';
 import { api, errorText, type Alert, type AlertCondition } from '../lib/api';
 import { useDismiss } from '../lib/dismiss';
+import { confirmDialog } from '../lib/dialog';
 import { ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
 import { formatPrice } from '../lib/format';
 import { Icon } from '../lib/icons';
@@ -165,12 +166,26 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
   const entries = (n: number) => `${n} log ${n === 1 ? 'entry' : 'entries'}`;
   const restartTriggered = run(restartAllAlerts, 'Alerts not restarted');
   const deleteTriggered = () => {
-    if (confirm(`Delete ${triggered(stopped())}?`)) run(() => clearAlerts('stopped'), 'Alerts not deleted')();
-    else setMenu(false);
+    void confirmDialog({
+      title: tl('Delete triggered alerts'),
+      message: `Delete ${triggered(stopped())}?`,
+      confirmLabel: tl('Delete'),
+      danger: true,
+    }).then((ok) => {
+      if (ok) run(() => clearAlerts('stopped'), 'Alerts not deleted')();
+      else setMenu(false);
+    });
   };
   const clearLog = () => {
-    if (confirm(`Clear ${entries(alertState.log.length)}?`)) run(clearAlertLog, 'Log not cleared')();
-    else setMenu(false);
+    void confirmDialog({
+      title: tl('Clear log'),
+      message: `Clear ${entries(alertState.log.length)}?`,
+      confirmLabel: tl('Clear'),
+      danger: true,
+    }).then((ok) => {
+      if (ok) run(clearAlertLog, 'Log not cleared')();
+      else setMenu(false);
+    });
   };
 
   return (
@@ -231,8 +246,15 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
               <button
                 disabled={!alertState.alerts.length}
                 onClick={() => {
-                  if (!confirm(`Delete all ${alertState.alerts.length} alerts?`)) return;
-                  run(() => clearAlerts('all'), 'Alerts not deleted')();
+                  void confirmDialog({
+                    title: tl('Delete all alerts'),
+                    message: `Delete all ${alertState.alerts.length} alerts?`,
+                    confirmLabel: tl('Delete all'),
+                    danger: true,
+                  }).then((ok) => {
+                    if (ok) run(() => clearAlerts('all'), 'Alerts not deleted')();
+                    else setMenu(false);
+                  });
                 }}
               >
                 {tl('Delete all alerts')}

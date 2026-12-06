@@ -8,7 +8,7 @@
 //! after `need` columns below it or once it leaves the range.
 
 use crate::color::Color;
-use crate::heatmap::Grid;
+use crate::heatmap::{Grid, Profile};
 use crate::paint::{Align, Baseline, Frame, Rect};
 use std::collections::{HashMap, HashSet};
 
@@ -248,6 +248,43 @@ fn age_label(since_ms: i64, now_ms: i64) -> String {
     }
 }
 
+/// The price interval `[lo, hi]` a wall occupies on screen: when the right-edge
+/// order book profile runs on its own grid (live book or coarser price grid),
+/// align the band to the matching profile bar (the loudest overlapping bar when
+/// the profile is finer than the heatmap feed, or the enclosing bar otherwise);
+/// fall back to the feed row `[price, price + grid_step]`.
+pub fn band_for(price: f64, grid_step: f64, profile: Option<&Profile>) -> (f64, f64) {
+    let fallback = (price, price + grid_step.max(0.0));
+    let Some(p) = profile.filter(|p| !p.is_empty() && p.step > 0.0 && p.step.is_finite()) else {
+        return fallback;
+    };
+    let n = p.rows.len();
+    if p.step < grid_step * (1.0 - 1e-9) {
+        let eps = p.step * 1e-6;
+        let lo_bound = price + eps;
+        let hi_bound = price + grid_step - eps;
+        if hi_bound <= p.base || lo_bound >= p.foot(n) {
+            return fallback;
+        }
+        let first = ((lo_bound - p.base) / p.step).floor().max(0.0) as usize;
+        let last = (((hi_bound - p.base) / p.step).floor().max(0.0) as usize).min(n - 1);
+        let mut best: Option<(usize, f32)> = None;
+        for r in first..=last {
+            let v = p.rows[r];
+            if v > 0.0 && best.is_none_or(|(_, bv)| v > bv) {
+                best = Some((r, v));
+            }
+        }
+        if let Some((r, _)) = best {
+            return (p.foot(r), p.foot(r) + p.step);
+        }
+    }
+    if let Some(r) = p.row_of(price + grid_step * 0.5) {
+        return (p.foot(r), p.foot(r) + p.step);
+    }
+    fallback
+}
+
 /// The tags, at the plot's right edge at each wall's own price: biggest first,
 /// at most seven, none within 21 px of one already placed. Returns drawn `(rect, price, side)`.
 #[allow(clippy::too_many_arguments)]
@@ -257,6 +294,7 @@ pub fn paint(
     x_of: &dyn Fn(i64) -> Option<f32>,
     y_of: &dyn Fn(f64) -> f32,
     step: f64,
+    profile: Option<&Profile>,
     walls: &[Wall],
     char_width: f32,
     selected: Option<(f64, Side)>,
@@ -270,7 +308,11 @@ pub fn paint(
         if placed.len() >= MOST_TAGS {
             break;
         }
-        let y = y_of(wall.price + step / 2.0);
+        let (band_lo, band_hi) = band_for(wall.price, step, profile);
+        let band_top = y_of(band_hi);
+        let band_bottom = y_of(band_lo);
+        let band_h = (band_bottom - band_top).max(1.5);
+        let y = band_top + band_h * 0.5;
         if !(y >= top && y <= bottom) || placed.iter().any(|p| (p - y).abs() < TAG_GAP) {
             continue;
         }
@@ -292,14 +334,15 @@ pub fn paint(
                 f.hline(dx, dx + seg, y, 1.2, SELECTED_YELLOW);
                 dx += 9.0;
             }
-            // Highlight box from `wall.since` to the pill, with `up 8m` badge above it.
+            // Highlight box from `wall.since` to the right edge at the exact orderbook bar height, with `up 8m` badge above it.
             let start_x = x_of(wall.since).unwrap_or(x - 56.0).clamp(plot.x + 4.0, x - 28.0);
-            let span_w = (right - start_x).max(40.0);
-            f.rect(start_x, box_top, span_w, TAG_HEIGHT, SELECTED_YELLOW.with_alpha(30));
-            f.stroke_rect(start_x, box_top, span_w, TAG_HEIGHT, 1.2, SELECTED_YELLOW);
+            let span_w = (plot.right() - start_x).max(40.0);
+            f.rect(start_x, band_top, span_w, band_h, SELECTED_YELLOW.with_alpha(30));
+            f.stroke_rect(start_x, band_top, span_w, band_h, 1.2, SELECTED_YELLOW);
             let up_txt = age_label(wall.since, now_ms);
             let up_w = up_txt.chars().count() as f32 * char_width + 12.0;
-            let up_y = (box_top - 18.0).max(plot.y + 2.0);
+            let badge_anchor = if start_x + up_w > x - 2.0 { band_top.min(box_top) } else { band_top };
+            let up_y = (badge_anchor - 18.0).max(plot.y + 2.0);
             f.rect(start_x, up_y, up_w, 16.0, SELECTED_YELLOW);
             f.text(start_x + 6.0, up_y + 8.5, up_txt, SELECTED_DARK, Align::Left, Baseline::Middle, TAG_TEXT, None, Some(plot));
         }
@@ -383,7 +426,7 @@ mod tests {
         let mut f = Frame::default();
         f.begin(400.0, 400.0, 1.0, Color::hex(0x000000));
         let x_of = |_: i64| None;
-        let drawn = paint(&mut f, plot, &x_of, &y, 10.0, &walls, 6.0, None, 60_000);
+        let drawn = paint(&mut f, plot, &x_of, &y, 10.0, None, &walls, 6.0, None, 60_000);
         assert_eq!(drawn.len(), 7, "seven at most");
         assert_eq!(drawn[0].1, 99_000.0, "the biggest first");
         assert!(f.texts.iter().any(|t| t.text == "Bid wall 20.00M"), "{:?}", f.texts.iter().map(|t| &t.text).collect::<Vec<_>>());
@@ -392,7 +435,52 @@ mod tests {
         let close = [Wall { side: Side::Bid, price: 99_000.0, usd: 2e6, since: 0 }, Wall { side: Side::Bid, price: 99_025.0, usd: 1e6, since: 0 }];
         let mut f = Frame::default();
         f.begin(400.0, 400.0, 1.0, Color::hex(0x000000));
-        assert_eq!(paint(&mut f, plot, &x_of, &y, 10.0, &close, 6.0, None, 60_000).len(), 1);
+        assert_eq!(paint(&mut f, plot, &x_of, &y, 10.0, None, &close, 6.0, None, 60_000).len(), 1);
+    }
+
+    #[test]
+    fn selected_wall_block_matches_orderbook_bar_height_and_profile_grid() {
+        // Finer live orderbook profile ($0.05 step) inside a $0.10 heatmap feed row:
+        // wall at $62.50..$62.60 should align to the loudest $0.05 bar ($62.55..$62.60).
+        let profile = Profile::from_levels(&[(62.50, 1_200_000.0), (62.55, 4_660_000.0), (62.60, 800_000.0)], 0.05);
+        let (lo, hi) = band_for(62.50, 0.10, Some(&profile));
+        assert!((lo - 62.55).abs() < 1e-9 && (hi - 62.60).abs() < 1e-9, "got ({lo}, {hi})");
+
+        // Coarser profile ($0.25 step) enclosing a $0.10 feed row: aligns to the $0.25 bar.
+        let coarse = Profile::from_levels(&[(62.50, 5_000_000.0), (62.75, 1_000_000.0)], 0.25);
+        let (clo, chi) = band_for(62.50, 0.10, Some(&coarse));
+        assert!((clo - 62.50).abs() < 1e-9 && (chi - 62.75).abs() < 1e-9, "got ({clo}, {chi})");
+
+        // Selected highlight box uses the bar's pixel height (10 px here), not hardcoded TAG_HEIGHT (18 px).
+        let plot = Rect { x: 0.0, y: 0.0, w: 400.0, h: 400.0 };
+        let y = |p: f64| 300.0 - (p - 62.0) as f32 * 200.0; // $0.05 -> 10 px
+        let wall = [Wall { side: Side::Ask, price: 62.50, usd: 4_660_000.0, since: 1000 }];
+        let mut f = Frame::default();
+        f.begin(400.0, 400.0, 1.0, Color::hex(0x000000));
+        let x_of = |_: i64| Some(80.0);
+        let drawn = paint(&mut f, plot, &x_of, &y, 0.10, Some(&profile), &wall, 6.0, Some((62.50, Side::Ask)), 61_000);
+        assert_eq!(drawn.len(), 1);
+        let expected_top = y(62.60);
+        let expected_h = y(62.55) - y(62.60);
+        let fill_rgba = [SELECTED_YELLOW.r, SELECTED_YELLOW.g, SELECTED_YELLOW.b, 30];
+        let mut xs = Vec::new();
+        let mut ys = Vec::new();
+        for (i, rgba) in f.colors.chunks_exact(4).enumerate() {
+            if rgba == fill_rgba {
+                xs.push(f.positions[i * 2]);
+                ys.push(f.positions[i * 2 + 1]);
+            }
+        }
+        assert!(!ys.is_empty(), "selected wall highlight fill vertices");
+        let min_y = ys.iter().copied().fold(f32::INFINITY, f32::min);
+        let max_y = ys.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let max_x = xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        assert!((min_y - expected_top).abs() < 0.01, "y={min_y} expected={expected_top}");
+        assert!(((max_y - min_y) - expected_h).abs() < 0.01, "h={} expected={expected_h}", max_y - min_y);
+        assert!((max_x - plot.right()).abs() < 0.01, "extends to plot right: max_x={max_x}");
+        // Pill tag itself stays readable at TAG_HEIGHT (18 px) centered on the bar.
+        assert!((drawn[0].0.h - TAG_HEIGHT).abs() < 0.01);
+        assert!(((drawn[0].0.y + drawn[0].0.h * 0.5) - (expected_top + expected_h * 0.5)).abs() < 0.01);
     }
 
     #[test]

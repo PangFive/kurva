@@ -7,6 +7,7 @@
 import { createMemo, createSignal, For, Show, type JSX } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { useDismiss } from '../lib/dismiss';
+import { confirmDialog, promptDialog } from '../lib/dialog';
 import { tl, tlf } from '../lib/i18n';
 import { Icon, type IconName } from '../lib/icons';
 import { toast } from '../lib/toasts';
@@ -42,12 +43,18 @@ export function WorkspaceTabs() {
   const [menu, setMenu] = createSignal(false);
   useDismiss(menu, () => setMenu(false));
   let strip!: HTMLElement;
-  const rename = (id: string, name: string) => {
-    const next = prompt(tl('Rename workspace'), name);
-    if (next) renameWorkspace(id, next);
+  const rename = async (id: string, name: string) => {
+    const next = await promptDialog({ title: tl('Rename workspace'), initial: name, placeholder: tl('Workspace name'), maxLength: 40, confirmLabel: tl('Rename') });
+    if (next?.trim()) renameWorkspace(id, next.trim());
   };
-  const close = (id: string, name: string) => {
-    if (!confirm(tlf('Close {0}? Its layout and the drawings made in it are deleted.', name))) return;
+  const close = async (id: string, name: string) => {
+    const ok = await confirmDialog({
+      title: tlf('Close {0}', name),
+      message: tlf('Close {0}? Its layout and the drawings made in it are deleted.', name),
+      confirmLabel: tl('Close'),
+      danger: true,
+    });
+    if (!ok) return;
     void closeWorkspace(id);
   };
   return (
@@ -63,13 +70,13 @@ export function WorkspaceTabs() {
                 class="wst-name"
                 data-tip={tl('Double-click to rename')}
                 onClick={() => switchWorkspace(tab.id)}
-                onDblClick={() => rename(tab.id, tab.name)}
-                onAuxClick={(e) => e.button === 1 && workspaceTabs().length > 1 && close(tab.id, tab.name)}
+                onDblClick={() => void rename(tab.id, tab.name)}
+                onAuxClick={(e) => e.button === 1 && workspaceTabs().length > 1 && void close(tab.id, tab.name)}
               >
                 {tab.name}
               </button>
               <Show when={workspaceTabs().length > 1}>
-                <button class="wst-x" aria-label={tlf('Close {0}', tab.name)} data-tip={tlf('Close {0}', tab.name)} onClick={() => close(tab.id, tab.name)}>
+                <button class="wst-x" aria-label={tlf('Close {0}', tab.name)} data-tip={tlf('Close {0}', tab.name)} onClick={() => void close(tab.id, tab.name)}>
                   <Icon name="close" size={9} stroke={2.4} />
                 </button>
               </Show>
@@ -257,15 +264,31 @@ function Card(props: { template: Template; onOpen(t: Template): void }) {
       <Show when={own()}>
         <span class="wst-card-acts">
           {act('pencil', tl('Rename'), () => {
-            const next = prompt(tl('Rename'), t().name);
-            if (next) renameTemplate(t().id, next);
+            const cur = t();
+            void promptDialog({ title: tl('Rename template'), initial: cur.name, placeholder: tl('Template name'), maxLength: 40, confirmLabel: tl('Rename') }).then((next) => {
+              if (next?.trim()) renameTemplate(cur.id, next.trim());
+            });
           })}
           {act('reset', tl('Overwrite with current workspace'), () => {
-            if (!confirm(tlf('Overwrite template "{0}" with the current workspace?', t().name))) return;
-            void overwriteTemplate(t().id).then(() => toast({ tone: 'info', title: tlf('"{0}" updated', t().name) }));
+            const cur = t();
+            void confirmDialog({
+              title: tl('Overwrite template'),
+              message: tlf('Overwrite template "{0}" with the current workspace?', cur.name),
+              confirmLabel: tl('Overwrite'),
+              danger: true,
+            }).then((ok) => {
+              if (!ok) return;
+              void overwriteTemplate(cur.id).then(() => toast({ tone: 'info', title: tlf('"{0}" updated', cur.name) }));
+            });
           })}
           {act('trash', tl('Delete'), () => {
-            if (confirm(tlf('Delete template "{0}"?', t().name))) deleteTemplate(t().id);
+            const cur = t();
+            void confirmDialog({
+              title: tl('Delete template'),
+              message: tlf('Delete template "{0}"?', cur.name),
+              confirmLabel: tl('Delete'),
+              danger: true,
+            }).then((ok) => ok && deleteTemplate(cur.id));
           })}
         </span>
       </Show>

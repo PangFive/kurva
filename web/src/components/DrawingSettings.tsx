@@ -300,16 +300,14 @@ export function DrawingSettings(props: {
             </Row>
             <Row label="Grouping">
               <select class="dinput" value={str('vpGrouping', 'auto')} onChange={(e) => set('vpGrouping', e.currentTarget.value)}>
-                <option value="auto">{tl('Automatic')}</option>
+                <option value="auto">{tl('Automatic (Price grid)')}</option>
                 <option value="manual">{tl('Manual (Ticks)')}</option>
               </select>
             </Row>
             <Show
               when={str('vpGrouping', 'auto') === 'manual'}
               fallback={
-                <Row label="Auto rows">
-                  <input class="dinput num" type="number" min="15" max="200" step="5" value={num('vpRows', 70)} onChange={(e) => set('vpRows', Number(e.currentTarget.value) || 70)} />
-                </Row>
+                <p class="dnote">{tl('Auto sizes rows by price (~0.02% per bar) for finer bars across BTC and altcoins.')}</p>
               }
             >
               <Row label="Manual ticks">

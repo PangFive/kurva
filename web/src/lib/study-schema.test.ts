@@ -56,13 +56,13 @@ Deno.test('what a new indicator paints besides lines has a row of its own', () =
   const keys = (id: string) => studyPlots(id, []).map((p) => p.key);
   assertEquals(keys('sessions'), ['asia', 'london', 'ny']);
   assertEquals(keys('moon'), ['full', 'new']);
-  assertEquals(keys('vpvr:24:70:30:0'), ['up', 'down', 'poc', 'va']);
+  assertEquals(keys('vpvr:24:70:30:0'), ['up', 'down', 'vol', 'contour', 'poc', 'va', 'vwap']);
   assertEquals(studyPlots('bb:20:2', [{ id: 'bb:20:2:upper', label: 'Upper', color: '#000', width: 1 }]).map((p) => p.key), ['upper', 'fill']);
   assertEquals(studyPlots('ichimoku:9:26:52:26', [{ id: 'ichimoku:9:26:52:26:leadA', label: 'Lead A', color: '#000', width: 1 }]).map((p) => [p.key, p.label]), [['leadA', 'Leading span A'], ['cloudUp', 'Cloud, A above B'], ['cloudDown', 'Cloud, A below B']]);
   assertEquals(studyPlots('volumedelta:0', [{ id: 'volumedelta:0:histogram', label: 'Delta', color: '#000', width: 1 }]).map((p) => p.key), ['histogram', 'histogramDown']);
   assertEquals(studyPlots('volumedelta:1', [{ id: 'volumedelta:1:cvd', label: 'CVD', color: '#000', width: 1 }]).map((p) => p.key), ['cvd'], 'a line has no second colour');
   // Levels the legend reads are not drawn as lines of their own: a width of 0.
-  assertEquals(studyPlots('vpvr:24:70:30:0', [{ id: 'vpvr:24:70:30:0:poc', label: 'POC', color: '#000', width: 0 }]).map((p) => p.key), ['up', 'down', 'poc', 'va']);
+  assertEquals(studyPlots('vpvr:24:70:30:0', [{ id: 'vpvr:24:70:30:0:poc', label: 'POC', color: '#000', width: 0 }]).map((p) => p.key), ['up', 'down', 'vol', 'contour', 'poc', 'va', 'vwap']);
 });
 
 Deno.test('a vwap lists its value area, shading and last period’s levels', () => {

@@ -2582,6 +2582,7 @@ body { background: var(--border); font-feature-settings: 'tnum' 1; }
 .hm-seg.four { grid-template-columns: repeat(4, 1fr); width: 100%; }
 .hm-seg button { background: transparent; border: 1px solid transparent; border-radius: 4px; color: var(--text-2); padding: 4px 8px; font-size: 11.5px; cursor: pointer; font-weight: 500; }
 .hm-seg button.active { background: var(--lg-elevated); color: #fff; border-color: #ffffff44; font-weight: 600; }
+.hm-seg button:disabled { opacity: 0.4; cursor: not-allowed; }
 .hm-pal-box { position: relative; min-width: 175px; }
 .hm-pal-wrap { display: flex; align-items: center; gap: 7px; background: var(--lg-surface); border: 1px solid var(--lg-line); border-radius: 6px; padding: 5px 10px; width: 100%; color: #fff; font-size: 12px; cursor: pointer; }
 .hm-pal-name { flex: 1; text-align: left; }
@@ -2616,6 +2617,9 @@ body { background: var(--border); font-feature-settings: 'tnum' 1; }
 .hm-full-btn { background: var(--lg-surface); border: 1px solid var(--lg-line); border-radius: 6px; color: var(--text-2); padding: 6px 10px; font-size: 11.5px; font-weight: 600; cursor: pointer; }
 .hm-full-btn.active { background: var(--lg-elevated); color: #fff; border-color: #ffffff44; }
 .hm-num { width: 72px; background: var(--lg-surface); border: 1px solid var(--lg-line); border-radius: 5px; padding: 4px 8px; color: #fff; font-size: 12px; text-align: right; }
+.hm-select { min-width: 148px; height: 30px; line-height: 1.2; background: var(--lg-surface); border: 1px solid var(--lg-line); border-radius: 6px; padding: 0 8px; color: #fff; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.hm-select option { background: #14171f; color: #e8eaef; }
+.hm-meta { font-size: 11px; font-weight: 500; color: var(--text-3); font-variant-numeric: tabular-nums; }
 
 /* ---- DOM Book | Walls | Wall events Tabs ---- */
 .dom-tabs { display: grid; grid-template-columns: repeat(3, 1fr); border-bottom: 1px solid var(--lg-line); background: var(--lg-surface); flex: none; }
@@ -2733,3 +2737,28 @@ body { background: var(--border); font-feature-settings: 'tnum' 1; }
 
 /* A menu hung from the top bar never runs past the window: it scrolls instead. */
 .layouts-menu, .layout-menu { max-height: calc(100dvh - var(--bar-top) - 16px); overflow-y: auto; }
+
+/* ---- In-app confirm & prompt dialog (replaces native browser popups) ---- */
+.mx-dialog-backdrop { z-index: 120; align-items: center; padding: 16px; }
+.mx-confirm-dialog { width: min(420px, 100vw - 32px); border-radius: 14px; font-family: var(--font-ui); color: var(--text); }
+.mx-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; padding: 12px 14px 10px 18px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.mx-dialog-head .title { font-size: .9375rem; font-weight: 600; color: var(--text); }
+.mx-dialog-close { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; color: var(--dim); background: var(--surface-2); }
+.mx-dialog-close:hover { color: var(--text); background: var(--surface-3); }
+.mx-dialog-body { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; }
+.mx-dialog-msg { margin: 0; font-size: .8125rem; line-height: 1.5; color: color-mix(in oklab, var(--text) 88%, var(--surface)); }
+.mx-dialog-input { width: 100%; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); background: var(--surface-2); font-size: .8125rem; }
+.mx-dialog-input:focus { outline: none; border-color: color-mix(in oklab, var(--border), var(--text) 45%); }
+.mx-dialog-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px 14px 18px; border-top: 1px solid var(--border); background: var(--surface); }
+.mx-dialog-hint { font-size: .6875rem; color: var(--dim); }
+.mx-dialog-acts { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.mx-dialog-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 72px; height: 32px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: .78rem; font-weight: 600; }
+.mx-dialog-btn:hover { background: var(--surface-3); }
+.mx-dialog-btn:focus-visible { outline: 2px solid color-mix(in oklab, var(--text) 55%, transparent); outline-offset: 1px; }
+.mx-dialog-btn.primary { border-color: transparent; background: var(--text); color: var(--bg); }
+.mx-dialog-btn.primary:hover { background: color-mix(in oklab, var(--text) 88%, var(--surface)); }
+.mx-dialog-btn.danger { border-color: transparent; background: var(--bear); color: #fff; }
+.mx-dialog-btn.danger:hover { background: color-mix(in oklab, var(--bear) 85%, white); }
+@media (max-width: 480px) {
+  .mx-dialog-hint { display: none; }
+}

@@ -794,6 +794,16 @@ impl ChartEngine {
         self.chart.set_heatmap(1, grid);
     }
 
+    /// Packed live order book levels `[p0, qty0, p1, qty1, ...]` in coins, with native tick and nearer-side reach share.
+    pub fn set_live_book(&mut self, tick: f64, reach: f64, flat: &[f64]) {
+        let levels = flat
+            .chunks_exact(2)
+            .filter(|c| c[0].is_finite() && c[0] > 0.0 && c[1].is_finite() && c[1] > 0.0)
+            .map(|c| (c[0], c[1]))
+            .collect();
+        self.chart.set_live_book(tick, reach, levels);
+    }
+
     pub fn set_gex(&mut self, raw: &str) {
         self.chart.set_gex(raw);
     }

@@ -417,6 +417,155 @@ impl Grid {
     }
 }
 
+/// The right-edge book profile on rows of its own height: row `r` runs from
+/// `base + r × step` a step up. Built from the market's live order book, or
+/// from the feed's newest column put onto coarser rows, where the reader asks
+/// for a price grid other than the feed's.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Profile {
+    pub base: f64,
+    pub step: f64,
+    pub rows: Vec<f32>,
+}
+
+/// The most rows a profile holds: a coarser step past that.
+const PROFILE_ROWS: usize = 40_000;
+
+impl Profile {
+    /// `(price, value)` levels summed onto rows `step` tall, the rows on whole
+    /// multiples of `step` (as the DOM groups ticks), not the lowest level's price.
+    pub fn from_levels(levels: &[(f64, f64)], step: f64) -> Self {
+        if !(step > 0.0 && step.is_finite()) {
+            return Self::default();
+        }
+        let ok = |p: f64, v: f64| p.is_finite() && p > 0.0 && v.is_finite() && v > 0.0;
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for &(p, v) in levels {
+            if ok(p, v) {
+                lo = lo.min(p);
+                hi = hi.max(p);
+            }
+        }
+        if !(lo <= hi) {
+            return Self::default();
+        }
+        let mut step = step;
+        while ((hi - lo) / step) as usize + 2 > PROFILE_ROWS {
+            step *= 2.0;
+        }
+        let base = (lo / step + 1e-9).floor() * step;
+        let n = ((hi - base) / step + 1e-9).floor() as usize + 1;
+        let mut rows = vec![0.0f32; n];
+        for &(p, v) in levels {
+            if ok(p, v) {
+                let r = (((p - base) / step + 1e-9).floor().max(0.0) as usize).min(n - 1);
+                rows[r] += v as f32;
+            }
+        }
+        Self { base, step, rows }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.iter().all(|v| *v <= 0.0)
+    }
+
+    /// A row's foot.
+    pub fn foot(&self, r: usize) -> f64 {
+        self.base + r as f64 * self.step
+    }
+
+    /// The row holding `price`.
+    pub fn row_of(&self, price: f64) -> Option<usize> {
+        let r = ((price - self.base) / self.step + 1e-9).floor();
+        (r >= 0.0 && (r as usize) < self.rows.len()).then_some(r as usize)
+    }
+}
+
+/// Which book the right-edge profile reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfileSource {
+    /// The live book where it reaches far enough either side of the price, else the feed's.
+    Auto,
+    /// The exchange's own order book, as the page hears it.
+    Live,
+    /// The heatmap feed's newest column.
+    Feed,
+}
+
+impl ProfileSource {
+    pub fn from_param(v: f64) -> Self {
+        match v.round() as i64 {
+            1 => Self::Live,
+            2 => Self::Feed,
+            _ => Self::Auto,
+        }
+    }
+}
+
+/// Ticks a profile row can span, as the DOM groups them.
+pub const GRID_TICKS: [u32; 13] = [1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10_000];
+/// Auto: rows about two basis points tall, as the feed has them for BTC ($10 at $45,000).
+const AUTO_GRID_SHARE: f64 = 0.0002;
+/// Auto reads the live book where it reaches this share of the price either side; nearer, the feed's.
+pub const LIVE_REACH: f64 = 0.03;
+
+/// The ticks a row spans in Auto: the fewest of `GRID_TICKS` reaching two basis points of `price`.
+pub fn auto_ticks(tick: f64, price: f64) -> u32 {
+    if !(tick > 0.0 && price > 0.0) {
+        return 1;
+    }
+    let want = price * AUTO_GRID_SHARE;
+    GRID_TICKS.iter().copied().find(|m| f64::from(*m) * tick >= want * (1.0 - 1e-9)).unwrap_or(GRID_TICKS[GRID_TICKS.len() - 1])
+}
+
+/// A step without the float noise of multiplying: twelve significant digits.
+fn tidy(x: f64) -> f64 {
+    if x > 0.0 && x.is_finite() {
+        format!("{x:.11e}").parse().unwrap_or(x)
+    } else {
+        x
+    }
+}
+
+/// The profile's row height: `ticks` of `tick` (0 for Auto), and never finer
+/// than the book it is read from (`floor`), of which it is a whole number.
+pub fn grid_step(tick: f64, ticks: u32, price: f64, floor: f64) -> f64 {
+    let ticks = if ticks == 0 { auto_ticks(tick, price) } else { ticks };
+    let want = if tick > 0.0 { tick * f64::from(ticks) } else { 0.0 };
+    if !(floor > 0.0) {
+        return tidy(want);
+    }
+    if !(want > floor * (1.0 + 1e-9)) {
+        return tidy(floor);
+    }
+    tidy((want / floor - 1e-9).ceil() * floor)
+}
+
+/// What the right-edge profile shows: the live book or the feed's, at what row height.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProfileChoice {
+    pub live: bool,
+    pub step: f64,
+}
+
+/// Which book the profile reads and how tall its rows are. `reach`: how far the
+/// live book runs past `price` on its nearer side, as a share of it (0 with none);
+/// `feed_step` the feed's own row height (0 with no feed); `tick` the market's step.
+/// The live book asked for and not yet come: the feed's, so something shows.
+pub fn choose_profile(source: ProfileSource, reach: f64, has_live: bool, feed_step: f64, tick: f64, ticks: u32, price: f64) -> Option<ProfileChoice> {
+    let has_feed = feed_step > 0.0;
+    let live = match source {
+        ProfileSource::Live => has_live,
+        ProfileSource::Feed => !has_feed && has_live,
+        ProfileSource::Auto => has_live && (reach >= LIVE_REACH || !has_feed),
+    };
+    if !live && !has_feed {
+        return None;
+    }
+    let step = if live { grid_step(tick, ticks, price, tick) } else { grid_step(tick, ticks, price, feed_step) };
+    (step > 0.0).then_some(ProfileChoice { live, step })
+}
+
 /// What the hover card shows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Matrix {
@@ -523,6 +672,8 @@ pub struct View<'a> {
     /// takes its asks' colour from a row whose middle is at or over it.
     pub close_at: Option<&'a dyn Fn(i64) -> Option<f64>>,
     pub hover: Option<ProfileHover<'a>>,
+    /// The edge profile at its own rows, where it is not the grid's newest column (or visible cells) as they are.
+    pub profile: Option<&'a Profile>,
 }
 
 /// How wide the density profile is, as a share of the plot.
@@ -572,6 +723,11 @@ fn first_where(n: usize, past: impl Fn(usize) -> bool) -> usize {
 
 pub fn paint(f: &mut Frame, view: &View<'_>, grid: &Grid, s: Settings, raster: &mut Raster, generation: u64) {
     if grid.is_empty() || grid.step <= 0.0 || grid.times.is_empty() {
+        if s.profile && s.show != 1 {
+            if let Some(p) = view.profile.filter(|p| !p.is_empty()) {
+                paint_profile(f, view, &s, p.step, &p.rows, &|r| p.foot(r), &|price| p.row_of(price));
+            }
+        }
         return;
     }
     let plot = view.plot;
@@ -764,76 +920,9 @@ pub fn paint(f: &mut Frame, view: &View<'_>, grid: &Grid, s: Settings, raster: &
     }
     let rows_sum = &raster.rows;
     if s.profile && s.show != 1 {
-        let loudest = rows_sum.iter().copied().fold(0.0f32, f32::max);
-        if loudest > 0.0 {
-            let room = plot.w * PROFILE_SHARE;
-            for r in r0.saturating_sub(1)..(r1 + 1).min(rows_sum.len()) {
-                let sum = rows_sum[r];
-                if sum <= 0.0 {
-                    continue;
-                }
-                let foot = grid.prices[r];
-                let (top, bottom) = ((view.y)(foot + grid.step), (view.y)(foot));
-                if bottom < plot.y || top > plot.bottom() {
-                    continue;
-                }
-                let row_h = (bottom - top).max(1.5);
-                let share = (sum / loudest).powf(0.68);
-                let w = (room * share).max(1.5);
-                let left = plot.right() - w;
-                let base_color = match view.sides {
-                    Some((price, bid, ask)) => if foot < price { bid } else { ask },
-                    None => s.palette.shade(0.35 + 0.65 * share),
-                };
-                // Translucent mountain fill + crisp 2px cap on the left edge.
-                f.rect(left, top, w, row_h, base_color.with_alpha((36.0 + 72.0 * share) as u8));
-                f.rect(left, top, w.min(2.0), row_h, base_color.with_alpha((175.0 + 75.0 * share) as u8));
-            }
-            if let Some(h) = &view.hover {
-                if let Some((px, py)) = h.pointer {
-                    if px >= plot.right() - room - 8.0 && px <= plot.right() && py >= plot.y && py <= plot.bottom() {
-                        if let Some(hr) = grid.row_of(h.price) {
-                            let sum = rows_sum.get(hr).copied().unwrap_or(0.0);
-                            if sum > 0.0 {
-                                let foot = grid.prices[hr];
-                                let (top, bottom) = ((view.y)(foot + grid.step), (view.y)(foot));
-                                let y_mid = (top + bottom) * 0.5;
-                                let share = (sum / loudest).powf(0.68);
-                                let w = (room * share).max(18.0);
-                                let bar_left = plot.right() - w;
-                                let (side_word, hi_color) = match view.sides {
-                                    Some((price, bid, ask)) => {
-                                        if foot < price { ("Buy", bid) } else { ("Sell", ask) }
-                                    }
-                                    None => ("Liq", s.palette.shade(1.0)),
-                                };
-                                f.rect(bar_left, y_mid - 1.5, w, 3.0, hi_color.with_alpha(255));
-                                let fmt_sum = if sum >= 1e9 {
-                                    format!("{:.1}B", sum / 1e9)
-                                } else if sum >= 1e6 {
-                                    format!("{:.1}M", sum / 1e6)
-                                } else if sum >= 1e3 {
-                                    format!("{:.1}K", sum / 1e3)
-                                } else {
-                                    format!("{:.0}", sum)
-                                };
-                                let label = format!("{} · {} {} {}", (h.format)(foot), side_word, fmt_sum, h.unit);
-                                f.text(
-                                    bar_left - 8.0,
-                                    y_mid,
-                                    label,
-                                    Color::hex(0xe8eaef),
-                                    Align::Right,
-                                    Baseline::Middle,
-                                    h.font,
-                                    Some(Color::hex(0x0e1015).with_alpha(210)),
-                                    Some(plot),
-                                );
-                            }
-                        }
-                    }
-                }
-            }
+        match view.profile {
+            Some(p) if !p.is_empty() => paint_profile(f, view, &s, p.step, &p.rows, &|r| p.foot(r), &|price| p.row_of(price)),
+            _ => paint_profile(f, view, &s, grid.step, rows_sum, &|r| grid.prices[r], &|price| grid.row_of(price)),
         }
     }
     if s.key_levels {
@@ -841,6 +930,94 @@ pub fn paint(f: &mut Frame, view: &View<'_>, grid: &Grid, s: Settings, raster: &
             let y_mid = ((view.y)(grid.prices[r]) + (view.y)(grid.prices[r] + grid.step)) * 0.5;
             if y_mid >= plot.y && y_mid <= plot.bottom() {
                 f.hline(plot.x, plot.right(), y_mid, 1.0, s.palette.shade(1.0).with_alpha(0xd0));
+            }
+        }
+    }
+}
+
+/// The density profile against the right edge: a bar a row, as long as its
+/// share of the loudest row, with the hovered row's readout. `foot` gives a
+/// row's foot (rising with the row), `row_of` the row holding a price.
+fn paint_profile(f: &mut Frame, view: &View<'_>, s: &Settings, step: f64, rows_sum: &[f32], foot_of: &dyn Fn(usize) -> f64, row_of: &dyn Fn(f64) -> Option<usize>) {
+    let plot = view.plot;
+    let n = rows_sum.len();
+    if n == 0 {
+        return;
+    }
+    // The rows on screen, by halving: prices rise, y falls.
+    let r0 = first_where(n, |r| (view.y)(foot_of(r) + step) <= plot.bottom());
+    let r1 = r0 + first_where(n - r0, |k| (view.y)(foot_of(r0 + k)) < plot.y);
+    let vis = r0.saturating_sub(1)..(r1 + 1).min(n);
+    let vis_max = rows_sum[vis.clone()].iter().copied().fold(0.0f32, f32::max);
+    let loudest = if vis_max > 0.0 { vis_max } else { rows_sum.iter().copied().fold(0.0f32, f32::max) };
+    if !(loudest > 0.0) {
+        return;
+    }
+    let room = plot.w * PROFILE_SHARE;
+    for r in vis {
+        let sum = rows_sum[r];
+        if sum <= 0.0 {
+            continue;
+        }
+        let foot = foot_of(r);
+        let (top, bottom) = ((view.y)(foot + step), (view.y)(foot));
+        if bottom < plot.y || top > plot.bottom() {
+            continue;
+        }
+        let row_h = (bottom - top).max(1.5);
+        let share = (sum / loudest).powf(0.68);
+        let w = (room * share).max(1.5);
+        let left = plot.right() - w;
+        let base_color = match view.sides {
+            Some((price, bid, ask)) => if foot < price { bid } else { ask },
+            None => s.palette.shade(0.35 + 0.65 * share),
+        };
+        // Translucent mountain fill + crisp 2px cap on the left edge.
+        f.rect(left, top, w, row_h, base_color.with_alpha((36.0 + 72.0 * share) as u8));
+        f.rect(left, top, w.min(2.0), row_h, base_color.with_alpha((175.0 + 75.0 * share) as u8));
+    }
+    if let Some(h) = &view.hover {
+        if let Some((px, py)) = h.pointer {
+            if px >= plot.right() - room - 8.0 && px <= plot.right() && py >= plot.y && py <= plot.bottom() {
+                if let Some(hr) = row_of(h.price) {
+                    let sum = rows_sum.get(hr).copied().unwrap_or(0.0);
+                    if sum > 0.0 {
+                        let foot = foot_of(hr);
+                        let (top, bottom) = ((view.y)(foot + step), (view.y)(foot));
+                        let y_mid = (top + bottom) * 0.5;
+                        let share = (sum / loudest).powf(0.68);
+                        let w = (room * share).max(18.0);
+                        let bar_left = plot.right() - w;
+                        let (side_word, hi_color) = match view.sides {
+                            Some((price, bid, ask)) => {
+                                if foot < price { ("Buy", bid) } else { ("Sell", ask) }
+                            }
+                            None => ("Liq", s.palette.shade(1.0)),
+                        };
+                        f.rect(bar_left, y_mid - 1.5, w, 3.0, hi_color.with_alpha(255));
+                        let fmt_sum = if sum >= 1e9 {
+                            format!("{:.1}B", sum / 1e9)
+                        } else if sum >= 1e6 {
+                            format!("{:.1}M", sum / 1e6)
+                        } else if sum >= 1e3 {
+                            format!("{:.1}K", sum / 1e3)
+                        } else {
+                            format!("{:.0}", sum)
+                        };
+                        let label = format!("{} · {} {} {}", (h.format)(foot), side_word, fmt_sum, h.unit);
+                        f.text(
+                            bar_left - 8.0,
+                            y_mid,
+                            label,
+                            Color::hex(0xe8eaef),
+                            Align::Right,
+                            Baseline::Middle,
+                            h.font,
+                            Some(Color::hex(0x0e1015).with_alpha(210)),
+                            Some(plot),
+                        );
+                    }
+                }
             }
         }
     }
@@ -885,7 +1062,7 @@ mod tests {
         f.begin(200.0, 200.0, 1.0, Color::hex(0));
         let x = |_t: i64| Some(50.0);
         let y = |_p: f64| 100.0;
-        let view = View { plot: Rect { x: 0.0, y: 0.0, w: 200.0, h: 200.0 }, x_of: &x, y: &y, bar_spacing: 1.0, sides: None, background: BACKDROP, close_at: None, hover: None };
+        let view = View { plot: Rect { x: 0.0, y: 0.0, w: 200.0, h: 200.0 }, x_of: &x, y: &y, bar_spacing: 1.0, sides: None, background: BACKDROP, close_at: None, hover: None, profile: None };
         paint(&mut f, &view, &g, Settings { opacity: 1.0, profile: false, ..Settings::default() }, &mut Raster::default(), 1);
         assert_eq!(f.vertex_count(), 0, "the cells are a picture, not triangles");
         assert_eq!(painted(&f), 1, "overlapping cells collapse into one pixel");
@@ -947,7 +1124,7 @@ mod tests {
         f.begin(200.0, 200.0, 1.0, Color::hex(0));
         let x = |t: i64| Some(50.0 + t as f32 * 20.0);
         let y = |p: f64| 180.0 - p as f32 * 50.0;
-        let view = View { plot: Rect { x: 0.0, y: 0.0, w: 200.0, h: 200.0 }, x_of: &x, y: &y, bar_spacing: 20.0, sides: None, background: BACKDROP, close_at: None, hover: None };
+        let view = View { plot: Rect { x: 0.0, y: 0.0, w: 200.0, h: 200.0 }, x_of: &x, y: &y, bar_spacing: 20.0, sides: None, background: BACKDROP, close_at: None, hover: None, profile: None };
         paint(&mut f, &view, &g, Settings { opacity: 1.0, profile: false, ..Settings::default() }, &mut Raster::default(), 1);
         // Column t is centred at 50 + 20t; row p runs from 180 - 50(p + 1) to 180 - 50p.
         let colour = |t: i32, p: i32| {
@@ -968,7 +1145,7 @@ mod tests {
         f.begin(200.0, 200.0, 1.0, Color::hex(0));
         let x = |t: i64| Some(50.0 + t as f32 * 20.0);
         let y = |p: f64| 150.0 - p as f32 * 50.0;
-        let view = View { plot: Rect { x: 0.0, y: 0.0, w: 200.0, h: 200.0 }, x_of: &x, y: &y, bar_spacing: 20.0, sides: None, background: BACKDROP, close_at: None, hover: None };
+        let view = View { plot: Rect { x: 0.0, y: 0.0, w: 200.0, h: 200.0 }, x_of: &x, y: &y, bar_spacing: 20.0, sides: None, background: BACKDROP, close_at: None, hover: None, profile: None };
         paint(&mut f, &view, &g, Settings { threshold: 0.5, profile: false, ..Settings::default() }, &mut Raster::default(), 1);
         assert_eq!(painted(&f), 20 * 50, "the loud cell alone: one column wide, one row tall");
     }
@@ -984,6 +1161,49 @@ mod tests {
         assert_eq!(g.row_of(10.0), Some(0));
         assert_eq!(g.row_of(39.99), Some(2));
         assert_eq!(g.row_of(40.0), None);
+    }
+
+    #[test]
+    fn profile_bins_live_book_and_auto_chooses_fine_grid_for_altcoins() {
+        // SOLUSDT at $60 with $0.01 native tick and 16.7% reach vs CoinGlass 0.20 step:
+        // Auto chooses live book at 2 ticks ($0.02), 10x finer than CoinGlass.
+        let choice = choose_profile(ProfileSource::Auto, 0.167, true, 0.20, 0.01, 0, 60.0).expect("choice");
+        assert!(choice.live);
+        assert!((choice.step - 0.02).abs() < 1e-9, "got {}", choice.step);
+
+        // BTCUSDT at $45,000 with $0.10 tick and 0.31% live reach (< 3%):
+        // Auto stays on CoinGlass $10 step.
+        let btc = choose_profile(ProfileSource::Auto, 0.0031, true, 10.0, 0.10, 0, 45_000.0).expect("btc");
+        assert!(!btc.live);
+        assert!((btc.step - 10.0).abs() < 1e-9, "got {}", btc.step);
+
+        // Manual 5 ticks ($0.05) on SOL live book bins 59.81..59.84 into 59.80 and 59.85 into 59.85.
+        let p = Profile::from_levels(&[(59.81, 100.0), (59.84, 50.0), (59.85, 200.0)], 0.05);
+        assert!((p.base - 59.80).abs() < 1e-9);
+        assert_eq!(p.rows.len(), 2);
+        assert!((p.rows[0] - 150.0).abs() < 1e-3);
+        assert!((p.rows[1] - 200.0).abs() < 1e-3);
+        assert_eq!(p.row_of(59.83), Some(0));
+        assert_eq!(p.row_of(59.86), Some(1));
+
+        // Even with an empty CoinGlass grid, paint renders the live profile bars.
+        let mut f = Frame::default();
+        f.begin(200.0, 200.0, 1.0, Color::hex(0));
+        let x = |_t: i64| None;
+        let y = |price: f64| ((60.0 - price) * 1000.0) as f32;
+        let view = View {
+            plot: Rect { x: 0.0, y: 0.0, w: 200.0, h: 200.0 },
+            x_of: &x,
+            y: &y,
+            bar_spacing: 4.0,
+            sides: Some((59.85, Color::hex(0x00c805), Color::hex(0xef4d01))),
+            background: BACKDROP,
+            close_at: None,
+            hover: None,
+            profile: Some(&p),
+        };
+        paint(&mut f, &view, &Grid::default(), Settings { profile: true, ..Settings::default() }, &mut Raster::default(), 1);
+        assert!(f.vertex_count() > 0, "live profile draws even without CoinGlass grid");
     }
 
     /// Every gradient's table over the backgrounds in PALETTE_BACKS, one JSON line each,
@@ -1048,7 +1268,7 @@ mod tests {
                 Some(spacing / 2.0 + (i - first as f32) * spacing)
             };
             let y = |p: f64| (700.0 * (hi - p) / (hi - lo)) as f32;
-            let view = View { plot, x_of: &x, y: &y, bar_spacing: spacing, sides: Some((60_000.0, Color::hex(0x00c805), Color::hex(0xef4d01))), background: BACKDROP, close_at: None, hover: None };
+            let view = View { plot, x_of: &x, y: &y, bar_spacing: spacing, sides: Some((60_000.0, Color::hex(0x00c805), Color::hex(0xef4d01))), background: BACKDROP, close_at: None, hover: None, profile: None };
             let mut f = Frame::default();
             let rounds: u32 = 10;
             let at = Instant::now();

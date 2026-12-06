@@ -25,15 +25,17 @@ export const LAYOUTS: readonly LayoutPreset[] = [
   {
     id: 'why-order-flow',
     name: 'WHY Order Flow',
-    note: 'Session TPO, GEX Levels, Liquidity Heatmap (7–21%), Big traders (25 min), Volume Bubble Delta (siap aktif), Watchlist & DOM',
+    note: 'BTC 5m: Session TPO, GEX Levels, Liquidity Heatmap (7–21%), Big traders (25), Volume Bubble Delta (ready), VPVR, CVD, Watchlist & DOM',
     build: () => {
-      const green = { market: 'bybit-perp:BTCUSDT', timeframe: '5m' };
+      const green = { market: 'binance-perp:BTCUSDT', timeframe: '5m' };
       const at = { link: 'green' as const, ...green };
       const chart: ChartPanelState = {
         ...bareChart(at),
-        studies: 'sessiontpo:0:23:100:100:70:0:0:1:0:2:0:20:0:0:1:1:100:1,gex:3:2:3:7:0:1:0:0,bookheat:0:100:7:1:1:3:21:0:0:0:0:0:1:1:1:0,bigtraders:0:25:0:0:0:0:2.5:0.2:2:10:40:1:1:0:0:0:2:40:10:0:0:3:2:0:6:0,volbubbles:1:25:20:0.35:0.5:2:20:1:0:0',
+        studies: 'sessiontpo:0:23:100:100:70:0:0:1:0:2:0:20:0:0:1:1:100:1,gex:3:2:3:7:0:1:0:0,bookheat:0:100:7:1:1:3:21:0:0:0:0:0:1:1:1:0,bigtraders:0:25:0:0:0:0:2.5:0.2:2:10:40:1:1:0:0:0:2:40:10:0:0:3:2:0:6:0,volbubbles:1:25:20:0.35:0.5:2:20:1:0:0,vpvr:200:70:14:0,cvd:0:0:0',
         hidden: 'ribbon,volume,liquidations,volbubbles:1:25:20:0.35:0.5:2:20:1:0:0:0',
         removed: 'ribbon,volume,liquidations',
+        studyStyles: { 'cvd:0:0:0/cvd': '#ff9800,,' },
+        paneWeights: 'price:3.209,cvd:0.791',
         legendShut: true,
         heatScale: 5,
       };
@@ -52,7 +54,7 @@ export const LAYOUTS: readonly LayoutPreset[] = [
   {
     id: 'why-compare',
     name: 'WHY Compare',
-    note: 'Dual chart compare: Main BTC 5m (Session TPO, GEX, Liquidity Heatmap, Big traders 20, CVD) + Compare SOL 5m (Big traders 200, GEX), Watchlist & DOM',
+    note: 'Dual chart compare: Main BTC 5m (Session TPO, GEX, Liquidity Heatmap, Big traders 20, CVD) + Compare SOL 5m (Big traders 200, GEX, Order Book Profile 5×, VPVR), Watchlist & DOM',
     build: () => {
       const green = { market: 'binance-perp:BTCUSDT', timeframe: '5m' };
       const at = { link: 'green' as const, ...green };
@@ -61,19 +63,21 @@ export const LAYOUTS: readonly LayoutPreset[] = [
         studies: 'sessiontpo:0:25:100:100:70:0:0:1:0:2:0:20:0:0:1:1:100:1,gex:3:2:3:7:0:1:0:0,bookheat:0:100:7:1:1:3:21:0:0:0:0:0:1:1:1:0,bigtraders:0:20:0:0:0:0:2.5:0.2:2:10:40:1:1:0:0:0:2:40:10:0:0:3:2:0:6:0,volbubbles:1:25:20:0.35:0.5:2:20:1:0:0,cvd:0:0:0',
         hidden: 'ribbon,volume,liquidations,volbubbles:1:25:20:0.35:0.5:2:20:1:0:0:0',
         removed: 'ribbon,volume,liquidations',
+        studyStyles: { 'cvd:0:0:0/cvd': '#ff9800,,' },
+        paneWeights: 'price:3.284,cvd:0.716',
         legendShut: true,
         heatScale: 5,
       };
-      const watchlist = newPanel('watchlist', at);
+      const watchlist = { ...newPanel('watchlist', at), detailOpen: false };
       const dom = { ...newPanel('dom', at), unit: 'usd' as const };
       const sideTabs = tabsFor(watchlist, dom);
       sideTabs.active = watchlist.id;
       const compareChart: ChartPanelState = {
         ...bareChart({ link: null, market: 'binance-perp:SOLUSDT', timeframe: '5m' }),
-        studies: 'bigtraders:0:200:0:0:0:0:2.5:0.2:2:10:40:1:1:0:0:0:2:40:10:0:0:4:500:0:500:0,gex:3:2:3:7:0:1:0:0',
+        studies: 'bigtraders:0:200:0:0:0:0:2.5:0.2:2:10:40:1:1:0:0:0:2:40:10:0:0:4:500:0:500:0,gex:3:2:3:7:0:1:0:0,bookheat:0:100:25:1:1:3:61:2:0:0:0:0:1:0:1:0:0:5,vpvr:200:70:14:0',
         hidden: 'ribbon,ema200,volume,liquidations',
         removed: 'ribbon,volume,liquidations',
-        legendShut: false,
+        legendShut: true,
         heatScale: 5,
       };
       return {
@@ -87,7 +91,7 @@ export const LAYOUTS: readonly LayoutPreset[] = [
   {
     id: 'blank',
     name: 'Blank',
-    note: 'Clean chart beside Watchlist, DOM and Liquidations',
+    note: 'Clean chart with Visible Range Volume Profile (VPVR) beside Watchlist, DOM and Liquidations',
     build: () => {
       const d = defaultWorkspace();
       return { root: d.root, panels: d.panels, links: d.links, sync: d.sync };

@@ -426,8 +426,11 @@ pub static STUDIES: [StudyDefinition; 78] = [
     StudyDefinition { kind: StudyKind::VolumeDelta, short: "Vol Delta", group: Group::Delta, params: &[p("view", 0, 0, 1)] },
     // `reset` 0 never, else one more than a place in VWAP_ANCHORS; `view` 0 a line, 1 candles; `smooth` an EMA's length, 0 none.
     StudyDefinition { kind: StudyKind::Cvd, short: "CVD", group: Group::Cvd, params: &[p("reset", 0, 0, 5), p("view", 0, 0, 1), p("smooth", 0, 0, 1000)] },
-    // `side` 0 against the right edge, 1 the left.
-    StudyDefinition { kind: StudyKind::VisibleProfile, short: "VPVR", group: Group::Price, params: &[p("rows", 24, 5, 200), p("va", 70, 1, 100), p("width", 30, 5, 90), p("side", 0, 0, 1)] },
+    // `side` 0 Auto (right edge, automatically moves left when orderbook heatmap profile is active), 1 Left, 2 Right;
+    // `profileType` 0 Volume, 1 Bid/Ask, 2 Delta, 3 Delta + Total;
+    // `style` 0 Solid, 1 Hollow, 2 Line, 3 Combined; `envelope` 0 Off, 1 On; `rowTicks` 0 use `rows`, else fixed tick height;
+    // `source` 0 Footprint (fallback OHLCV), 1 Candles only; `vwap` 0 Off, 1 On; `labels` 0 Off, 1 On; `lineReach` 0 Profile only, 1 Full chart, 2 Off.
+    StudyDefinition { kind: StudyKind::VisibleProfile, short: "VPVR", group: Group::Price, params: &[p("rows", 200, 5, 400), p("va", 70, 1, 100), p("width", 14, 5, 90), p("side", 0, 0, 2), p("profileType", 3, 0, 3), p("style", 3, 0, 3), p("envelope", 1, 0, 1), p("rowTicks", 0, 0, 100_000), p("source", 0, 0, 1), p("vwap", 0, 0, 1), p("labels", 0, 0, 1), p("lineReach", 0, 0, 2)] },
     StudyDefinition { kind: StudyKind::Atr, short: "ATR", group: Group::Atr, params: &[p("length", 14, 2, 1000)] },
     // `venues` is a bit per venue in the server's order; `measure` 0 coins, 1 dollars; `view` 0 candles, 1 line.
     StudyDefinition { kind: StudyKind::OpenInterest, short: "Aggregated OI", group: Group::Oi, params: &[p("venues", OI_ALL_VENUES, 1, OI_ALL_VENUES), p("measure", 0, 0, 1), p("view", 0, 0, 1)] },
@@ -485,7 +488,7 @@ pub static STUDIES: [StudyDefinition; 78] = [
     StudyDefinition { kind: StudyKind::GrayscaleOi, short: "Grayscale Holdings", group: Group::Feed(50), params: &[] },
     // `palette` 0..11 (Aurora..Ink); `opacity` and `threshold` in percent; `profile` right edge; `model` 1..3.
     StudyDefinition { kind: StudyKind::LiqHeat, short: "Liquidation Heatmap", group: Group::Price, params: &[p("palette", 1, 0, 16), p("opacity", 85, 10, 100), StudyParam { name: "threshold", default: 0.0, min: 0.0, max: 90.0, step: 0.01 }, p("profile", 1, 0, 1), p("model", 1, 1, 3), StudyParam { name: "ceiling", default: 70.0, min: 1.0, max: 100.0, step: 0.01 }, p("lens", 0, 0, 4), p("show", 0, 0, 2), p("keyLevels", 0, 0, 1), p("screenRange", 0, 0, 1), p("cellValues", 1, 0, 1), p("magnifier", 1, 0, 1), p("magnifierSize", 1, 0, 3), p("values", 0, 0, 1)] },
-    StudyDefinition { kind: StudyKind::BookHeat, short: "Liquidity Heatmap", group: Group::Price, params: &[p("palette", 0, 0, 18), p("opacity", 100, 10, 100), StudyParam { name: "threshold", default: 0.0, min: 0.0, max: 90.0, step: 0.01 }, p("profile", 1, 0, 1), p("walls", 1, 0, 1), p("wallRange", 3, 1, 10), StudyParam { name: "ceiling", default: 20.0, min: 1.0, max: 100.0, step: 0.01 }, p("show", 0, 0, 2), p("exchanges", 0, 0, 1), p("unit", 0, 0, 1), p("screenRange", 0, 0, 1), p("style3d", 0, 0, 1), p("cellValues", 1, 0, 1), p("magnifier", 1, 0, 1), p("magnifierSize", 1, 0, 3), p("values", 0, 0, 1)] },
+    StudyDefinition { kind: StudyKind::BookHeat, short: "Liquidity Heatmap", group: Group::Price, params: &[p("palette", 0, 0, 18), p("opacity", 100, 10, 100), StudyParam { name: "threshold", default: 0.0, min: 0.0, max: 90.0, step: 0.01 }, p("profile", 1, 0, 1), p("walls", 1, 0, 1), p("wallRange", 3, 1, 10), StudyParam { name: "ceiling", default: 20.0, min: 1.0, max: 100.0, step: 0.01 }, p("show", 0, 0, 2), p("exchanges", 0, 0, 1), p("unit", 0, 0, 1), p("screenRange", 0, 0, 1), p("style3d", 0, 0, 1), p("cellValues", 1, 0, 1), p("magnifier", 1, 0, 1), p("magnifierSize", 1, 0, 3), p("values", 0, 0, 1), p("profileSource", 0, 0, 2), p("profileGrid", 0, 0, 10_000)] },
     // `source` 0 Derive and Deribit, 1 Derive, 2 Deribit; how many call and put walls.
     StudyDefinition { kind: StudyKind::Gex, short: "GEX Levels", group: Group::Price, params: &[p("source", 3, 0, 7), p("calls", 2, 1, 5), p("puts", 3, 1, 5), p("show", 7, 0, 7), p("label", 0, 0, 1), p("width", 1, 1, 4), p("asset", 0, 0, 12), p("maxDist", 0, 0, 100)] },
     StudyDefinition { kind: StudyKind::SessionTpo, short: "Session TPO", group: Group::Price, params: &[p("period", 0, 0, 2), p("sessions", 10, 1, 60), p("rowTicks", 0, 0, 1_000_000), p("rowsTarget", 100, 20, 400), p("valueArea", 70, 30, 95), p("block", 0, 0, 6), p("blockColour", 0, 0, 1), p("lines", 1, 0, 1), p("reach", 0, 0, 2), p("side", 2, 0, 2), p("source", 0, 0, 1), p("sideWidth", 18, 3, 80), p("sideLines", 1, 0, 1), p("sideReach", 0, 0, 1), p("labels", 1, 0, 1), p("gap", 1, 0, 1), p("opacity", 100, 10, 100), p("tooltip", 1, 0, 1)] },
@@ -630,7 +633,11 @@ impl StudySpec {
     pub fn id(&self) -> String {
         let defaults = self.def().params;
         let mut n = self.params.len();
-        let kept = if self.kind == StudyKind::Vwap { 4 } else { n };
+        let kept = match self.kind {
+            StudyKind::Vwap | StudyKind::VisibleProfile => 4,
+            StudyKind::BookHeat => 16,
+            _ => n,
+        };
         while n > kept && defaults.get(n - 1).is_some_and(|d| d.default == self.params[n - 1]) {
             n -= 1;
         }

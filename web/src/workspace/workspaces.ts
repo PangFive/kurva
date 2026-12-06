@@ -316,6 +316,11 @@ interface BuiltIn {
   shows: string[];
   studies: string;
   hidden?: string;
+  removed?: string;
+  studyStyles?: Record<string, string>;
+  paneWeights?: string;
+  timeframe?: string;
+  heatScale?: number;
   legendShut?: boolean;
   footprint?: boolean;
   volume?: boolean;
@@ -332,19 +337,29 @@ const BUILT_IN: readonly BuiltIn[] = [
   {
     id: 'why_order_flow',
     name: 'WHY Order Flow',
-    shows: ['Session TPO Profile', 'GEX Levels', 'Liquidity Heatmap', 'Big traders', 'Volume Bubble Delta'],
-    studies: 'sessiontpo:0:23:100:100:70:0:0:1:0:2:0:20:0:0:1:1:100:1,gex:3:2:3:7:0:1:0:0,bookheat:0:100:7:1:1:3:21:0:0:0:0:0:1:1:1:0,bigtraders:0:25:0:0:0:0:2.5:0.2:2:10:40:1:1:0:0:0:2:40:10:0:0:3:2:0:6:0,volbubbles:1:25:20:0.35:0.5:2:20:1:0:0',
+    shows: ['Session TPO Profile', 'GEX Levels', 'Liquidity Heatmap', 'Big traders', 'Volume Bubble Delta', 'VPVR', 'CVD'],
+    studies: 'sessiontpo:0:23:100:100:70:0:0:1:0:2:0:20:0:0:1:1:100:1,gex:3:2:3:7:0:1:0:0,bookheat:0:100:7:1:1:3:21:0:0:0:0:0:1:1:1:0,bigtraders:0:25:0:0:0:0:2.5:0.2:2:10:40:1:1:0:0:0:2:40:10:0:0:3:2:0:6:0,volbubbles:1:25:20:0.35:0.5:2:20:1:0:0,vpvr:200:70:14:0,cvd:0:0:0',
     hidden: 'ribbon,volume,liquidations,volbubbles:1:25:20:0.35:0.5:2:20:1:0:0:0',
+    removed: 'ribbon,volume,liquidations',
+    studyStyles: { 'cvd:0:0:0/cvd': '#ff9800,,' },
+    paneWeights: 'price:3.209,cvd:0.791',
+    timeframe: '5m',
+    heatScale: 5,
     legendShut: true,
     sidebar: 'dom-watchlist',
-    look: { heat: ['book'], bubbles: true, profile: true },
+    look: { heat: ['book'], bubbles: true, profile: true, subs: ['line'] },
   },
   {
     id: 'why_compare',
     name: 'WHY Compare',
-    shows: ['Session TPO Profile', 'GEX Levels', 'Liquidity Heatmap', 'Big traders', 'CVD', 'Compare Chart (SOL)'],
+    shows: ['Session TPO Profile', 'GEX Levels', 'Liquidity Heatmap', 'Big traders', 'CVD', 'Compare Chart (SOL: Book Profile 5× + VPVR)'],
     studies: 'sessiontpo:0:25:100:100:70:0:0:1:0:2:0:20:0:0:1:1:100:1,gex:3:2:3:7:0:1:0:0,bookheat:0:100:7:1:1:3:21:0:0:0:0:0:1:1:1:0,bigtraders:0:20:0:0:0:0:2.5:0.2:2:10:40:1:1:0:0:0:2:40:10:0:0:3:2:0:6:0,volbubbles:1:25:20:0.35:0.5:2:20:1:0:0,cvd:0:0:0',
     hidden: 'ribbon,volume,liquidations,volbubbles:1:25:20:0.35:0.5:2:20:1:0:0:0',
+    removed: 'ribbon,volume,liquidations',
+    studyStyles: { 'cvd:0:0:0/cvd': '#ff9800,,' },
+    paneWeights: 'price:3.284,cvd:0.716',
+    timeframe: '5m',
+    heatScale: 5,
     legendShut: true,
     sidebar: 'why-compare',
     look: { heat: ['book'], bubbles: true, profile: true, subs: ['line'] },
@@ -362,7 +377,8 @@ function builtinLayout(id: string): Layout {
   // A template's id is `builtin-<its own>`: as the menu hands it over, or bare.
   const own = id.replace(/^builtin-/, '');
   const b = BUILT_IN.find((x) => x.id === own) ?? BUILT_IN[0]!;
-  const chart = newPanel('chart', here()) as ChartPanelState;
+  const start = here();
+  const chart = newPanel('chart', b.timeframe ? { ...start, timeframe: b.timeframe } : start) as ChartPanelState;
   // The reference's Open Interest is the pair's own exchange's, not every venue's summed.
   const venue = OI_VENUE_BIT[chart.market.split(':')[0] ?? ''];
   chart.studies = b.studies
@@ -371,6 +387,10 @@ function builtinLayout(id: string): Layout {
     .join(',');
   if (b.footprint) chart.footprint = true;
   if (b.hidden !== undefined) chart.hidden = b.hidden;
+  if (b.removed !== undefined) chart.removed = b.removed;
+  if (b.studyStyles) chart.studyStyles = { ...b.studyStyles };
+  if (b.paneWeights !== undefined) chart.paneWeights = b.paneWeights;
+  if (b.heatScale !== undefined) chart.heatScale = b.heatScale;
   if (b.legendShut !== undefined) chart.legendShut = b.legendShut;
   if (b.volume) {
     const off = (list: string) => list.split(',').filter((k) => k && k !== 'volume').join(',');
@@ -392,19 +412,17 @@ function builtinLayout(id: string): Layout {
     };
   }
   if (b.sidebar === 'why-compare') {
-    chart.removed = 'ribbon,volume,liquidations';
-    chart.heatScale = 5;
     const at = { link: 'green' as const, market: chart.market, timeframe: chart.timeframe };
-    const watchlist = newPanel('watchlist', at);
+    const watchlist = { ...newPanel('watchlist', at), detailOpen: false };
     const dom = { ...newPanel('dom', at), unit: 'usd' as const };
     const sideTabs = tabsFor(watchlist, dom);
     sideTabs.active = watchlist.id;
     const compareChart: ChartPanelState = {
       ...(newPanel('chart', { link: null, market: 'binance-perp:SOLUSDT', timeframe: '5m' }) as ChartPanelState),
-      studies: 'bigtraders:0:200:0:0:0:0:2.5:0.2:2:10:40:1:1:0:0:0:2:40:10:0:0:4:500:0:500:0,gex:3:2:3:7:0:1:0:0',
+      studies: 'bigtraders:0:200:0:0:0:0:2.5:0.2:2:10:40:1:1:0:0:0:2:40:10:0:0:4:500:0:500:0,gex:3:2:3:7:0:1:0:0,bookheat:0:100:25:1:1:3:61:2:0:0:0:0:1:0:1:0:0:5,vpvr:200:70:14:0',
       hidden: 'ribbon,ema200,volume,liquidations',
       removed: 'ribbon,volume,liquidations',
-      legendShut: false,
+      legendShut: true,
       heatScale: 5,
     };
     const links = Object.fromEntries(LINK_COLORS.map((c) => [c, c === 'green' ? { market: at.market, timeframe: at.timeframe } : { market: DEFAULT_MARKET, timeframe: DEFAULT_TIMEFRAME }])) as Record<LinkColor, LinkState>;

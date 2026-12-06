@@ -277,7 +277,7 @@ export function searchEntries<T extends Pick<Entry, 'id' | 'name' | 'short' | 'k
 }
 
 /** The inputs a study gained after its first ones are written only where set, so the ids charts already hold still name it (`StudySpec::id` in muara-core). */
-const WRITTEN: Record<string, number> = { vwap: 4 };
+const WRITTEN: Record<string, number> = { vwap: 4, vpvr: 4, bookheat: 16 };
 
 /** A study's id with these inputs. */
 export function studyId(def: Pick<StudyDefinition, 'kind' | 'params'>, values: readonly number[]): string {
@@ -387,7 +387,20 @@ const PARAMS: Record<string, Record<string, ParamUi>> = {
   bb: { mult: { label: 'Multiplier', hint: 'Standard deviations from the average to each band' } },
   keltner: { mult: { label: 'Multiplier', hint: 'ATRs from the average to each band' }, atr: { label: 'ATR length' } },
   ichimoku: { conversion: { label: 'Conversion length' }, base: { label: 'Base length' }, span: { label: 'Leading span B length' }, shift: { label: 'Displacement', hint: 'How far the spans run ahead and price runs behind, counted as TradingView counts it: 26 moves them 25 bars' } },
-  vpvr: { rows: { label: 'Rows' }, va: { label: 'Value area, %' }, width: { label: 'Width, % of pane' }, side: { label: 'Side', options: ['Right', 'Left'] } },
+  vpvr: {
+    profileType: { label: 'Profile type', options: ['Volume', 'Bid / Ask', 'Delta', 'Delta + Total volume'] },
+    style: { label: 'Visual style', options: ['Solid', 'Hollow', 'Line', 'Combined'] },
+    envelope: { label: 'Smooth envelope', toggle: true, hint: 'Draws a smooth contour outline along the outer profile edge' },
+    rows: { label: 'Rows (when row ticks = 0)' },
+    rowTicks: { label: 'Row height (ticks, 0 = auto)', hint: 'Fixed row size in exchange ticks; 0 fits the configured row count to the visible range' },
+    va: { label: 'Value area, %' },
+    width: { label: 'Width, % of pane' },
+    side: { label: 'Side', options: ['Auto', 'Left', 'Right'], hint: 'Auto anchors to the right and moves to the left automatically when the orderbook heatmap profile is active' },
+    source: { label: 'Volume source', options: ['Footprint (fallback candles)', 'Candles only'] },
+    vwap: { label: 'Visible VWAP', toggle: true, hint: 'Developing VWAP across the visible bars on screen' },
+    labels: { label: 'Level labels', toggle: true, hint: 'Show POC, VAH, and VAL tags next to the profile' },
+    lineReach: { label: 'Level lines', options: ['Profile only', 'Full chart', 'Off'], hint: 'Keep POC / VAH / VAL lines inside the profile width or extend them across the full chart' },
+  },
   volumedelta: { view: { label: 'View', options: ['Each bar', 'Cumulative'] } },
   cvd: {
     reset: { label: 'Reset', options: ['None', 'Session', 'Week', 'Month', 'Year', 'Quarter'], order: [0, 1, 2, 3, 5, 4], hint: 'Where the sum starts again from zero, as the VWAP’s anchor does. A session is a UTC day' },
@@ -434,6 +447,8 @@ const PARAMS: Record<string, Record<string, ParamUi>> = {
     magnifier: { label: 'Magnifier', toggle: true },
     magnifierSize: { label: 'Magnifier size', options: ['Small', 'Medium', 'Large', 'Extra large'] },
     values: { label: 'Values', toggle: true },
+    profileSource: { label: 'Profile source', options: ['Auto', 'Live book', 'Heatmap'] },
+    profileGrid: { label: 'Price grid (ticks, 0 = Auto)' },
   },
   bookheat: {
     palette: { label: 'Appearance', options: ['Aurora', 'Lava', 'Afterglow', 'Classic', 'Cool', 'Flame', 'Grayscale', 'Viridis', 'Deep Blue', 'Ocean', 'Spectrum', 'Ink', 'Heat', 'Emerald', 'Orchid', 'Polar', 'Coral', 'Circuit', 'High contrast'] },
@@ -452,6 +467,8 @@ const PARAMS: Record<string, Record<string, ParamUi>> = {
     magnifier: { label: 'Magnifier', toggle: true },
     magnifierSize: { label: 'Magnifier size', options: ['Small', 'Medium', 'Large', 'Extra large'] },
     values: { label: 'Values', toggle: true },
+    profileSource: { label: 'Profile source', options: ['Auto', 'Live book', 'Heatmap'] },
+    profileGrid: { label: 'Price grid (ticks, 0 = Auto)' },
   },
   sessiontpo: {
     period: { label: 'Session period', options: ['Day', 'Week', 'Month'] },
@@ -538,7 +555,8 @@ const PARAMS: Record<string, Record<string, ParamUi>> = {
 /** The order a study's inputs are asked for in, where not their own. */
 const PARAM_ORDER: Record<string, readonly number[]> = {
   vwap: [7, 0, 4, 5, 6, 1, 2, 3, 8, 9],
-  bookheat: [8, 9, 0, 1, 2, 6, 10, 7, 3, 11, 15, 12, 13, 14, 4, 5],
+  vpvr: [4, 5, 6, 0, 7, 1, 2, 3, 8, 11, 10, 9],
+  bookheat: [8, 9, 0, 1, 2, 6, 10, 7, 3, 16, 17, 11, 15, 12, 13, 14, 4, 5],
 };
 export const paramOrder = (kind: string, count: number): readonly number[] => PARAM_ORDER[kind]?.filter((i) => i < count) ?? [...Array(count).keys()];
 
@@ -654,7 +672,16 @@ export function studyPlots(id: string, lines: readonly StudyLine[]): StylePlot[]
   if (kind === 'ichimoku') out.push({ key: 'cloudUp', label: 'Cloud, A above B', color: '#43a04733', noWidth: true }, { key: 'cloudDown', label: 'Cloud, A below B', color: '#f4433633', noWidth: true });
   if (kind === 'sessions') out.push({ key: 'asia', label: 'Asia', color: '#e3cd2a', noWidth: true }, { key: 'london', label: 'London', color: '#c8202e', noWidth: true }, { key: 'ny', label: 'New York', color: '#2f5bd8', noWidth: true });
   if (kind === 'moon') out.push({ key: 'full', label: 'Full moon', color: '#f5efc8', noWidth: true }, { key: 'new', label: 'New moon', color: '#9aa0a6', noWidth: true });
-  if (kind === 'vpvr') out.push({ key: 'up', label: 'Bars that closed up', theme: 'bull', noWidth: true }, { key: 'down', label: 'Bars that closed down', theme: 'bear', noWidth: true }, { key: 'poc', label: 'Point of control', theme: 'tpoPoc', width: 1, noPattern: true }, { key: 'va', label: 'Value area edges', theme: 'text', width: 1, noPattern: true });
+  if (kind === 'vpvr')
+    out.push(
+      { key: 'up', label: 'Buy / Positive delta', theme: 'bull', noWidth: true },
+      { key: 'down', label: 'Sell / Negative delta', theme: 'bear', noWidth: true },
+      { key: 'vol', label: 'Total volume fill', theme: 'text', noWidth: true },
+      { key: 'contour', label: 'Contour / Envelope', theme: 'text', noWidth: true },
+      { key: 'poc', label: 'Point of control', color: '#f43f5e', width: 1, noPattern: true },
+      { key: 'va', label: 'Value area edges', color: '#7dd3fc', width: 1, noPattern: true },
+      { key: 'vwap', label: 'Visible VWAP', color: '#f59e0b', width: 1.5, noPattern: true },
+    );
   if (kind === 'swingmap') out.push({ key: 'labels', label: 'Swing labels', onlyToggle: true }, { key: 'stats', label: 'Averages in the legend', onlyToggle: true });
   if (kind === 'flow') out.push({ key: 'bought', label: 'Bought', theme: 'bull', noWidth: true }, { key: 'sold', label: 'Sold', theme: 'bear', noWidth: true });
   if (kind === 'cvd') {

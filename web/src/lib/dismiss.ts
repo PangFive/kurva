@@ -1,13 +1,17 @@
 import { createEffect, onCleanup, type Accessor } from 'solid-js';
+import { dialogOpen } from './dialog';
 
 /** Close a popup on the next pointerdown outside it, or on Escape. The popup
  *  stops propagation of its own pointerdowns. */
 export function useDismiss(open: Accessor<unknown>, close: () => void): void {
   createEffect(() => {
     if (!open()) return;
-    const onDown = () => close();
+    const onDown = () => {
+      if (dialogOpen()) return;
+      close();
+    };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (dialogOpen() || e.key !== 'Escape') return;
       e.stopPropagation();
       close();
     };

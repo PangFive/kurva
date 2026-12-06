@@ -17,6 +17,7 @@ import { createEffect, createSignal, For, on, onCleanup, Show } from 'solid-js';
 import { api, errorText, type FlowCoin, type FlowEvent, type FlowMarket, type FlowSpan, type FlowState } from '../lib/api';
 import { ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
 import { useDismiss } from '../lib/dismiss';
+import { confirmDialog } from '../lib/dialog';
 import { formatPrice, formatTurnover, priceDecimals } from '../lib/format';
 import { Icon } from '../lib/icons';
 import { parseMarket, venueLabel } from '../lib/markets';
@@ -194,7 +195,13 @@ export function FlowPanel(props: { panel: FlowPanelState }) {
   };
 
   const stop = async (name: string) => {
-    if (!confirm(`Stop following ${name}'s flow? What is recorded so far is kept for two days.`)) return;
+    const ok = await confirmDialog({
+      title: tl('Stop following'),
+      message: `Stop following ${name}'s flow? What is recorded so far is kept for two days.`,
+      confirmLabel: tl('Stop'),
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await api.flowUnfollow(name);
       if (coin() === name) choose('BTC');

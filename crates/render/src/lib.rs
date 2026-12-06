@@ -22,6 +22,7 @@ pub mod session_tpo;
 pub mod theme;
 mod ticks;
 pub mod tpo;
+pub mod visible_profile;
 pub mod volume_bubbles;
 pub mod walls;
 

@@ -231,7 +231,8 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
   };
   const detailMarket = () => current() ?? markets()[0] ?? 'binance-perp:BTCUSDT';
   const derivs = useDerivativesMetrics(detailMarket);
-  const [detailOpen, setDetailOpen] = createSignal(true);
+  const detailOpen = () => props.panel.detailOpen !== false;
+  const toggleDetailOpen = () => patchPanel(props.panel.id, { detailOpen: !detailOpen() });
   const [detailHeight, setDetailHeight] = createSignal<number | null>((() => {
     try {
       const raw = localStorage.getItem('muara.wl.detailHeight') ?? localStorage.getItem('kurva.wl.detailHeight');
@@ -754,7 +755,7 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
                   onDblClick={() => saveDetailHeight(null)}
                 />
               </Show>
-              <button class="mx-detail-head" onClick={() => setDetailOpen((v) => !v)}>
+              <button class="mx-detail-head" onClick={toggleDetailOpen}>
                 {(() => {
                   const coin = baseCoin(detailMarket());
                   return <Logo src={coinLogoOf(coin)} label={coin} size={18} />;

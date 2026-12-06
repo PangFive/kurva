@@ -19,6 +19,8 @@ import { stepTimeframe, TIMEFRAMES } from '../lib/timeframes';
 import { loadMarks } from '../lib/exchanges';
 import { showAlertsPanel, startAlerts, unread } from '../lib/alerts';
 import { Toasts } from '../components/Toasts';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import { confirmDialog, dialogOpen } from '../lib/dialog';
 import { toast } from '../lib/toasts';
 import { session, takeNotice } from '../lib/owner';
 import { readPref, writePref } from '../lib/prefs';
@@ -128,7 +130,12 @@ function commands(): Command[] {
       group: 'App',
       label: 'Reset workspace to default',
       run: () => {
-        if (confirm('Replace this workspace with the default layout?')) resetWorkspace();
+        void confirmDialog({
+          title: tl('Reset workspace'),
+          message: tl('Replace this workspace with the default layout?'),
+          confirmLabel: tl('Reset'),
+          danger: true,
+        }).then((ok) => ok && resetWorkspace());
       },
     },
   );
@@ -157,6 +164,8 @@ function stepWatchlist(panel: Panel, step: number): boolean {
 }
 
 function onKeyDown(e: KeyboardEvent): void {
+  // An open confirm/prompt dialog owns the keyboard until dismissed.
+  if (dialogOpen()) return;
   // The journal over the charts keeps the keys to itself.
   if (journalOpen()) return;
   // The training view's chart takes the drawing keys; the workspace's wait behind it.
@@ -696,6 +705,7 @@ export function App() {
         {(e) => <FormulaEditor id={e.id} seed={e.seed} panelId={e.panelId} />}
       </Show>
       <Toasts />
+      <ConfirmDialog />
     </div>
   );
 }

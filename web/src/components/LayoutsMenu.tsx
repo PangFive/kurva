@@ -18,6 +18,7 @@ import { validate, type WorkspaceDoc } from '../workspace/model';
 import { applyLayout, keepWatchlists, LAYOUTS, watchlists } from '../workspace/presets';
 import { doc, update } from '../workspace/store';
 import { tl, tlf } from '../lib/i18n';
+import { confirmDialog, promptDialog } from '../lib/dialog';
 
 /** What a layout file or a saved layout brings: all of it but when it was saved — and the watchlists, which stay the reader's. */
 function take(next: WorkspaceDoc): void {
@@ -35,15 +36,25 @@ export function LayoutsMenu(props: { onClose?(): void; inSettings?: boolean }) {
   const [saved, { refetch }] = createResource(signedIn, () => api.layouts());
   const done = () => props.onClose?.();
 
-  const pick = (id: string) => {
+  const pick = async (id: string) => {
     const preset = LAYOUTS.find((l) => l.id === id)!;
-    if (!confirm(`Lay the workspace out as ${preset.name}? The layout in use is replaced; save it first to keep it.`)) return;
+    const ok = await confirmDialog({
+      title: preset.name,
+      message: `Lay the workspace out as ${preset.name}? The layout in use is replaced; save it first to keep it.`,
+      confirmLabel: tl('Open'),
+    });
+    if (!ok) return;
     update((d) => applyLayout(d, preset));
     done();
   };
 
   const open = async (id: string, name: string) => {
-    if (!confirm(`Open ${name}? The layout in use is replaced; save it first to keep it.`)) return;
+    const ok = await confirmDialog({
+      title: name,
+      message: `Open ${name}? The layout in use is replaced; save it first to keep it.`,
+      confirmLabel: tl('Open'),
+    });
+    if (!ok) return;
     try {
       const next = validate((await api.workspace(id)).doc);
       if (!next) throw new Error('it is not a layout this version reads');
@@ -55,10 +66,19 @@ export function LayoutsMenu(props: { onClose?(): void; inSettings?: boolean }) {
   };
 
   const save = async () => {
-    const name = prompt('Save this layout as', doc.name)?.trim();
+    const raw = await promptDialog({ title: tl('Save this layout as'), initial: doc.name, placeholder: tl('Layout name'), confirmLabel: tl('Save') });
+    const name = raw?.trim();
     if (!name) return;
     const same = saved()?.layouts.find((l) => l.name === name);
-    if (same && !confirm(`Save over ${name}?`)) return;
+    if (same) {
+      const ok = await confirmDialog({
+        title: tl('Overwrite layout'),
+        message: `Save over ${name}?`,
+        confirmLabel: tl('Overwrite'),
+        danger: true,
+      });
+      if (!ok) return;
+    }
     try {
       update((d) => void (d.name = name));
       const id = same?.id ?? `l-${slug(name).slice(0, 40)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -71,7 +91,13 @@ export function LayoutsMenu(props: { onClose?(): void; inSettings?: boolean }) {
   };
 
   const remove = async (id: string, name: string) => {
-    if (!confirm(`Delete ${name}? The layout in use stays as it is.`)) return;
+    const ok = await confirmDialog({
+      title: tl('Delete layout'),
+      message: `Delete ${name}? The layout in use stays as it is.`,
+      confirmLabel: tl('Delete'),
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await api.deleteLayout(id);
       void refetch();
@@ -91,7 +117,7 @@ export function LayoutsMenu(props: { onClose?(): void; inSettings?: boolean }) {
 
   const importFile = (file: File | undefined) => {
     if (!file) return;
-    void file.text().then((text) => {
+    void file.text().then(async (text) => {
       let next: WorkspaceDoc | null = null;
       try {
         next = validate(JSON.parse(text));
@@ -102,7 +128,12 @@ export function LayoutsMenu(props: { onClose?(): void; inSettings?: boolean }) {
         toast({ tone: 'warn', title: tlf('{0} is not a Muara layout', file.name), body: 'Export one from Layouts to see what a layout file holds.' });
         return;
       }
-      if (!confirm(`Open ${next.name} from ${file.name}? The layout in use is replaced; save it first to keep it.`)) return;
+      const ok = await confirmDialog({
+        title: tl('Import layout'),
+        message: `Open ${next.name} from ${file.name}? The layout in use is replaced; save it first to keep it.`,
+        confirmLabel: tl('Open'),
+      });
+      if (!ok) return;
       take(next);
       done();
     });
@@ -114,7 +145,7 @@ export function LayoutsMenu(props: { onClose?(): void; inSettings?: boolean }) {
       <div class="cap">{tl('Recommended')}</div>
       <For each={LAYOUTS}>
         {(l) => (
-          <button class="lo-row" onClick={() => pick(l.id)}>
+          <button class="lo-row" onClick={() => void pick(l.id)}>
             <span class="lo-name">{l.name}</span>
             <span class="lo-note">{tl(l.note)}</span>
           </button>

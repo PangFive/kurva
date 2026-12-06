@@ -1827,6 +1827,9 @@ function handle(msg: ToWorker): void {
     case 'priceTick':
       slot.engine.set_price_tick(msg.tick);
       break;
+    case 'liveBook':
+      slot.engine.set_live_book(msg.tick, msg.reach, msg.flat);
+      break;
     case 'bubbleBins':
       slot.engine.set_bubble_bins(msg.flat, msg.bin);
       break;

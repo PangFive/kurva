@@ -6,7 +6,6 @@ use muara_core::chart::{engine_series_with, EngineSeries};
 use muara_core::indicators::Series;
 use muara_core::format::{format_compact, format_countdown, format_price, format_turnover, price_precision};
 use muara_core::live::LiveBar;
-use muara_core::indicators::profile::value_area;
 use muara_core::studies::{anchor_period, compute_study_with, idle_study, open_interest_live, parse_studies, ComputedStudy, ExternalFeed, Group, LineStyle, LineType, Pattern, StudyFill, StudyInputs, StudyKind, StudySpec, Tone};
 use muara_core::time::DAY;
 use muara_core::{Candle, ChartTimeframe, Interval};
@@ -290,30 +289,6 @@ fn stroke(f: &mut Frame, points: &[(f32, f32)], width: f32, color: Color, patter
         Pattern::Solid => f.polyline(points, width, color),
         Pattern::Dashed => f.dashed_polyline(points, width, color, 6.0, 4.0),
         Pattern::Dotted => f.dashed_polyline(points, width, color, width.max(1.5), 3.0),
-    }
-}
-
-/// Volume by price over the bars on screen.
-struct VisibleProfile {
-    low: f64,
-    step: f64,
-    up: Vec<f64>,
-    down: Vec<f64>,
-    total: Vec<f64>,
-    poc: usize,
-    /// The rows holding the value area, lowest and highest.
-    area: (usize, usize),
-}
-
-impl VisibleProfile {
-    /// The middle of the point of control's row, or an edge of the value area.
-    fn level(&self, key: &str) -> Option<f64> {
-        match key {
-            "poc" => Some(self.low + self.step * (self.poc as f64 + 0.5)),
-            "vah" => Some(self.low + self.step * (self.area.1 + 1) as f64),
-            "val" => Some(self.low + self.step * self.area.0 as f64),
-            _ => None,
-        }
     }
 }
 
@@ -613,6 +588,12 @@ pub struct Chart {
     heat_generation: [u64; 2],
     /// Each heatmap as last painted, reused while nothing it shows has changed.
     heat_rasters: [std::cell::RefCell<crate::heatmap::Raster>; 2],
+    /// The market's live resting order book as `(price, coins)` pairs, for a fine right-edge profile.
+    live_book: Vec<(f64, f64)>,
+    live_book_tick: f64,
+    live_book_reach: f64,
+    live_book_gen: u64,
+    book_profile_kept: std::cell::RefCell<((u64, bool, bool, u64), crate::heatmap::Profile)>,
     /// The wall walk over the book's settled columns, kept between frames.
     walls_kept: std::cell::RefCell<crate::walls::Kept>,
     /// The footprint side panel's report, kept while what it was read from stays.
@@ -753,6 +734,11 @@ impl Chart {
             heatmaps: [crate::heatmap::Grid::default(), crate::heatmap::Grid::default()],
             heat_generation: [1, 1],
             heat_rasters: Default::default(),
+            live_book: Vec::new(),
+            live_book_tick: 0.0,
+            live_book_reach: 0.0,
+            live_book_gen: 0,
+            book_profile_kept: Default::default(),
             walls_kept: Default::default(),
             footprint_report_kept: Default::default(),
             gex_raw: Vec::new(),
@@ -1727,6 +1713,76 @@ impl Chart {
         }
     }
 
+    /// The market's live order book as `(price, coins)` pairs, with its native tick and nearer-side reach share.
+    pub fn set_live_book(&mut self, tick: f64, reach: f64, levels: Vec<(f64, f64)>) {
+        let tick = if tick.is_finite() && tick > 0.0 { tick } else { 0.0 };
+        let reach = if reach.is_finite() && reach > 0.0 { reach } else { 0.0 };
+        if self.live_book_tick != tick || self.live_book_reach != reach || self.live_book != levels {
+            self.live_book = levels;
+            self.live_book_tick = tick;
+            self.live_book_reach = reach;
+            self.live_book_gen += 1;
+            self.touch();
+        }
+    }
+
+    fn effective_book_tick(&self) -> f64 {
+        if self.live_book_tick > 0.0 {
+            self.live_book_tick
+        } else if self.price_tick > 0.0 {
+            self.price_tick
+        } else {
+            10f64.powi(-(self.precision().min(12) as i32))
+        }
+    }
+
+    fn book_profile_choice(&self, spec: &StudySpec) -> Option<crate::heatmap::ProfileChoice> {
+        let at = |i: usize, d: f64| spec.params.get(i).copied().unwrap_or(d);
+        let source = crate::heatmap::ProfileSource::from_param(at(16, 0.0));
+        let ticks = at(17, 0.0).max(0.0).round() as u32;
+        let price = self.close_at(i64::MAX).unwrap_or(0.0);
+        let tick = self.effective_book_tick();
+        let feed_step = if self.heatmaps[1].is_empty() { 0.0 } else { self.heatmaps[1].step };
+        crate::heatmap::choose_profile(source, self.live_book_reach, !self.live_book.is_empty(), feed_step, tick, ticks, price)
+    }
+
+    /// Right-edge profile for the liquidity heatmap when using the live book or a coarser price grid than the feed's.
+    fn book_profile(&self, spec: &StudySpec) -> Option<crate::heatmap::Profile> {
+        let choice = self.book_profile_choice(spec)?;
+        let unit_usd = spec.params.get(9).copied().unwrap_or(0.0).round() as i64 == 0;
+        if choice.live {
+            let key = (self.live_book_gen, true, unit_usd, choice.step.to_bits());
+            let mut kept = self.book_profile_kept.borrow_mut();
+            if kept.0 != key {
+                let levels: Vec<(f64, f64)> = if unit_usd {
+                    self.live_book.iter().map(|&(p, q)| (p, p * q)).collect()
+                } else {
+                    self.live_book.clone()
+                };
+                kept.0 = key;
+                kept.1 = crate::heatmap::Profile::from_levels(&levels, choice.step);
+            }
+            return (!kept.1.is_empty()).then(|| kept.1.clone());
+        }
+        let grid = &self.heatmaps[1];
+        if grid.is_empty() || grid.times.is_empty() || !(choice.step > grid.step * (1.0 + 1e-9)) {
+            return None;
+        }
+        let key = (self.heat_generation[1], false, unit_usd, choice.step.to_bits());
+        let mut kept = self.book_profile_kept.borrow_mut();
+        if kept.0 != key {
+            let last = grid.times.len() - 1;
+            let levels: Vec<(f64, f64)> = grid
+                .column(last)
+                .iter()
+                .filter_map(|&(_, r, v)| grid.prices.get(r as usize).map(|&p| (p, f64::from(v))))
+                .collect();
+            kept.0 = key;
+            kept.1 = crate::heatmap::Profile::from_levels(&levels, choice.step);
+        }
+        (!kept.1.is_empty()).then(|| kept.1.clone())
+    }
+
     /// The book's walls, walking again only the columns of the live bar: the
     /// ones before it have their final price, and the walk over them is kept.
     fn book_walls_scan(&self, mid_at: &dyn Fn(i64) -> Option<f64>, base: f64, range: f64) -> Vec<crate::walls::Wall> {
@@ -1848,6 +1904,10 @@ impl Chart {
                 continue;
             }
             let s = Self::heatmap_settings(spec);
+            // Heatmap canvas is off in Profile-only mode (`show == 2`), so the magnifier is off too.
+            if s.show == 2 {
+                continue;
+            }
             let mag_idx = if kind == StudyKind::BookHeat { 14 } else { 12 };
             let mag_size = spec.params.get(mag_idx).copied().unwrap_or(1.0) as usize;
             let (rc, rr) = match mag_size {
@@ -1914,6 +1974,24 @@ impl Chart {
         let Some(grid) = self.heatmaps.get(layer) else {
             return "{\"min\":0,\"max\":0,\"bins\":[]}".to_string();
         };
+        let extra = if layer == 1 {
+            let tick = self.effective_book_tick();
+            let price = self.close_at(i64::MAX).unwrap_or(0.0);
+            let feed_step = if grid.is_empty() { 0.0 } else { grid.step };
+            let choice = self.study_specs.iter().find(|s| s.kind == StudyKind::BookHeat).and_then(|s| self.book_profile_choice(s));
+            let (p_step, p_live) = choice.map_or((feed_step, false), |c| (c.step, c.live));
+            format!(
+                ",\"tick\":{},\"price\":{},\"feedStep\":{},\"profileStep\":{},\"profileLive\":{},\"liveReach\":{:.4}",
+                muara_core::format::plain(tick),
+                muara_core::format::plain(price),
+                muara_core::format::plain(feed_step),
+                muara_core::format::plain(p_step),
+                p_live,
+                self.live_book_reach
+            )
+        } else {
+            String::new()
+        };
         if screen_only {
             if let Some(pane) = self.panes.first() {
                 let mut vis_max = 0.0_f32;
@@ -1940,13 +2018,13 @@ impl Chart {
                         bins[idx] += 1;
                     }
                     let bins_s: Vec<String> = bins.into_iter().map(|n| n.to_string()).collect();
-                    return format!("{{\"min\":0,\"max\":{vis_max:.2},\"bins\":[{}]}}", bins_s.join(","));
+                    return format!("{{\"min\":0,\"max\":{vis_max:.2},\"bins\":[{}]{extra}}}", bins_s.join(","));
                 }
             }
         }
         let bins: Vec<String> = grid.histogram(36).into_iter().map(|n| n.to_string()).collect();
         format!(
-            "{{\"min\":0,\"max\":{:.2},\"bins\":[{}]}}",
+            "{{\"min\":0,\"max\":{:.2},\"bins\":[{}]{extra}}}",
             grid.max,
             bins.join(",")
         )
@@ -3261,7 +3339,8 @@ impl Chart {
             for (layer, kind) in [(0usize, StudyKind::LiqHeat), (1, StudyKind::BookHeat)] {
                 let Some(spec) = self.shown_spec(kind) else { continue };
                 let grid = &self.heatmaps[layer];
-                if grid.is_empty() {
+                let custom_profile = (kind == StudyKind::BookHeat).then(|| self.book_profile(spec)).flatten();
+                if grid.is_empty() && custom_profile.is_none() {
                     continue;
                 }
                 let x_of = |t: i64| time_to_logical(&self.times, t as f64).map(|l| self.time.x(l) as f32);
@@ -3285,7 +3364,7 @@ impl Chart {
                     format: &fmt,
                 });
                 let close_at = |time: i64| self.close_at(time);
-                let view = crate::heatmap::View { plot: price.plot, x_of: &x_of, y: &y, bar_spacing: self.time.bar_spacing as f32, sides, background: t.background, close_at: Some(&close_at), hover };
+                let view = crate::heatmap::View { plot: price.plot, x_of: &x_of, y: &y, bar_spacing: self.time.bar_spacing as f32, sides, background: t.background, close_at: Some(&close_at), hover, profile: custom_profile.as_ref() };
                 crate::heatmap::paint(f, &view, grid, Self::heatmap_settings(spec), &mut self.heat_rasters[layer].borrow_mut(), self.heat_generation[layer]);
             }
         }
@@ -3299,6 +3378,13 @@ impl Chart {
                 let fmt = |p: f64| format_price(p, Some(decimals));
                 let view = crate::session_tpo::View { plot: price.plot, bar_spacing: self.time.bar_spacing as f32, chart_ms, x_of: &x_of, y: &y, font: (t.font_px - 1.0).max(9.0), char_width: self.char_width, format: &fmt, background: t.background };
                 crate::session_tpo::paint(f, &view, &profiles, &look, &palette);
+            }
+        }
+        // Visible Range Volume Profile sits behind the candles (like Session TPO).
+        if !tpo {
+            let vp_studies: Vec<ComputedStudy> = self.visible_studies().map(|(_, s)| s).filter(|s| s.kind == StudyKind::VisibleProfile).cloned().collect();
+            for study in &vp_studies {
+                self.paint_visible_profile(f, &price, study);
             }
         }
         // Big traders' zones lie behind the candles as well.
@@ -3463,6 +3549,8 @@ impl Chart {
                 let at = |i: usize, d: f64| spec.params.get(i).copied().unwrap_or(d);
                 let grid = &self.heatmaps[1];
                 if at(4, 1.0) == 1.0 && !grid.is_empty() {
+                    let s = Self::heatmap_settings(spec);
+                    let active_profile = (s.profile && s.show != 1).then(|| self.book_profile(spec)).flatten();
                     let mid_at = |t: i64| self.close_at(t);
                     let walls = self.book_walls_scan(&mid_at, crate::walls::base_usd(&self.wall_symbol), at(5, 3.0).clamp(0.2, 50.0) / 100.0);
                     let x_of = |t: i64| time_to_logical(&self.times, t as f64).map(|l| self.time.x(l) as f32);
@@ -3471,12 +3559,15 @@ impl Chart {
                     // A character at the tag's size, a touch wider for its weight.
                     let char_width = self.char_width * 10.5 / self.theme.font_px.max(1.0) * 1.05;
                     f.clip(Some(price.plot));
-                    *self.wall_boxes.borrow_mut() = crate::walls::paint(f, price.plot, &x_of, &y, grid.step, &walls, char_width, self.selected_wall, now_ms);
+                    *self.wall_boxes.borrow_mut() = crate::walls::paint(f, price.plot, &x_of, &y, grid.step, active_profile.as_ref(), &walls, char_width, self.selected_wall, now_ms);
                     f.clip(None);
                     if let Some((wp, _)) = self.selected_wall {
-                        let wy = y(wp + grid.step / 2.0);
+                        let (band_lo, band_hi) = crate::walls::band_for(wp, grid.step, active_profile.as_ref());
+                        let band_top = y(band_hi);
+                        let band_h = (y(band_lo) - band_top).max(1.5);
+                        let wy = band_top + band_h * 0.5;
                         if wy >= price.plot.y && wy <= price.plot.bottom() {
-                            let label = format_price(wp, Some(self.precision()));
+                            let label = format_price(band_lo, Some(self.precision()));
                             f.rect(price.plot.right(), wy - 9.0, self.axis_width, 18.0, Color::hex(0xe8c818));
                             f.text(price.plot.right() + 6.0, wy + 0.5, label, Color::hex(0x111319), Align::Left, Baseline::Middle, t.font_px.max(10.0), None, None);
                         }
@@ -3556,9 +3647,6 @@ impl Chart {
                 self.paint_fill(f, &pane.scale, study, fill, i0, far);
             }
             self.paint_boxes(f, &pane, study);
-            if study.kind == StudyKind::VisibleProfile {
-                self.paint_visible_profile(f, &pane, study);
-            }
             let mut tags = Vec::new();
             for (li, line) in study.lines.iter().enumerate() {
                 let own = self.styles.of(&study.id, line.key);
@@ -4149,79 +4237,80 @@ impl Chart {
         }
     }
 
-    /// Volume by price over the bars on screen, each bar's spread evenly across
-    /// the rows its range covers, and split by whether it closed up or down.
-    fn visible_profile(&self, study: &ComputedStudy) -> Option<VisibleProfile> {
-        let rows = study.params.first().map_or(24, |r| *r as usize).max(1);
+    /// Volume by price over the bars on screen (footprint levels when available, else candles).
+    fn visible_profile(&self, study: &ComputedStudy) -> Option<crate::visible_profile::VisibleProfile> {
+        let opts = crate::visible_profile::Options::from_params(&study.params);
         let (from, to) = self.time.visible();
-        let (i0, i1) = (from.ceil().max(0.0) as usize, (to.floor().max(0.0) as usize).min(self.total_bars().checked_sub(1)?));
-        let bars = || (i0..=i1).filter_map(|i| self.bar(i));
-        let (low, high) = bars().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), b| (l.min(b.low), h.max(b.high)));
-        if !(high > low) {
+        let last_bar = self.total_bars().checked_sub(1)?;
+        let (i0, i1) = (from.ceil().max(0.0) as usize, (to.floor().max(0.0) as usize).min(last_bar));
+        if i0 > i1 {
             return None;
         }
-        let step = (high - low) / rows as f64;
-        let (mut up, mut down) = (vec![0.0; rows], vec![0.0; rows]);
-        let row = |price: f64| (((price - low) / step) as usize).min(rows - 1);
-        for b in bars() {
-            // A bar with its low over its high still lands somewhere.
-            let first = row(b.low);
-            let last = row(b.high).max(first);
-            let share = b.volume / (last - first + 1) as f64;
-            let side = if b.close >= b.open { &mut up } else { &mut down };
-            for v in &mut side[first..=last] {
-                *v += share;
-            }
+        let mut bars = Vec::with_capacity(i1 - i0 + 1);
+        for i in i0..=i1 {
+            let Some(b) = self.bar(i) else { continue };
+            let taker_buy = self.candles.get(i).and_then(|c| c.taker_buy);
+            bars.push(crate::visible_profile::BarInput {
+                index: i,
+                time: b.time,
+                open: b.open,
+                high: b.high,
+                low: b.low,
+                close: b.close,
+                volume: b.volume,
+                taker_buy,
+            });
         }
-        let total: Vec<f64> = up.iter().zip(&down).map(|(a, b)| a + b).collect();
-        let poc = (0..rows).max_by(|a, b| total[*a].total_cmp(&total[*b]))?;
-        if total[poc] <= 0.0 {
-            return None;
-        }
-        let area = value_area(&total, poc, study.params.get(1).map_or(0.7, |p| p / 100.0));
-        Some(VisibleProfile { low, step, up, down, total, poc, area })
+        let tick = self.effective_book_tick();
+        crate::visible_profile::compute(&bars, &self.footprint, tick, opts)
     }
 
-    /// The profile against an edge of the pane, its value area stronger, its
-    /// point of control and value area edges across the whole of it.
+    /// Whether the orderbook liquidity heatmap's right-edge profile is currently active and visible.
+    fn book_profile_active(&self) -> bool {
+        self.shown_spec(StudyKind::BookHeat).is_some_and(|spec| {
+            let s = Self::heatmap_settings(spec);
+            s.profile && s.show != 1
+        })
+    }
+
+    /// Paint the Visible Range Volume Profile, contour/envelope, POC/VAH/VAL levels, and Visible VWAP.
     fn paint_visible_profile(&self, f: &mut Frame, pane: &PaneView, study: &ComputedStudy) {
         let Some(p) = self.visible_profile(study) else {
             self.profile_levels.set(None);
             return;
         };
         self.profile_levels.set(Some([p.level("poc"), p.level("vah"), p.level("val")]));
+        let mut opts = crate::visible_profile::Options::from_params(&study.params);
+        opts.left_side = opts.side.is_left(self.book_profile_active());
         let t = &self.theme;
         let id = study.id.as_str();
-        let longest = p.total[p.poc];
-        let room = pane.plot.w * study.params.get(2).map_or(30.0, |w| *w as f32) / 100.0;
-        let left_side = study.params.get(3).is_some_and(|s| *s == 1.0);
         let (up, down) = (self.styles.of(id, "up"), self.styles.of(id, "down"));
-        let (up_ink, down_ink) = (up.color.unwrap_or(t.bull), down.color.unwrap_or(t.bear));
-        for r in 0..p.total.len() {
-            let (top, bottom) = (pane.scale.y(p.low + p.step * (r + 1) as f64) as f32, pane.scale.y(p.low + p.step * r as f64) as f32);
-            let alpha = if r >= p.area.0 && r <= p.area.1 { 0x90 } else { 0x38 };
-            let (a, b) = (room * (p.up[r] / longest) as f32, room * (p.down[r] / longest) as f32);
-            let height = (bottom - top - 1.0).max(1.0);
-            let at = |along: f32, len: f32| if left_side { along } else { pane.plot.w - along - len };
-            if !up.off {
-                f.rect(at(0.0, a), top, a, height, up_ink.faded(alpha));
-            }
-            if !down.off {
-                f.rect(at(a, b), top, b, height, down_ink.faded(alpha));
-            }
-        }
-        let poc = self.styles.of(id, "poc");
-        if !poc.off {
-            let y = pane.scale.y(p.level("poc").unwrap_or(0.0)) as f32;
-            f.hline(0.0, pane.plot.w, y, poc.width.unwrap_or(1.0), poc.color.unwrap_or(t.tpo_poc));
-        }
-        let edges = self.styles.of(id, "va");
-        if !edges.off {
-            for key in ["vah", "val"] {
-                let y = pane.scale.y(p.level(key).unwrap_or(0.0)) as f32;
-                f.dashed_line(0.0, y, pane.plot.w, y, edges.width.unwrap_or(1.0), edges.color.unwrap_or(t.text), 4.0, 4.0);
-            }
-        }
+        let (vol, contour) = (self.styles.of(id, "vol"), self.styles.of(id, "contour"));
+        let (poc, va, vwap) = (self.styles.of(id, "poc"), self.styles.of(id, "va"), self.styles.of(id, "vwap"));
+        let pal = crate::visible_profile::Palette {
+            up: up.color.unwrap_or(t.bull),
+            up_off: up.off,
+            down: down.color.unwrap_or(t.bear),
+            down_off: down.off,
+            volume: vol.color.unwrap_or(t.text),
+            volume_off: vol.off,
+            contour: contour.color.unwrap_or(t.text),
+            contour_off: contour.off,
+            poc: poc.color.unwrap_or(crate::visible_profile::Palette::DEFAULT_POC),
+            poc_width: poc.width.unwrap_or(1.0),
+            poc_off: poc.off,
+            va: va.color.unwrap_or(crate::visible_profile::Palette::DEFAULT_VA),
+            va_width: va.width.unwrap_or(1.0),
+            va_off: va.off,
+            vwap: vwap.color.unwrap_or(crate::visible_profile::Palette::DEFAULT_VWAP),
+            vwap_width: vwap.width.unwrap_or(1.5),
+            vwap_off: vwap.off,
+            label_bg: t.background.with_alpha(205),
+        };
+        let x_of = |idx: usize| self.time.x(idx as f64) as f32;
+        let y_of = |price: f64| pane.scale.y(price) as f32;
+        let view = crate::visible_profile::View { plot: pane.plot, x_of: &x_of, y_of: &y_of, font: t.font_px };
+        crate::visible_profile::paint(f, &view, &p, opts, pal);
     }
 
     /// A study's own candles — open interest — in its pane, coloured by whether it rose.
@@ -4531,16 +4620,28 @@ impl Chart {
 
         let style = &shape.style;
         let tick = tpo::infer_tick(&self.candles, self.precision());
+        let mid = 0.5 * (p_min0 + p_max0);
         let mut row = match style.vp_grouping.unwrap_or_default() {
             drawings::VpGrouping::Manual => tick.max(style.vp_manual_ticks.unwrap_or(100) as f64 * tick),
-            drawings::VpGrouping::Auto => vp_nice_step((p_max0 - p_min0) / style.vp_rows.unwrap_or(70).clamp(15, 200) as f64, tick),
+            drawings::VpGrouping::Auto => {
+                // Match the orderbook heatmap's price-scaled finer bar grid (~2 bps of price),
+                // falling back to `vp_nice_step` if tick is ultra-tiny, and ensuring tight ranges get >=24 rows.
+                let want = mid * 0.0002;
+                let grid_row = tick * f64::from(crate::heatmap::auto_ticks(tick, mid));
+                let price_row = if grid_row >= want * 0.99 { grid_row } else { vp_nice_step(want, tick) }.max(tick);
+                let tight_row = vp_nice_step((p_max0 - p_min0) / 24.0, tick);
+                price_row.min(tight_row).max(tick)
+            }
         };
         if !(row.is_finite() && row > 0.0) {
             return None;
         }
-        let min_row = (p_max0 - p_min0) / MAX_VP_ROWS as f64;
+        let min_row = (p_max0 - p_min0) / (MAX_VP_ROWS - 1) as f64;
         if row < min_row {
             row = vp_nice_step(min_row, tick).max(min_row);
+        }
+        while ((p_max0 / row).floor() as i64 - (p_min0 / row).floor() as i64 + 1) as usize > MAX_VP_ROWS {
+            row *= 1.05;
         }
 
         let r0 = (p_min0 / row).floor() as i64;
@@ -6153,6 +6254,106 @@ mod tests {
         c.pointer_move(500.0, 200.0);
         let legend = c.legend();
         assert!(legend.values.iter().any(|(id, v)| id == "vpvr:10:70:30:0:poc" && v != "—"));
+    }
+
+    #[test]
+    fn visible_range_profile_auto_moves_left_when_book_heatmap_profile_is_active() {
+        let mut c = chart();
+        c.set_hidden("ribbon,ema200,volume,liquidations");
+        let ink = Color::hex(0x00aaff);
+        let bar_xs = |c: &mut Chart| -> Vec<f32> {
+            let frame = c.render(1_800_000_000_000).clone();
+            frame
+                .positions
+                .chunks(2)
+                .zip(frame.colors.chunks(4))
+                .filter(|(_, p)| *p == [ink.r, ink.g, ink.b, 0x90] || *p == [ink.r, ink.g, ink.b, 0x38])
+                .map(|(xy, _)| xy[0])
+                .collect()
+        };
+
+        // 1. VPVR alone (side=0 Auto) sits on the right edge.
+        c.set_studies("vpvr:10:70:20:0");
+        c.set_styles("vpvr:10:70:20:0/up=#00aaff,,;vpvr:10:70:20:0/down=#00aaff,,");
+        let xs = bar_xs(&mut c);
+        let plot = c.panes[0].plot;
+        assert!(!xs.is_empty() && xs.iter().all(|&x| x >= plot.right() - plot.w * 0.21), "right edge without bookheat");
+
+        // 2. Adding BookHeat with edge profile ON (default) automatically shifts VPVR to the left edge.
+        c.set_studies("vpvr:10:70:20:0,bookheat");
+        let xs = bar_xs(&mut c);
+        assert!(!xs.is_empty() && xs.iter().all(|&x| x <= plot.x + plot.w * 0.21), "auto-shifted left when bookheat profile is active");
+
+        // 3. Turning BookHeat to Heatmap-only (param 7 = 1) or hiding BookHeat returns VPVR to the right.
+        c.set_studies("vpvr:10:70:20:0,bookheat:0:85:0:1:0:1:20:1");
+        let xs = bar_xs(&mut c);
+        assert!(!xs.is_empty() && xs.iter().all(|&x| x >= plot.right() - plot.w * 0.21), "returns right when bookheat profile is off");
+
+        // 4. Explicit side=2 (Right pinned) stays on the right even when BookHeat profile is active.
+        c.set_studies("vpvr:10:70:20:2,bookheat");
+        c.set_styles("vpvr:10:70:20:2/up=#00aaff,,;vpvr:10:70:20:2/down=#00aaff,,");
+        let xs = bar_xs(&mut c);
+        assert!(!xs.is_empty() && xs.iter().all(|&x| x >= plot.right() - plot.w * 0.21), "pinned right ignores bookheat");
+    }
+
+    #[test]
+    fn heatmap_magnifier_turns_off_when_heatmap_display_is_off() {
+        let mut c = chart();
+        c.set_studies("bookheat:0:100:0:1:1:3:20:0");
+        let n = c.candles.len();
+        let target = n - 30;
+        let mid = c.candles[target].close;
+        let cols: Vec<(i64, Vec<(f64, f64)>)> = (target - 5..=target + 5)
+            .map(|i| {
+                let levels = (-2..=2).map(|k| (mid + f64::from(k) * 5.0, 100_000.0)).collect();
+                (c.candles[i].open_time, levels)
+            })
+            .collect();
+        c.set_heatmap(1, crate::heatmap::Grid::from_columns(&cols, 5.0));
+        c.render(1_800_000_000_000);
+        let x = c.time.x(target as f64) as f32;
+        let y = c.panes[0].scale.y(mid) as f32;
+
+        assert!(!c.heatmap_matrix(x, y).is_empty(), "magnifier works when heatmap is on (show=0 Both)");
+
+        // Switching Show to Profile-only (param 7 = 2) turns the heatmap off, so magnifier returns empty.
+        c.set_studies("bookheat:0:100:0:1:1:3:20:2");
+        c.render(1_800_000_000_000);
+        assert!(c.heatmap_matrix(x, y).is_empty(), "magnifier must be off when heatmap is off (show=2 Profile)");
+    }
+
+    #[test]
+    fn frvp_auto_uses_price_scaled_finer_bars_like_book_heatmap() {
+        // SOL-like price (~$61, tick $0.01, range ~$3.50): Auto should pick $0.02 fine bars (~175 rows), not chunky ~$0.05/$0.10 rows.
+        let mut c = Chart::new(ChartTimeframe::M5);
+        c.resize(1000.0, 600.0, 1.0);
+        let mut bars = Vec::with_capacity(60);
+        let base_t = 1_700_000_000_000_i64;
+        for i in 0..60 {
+            let p = ((60.0 + (i as f64 / 59.0) * 3.0) * 100.0).round() / 100.0;
+            bars.push(Candle {
+                open_time: base_t + i as i64 * 300_000,
+                open: p,
+                high: ((p + 0.25) * 100.0).round() / 100.0,
+                low: ((p - 0.25) * 100.0).round() / 100.0,
+                close: ((p + 0.03) * 100.0).round() / 100.0,
+                volume: 500.0,
+                quote_volume: None,
+                taker_buy: Some(260.0),
+            });
+        }
+        c.set_candles(bars);
+        c.render(1_800_000_000_000);
+        let a = Anchor { time: (base_t + 5 * 300_000) as f64, price: 60.0 };
+        let b = Anchor { time: (base_t + 55 * 300_000) as f64, price: 63.0 };
+        let auto_shape = DrawingShape::new(Some(10), DrawingKind::VolumeProfile, vec![a, b]);
+        let mut manual_2t = DrawingShape::new(Some(11), DrawingKind::VolumeProfile, vec![a, b]);
+        manual_2t.style = DrawingStyle::from_pairs([("vpGrouping", "manual"), ("vpTicks", "2")]);
+        c.set_drawings(vec![auto_shape, manual_2t]);
+        let auto_vp = c.place(&c.drawings[0], false).unwrap().vprofile.unwrap();
+        let ref_vp = c.place(&c.drawings[1], false).unwrap().vprofile.unwrap();
+        assert_eq!(auto_vp.rows.len(), ref_vp.rows.len(), "Auto on SOL (~$61, tick $0.01) must match 2-tick ($0.02) finer grid");
+        assert!(auto_vp.rows.len() >= 120, "expected fine bars (~150+), got {}", auto_vp.rows.len());
     }
 
     #[test]

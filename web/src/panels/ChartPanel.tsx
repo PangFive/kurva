@@ -30,6 +30,7 @@ type FpKit = typeof import('../lib/fp-kit');
 import { FOOTPRINT_EXTRAS, FOOTPRINT_MODES } from '../workspace/model';
 import { intervalBit, offOn } from '../lib/study-visibility';
 import { useDismiss } from '../lib/dismiss';
+import { confirmDialog } from '../lib/dialog';
 import { decimalsOf, formatPct, formatPrice, formatTurnover, MAX_PRICE_DECIMALS } from '../lib/format';
 import { formatCountdown, useDerivativesMetrics } from '../lib/derivatives-feed';
 import type { LastPrice } from '../lib/last-price';
@@ -589,8 +590,19 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   });
   /** Volume Bubble Delta reads each bar's bins from the footprint, shown or not. */
   const bubblesFlow = createMemo(() => !props.training && footprintable() && splitList(props.panel.studies).some((s) => s.split(':')[0] === 'volbubbles'));
+  /** Visible Range Volume Profile reads real buy/sell footprint levels when enabled and source is Footprint. */
+  const vpvrFlow = createMemo(() => {
+    if (props.training || !footprintable()) return false;
+    const off = new Set(splitList(props.panel.hidden));
+    return splitList(props.panel.studies).some((s) => {
+      const [kind, ...p] = s.split(':');
+      if (kind !== 'vpvr' || off.has(s)) return false;
+      const src = p[8] !== undefined && p[8] !== '' && Number.isFinite(Number(p[8])) ? Math.round(Number(p[8])) : 0;
+      return src === 0;
+    });
+  });
   /** The footprint wanted for what a profile reads, shown or not. */
-  const sideFlow = () => tpoFlow() || frvpFlow() || sessionTpoFlow() || bubblesFlow();
+  const sideFlow = () => tpoFlow() || frvpFlow() || sessionTpoFlow() || bubblesFlow() || vpvrFlow();
   /** The exchange's own price step (its tick: 0.1 for BTC on Binance and Bybit), not the decimals the chart writes
    *  prices with, which are two at the least; 0 until the chart has a price. */
   const marketTick = createMemo(() => {
@@ -1107,29 +1119,125 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     if (liq) return { kind: 'liqheat' as const, params: liq.split(':').slice(1).map(Number) };
     return null;
   };
+  const activeHeatmapLayer = () => {
+    const hidden = new Set(props.panel.hidden.split(',').filter(Boolean));
+    const list = props.panel.studies.split(',').filter((s) => s && !hidden.has(s));
+    const parse = (prefix: 'bookheat' | 'liqheat') => {
+      const s = list.find((item) => item.startsWith(prefix));
+      if (!s) return null;
+      const params = s.split(':').slice(1).map(Number);
+      if (Math.round(params[7] ?? 0) === 2) return null;
+      return { kind: prefix, params };
+    };
+    return parse('bookheat') ?? parse('liqheat');
+  };
   const magnifierOn = () => {
-    const spec = activeHeatmapSpec();
+    const spec = activeHeatmapLayer();
     if (!spec) return false;
     const idx = spec.kind === 'bookheat' ? 13 : 11;
     return (spec.params[idx] ?? 1) === 1;
   };
+  createEffect(() => {
+    if (!activeHeatmapLayer()) {
+      setMatrix(null);
+      setMatrixPin(false);
+    }
+  });
   const magnifierCellValues = () => {
-    const spec = activeHeatmapSpec();
+    const spec = activeHeatmapLayer();
     if (!spec) return true;
     const idx = spec.kind === 'bookheat' ? 12 : 10;
     return (spec.params[idx] ?? 1) === 1;
   };
   const magnifierUnit = () => {
-    const spec = activeHeatmapSpec();
+    const spec = activeHeatmapLayer();
     if (!spec || spec.kind !== 'bookheat') return 'usd';
     return Math.round(spec.params[9] ?? 0) === 0 ? 'usd' : 'coin';
   };
   const magnifierSize = () => {
-    const spec = activeHeatmapSpec();
+    const spec = activeHeatmapLayer();
     if (!spec) return 'md';
     const idx = spec.kind === 'bookheat' ? 14 : 12;
     return (['sm', 'md', 'lg', 'xl'] as const)[Math.round(spec.params[idx] ?? 1)] ?? 'md';
   };
+  /** Live order book feed for the liquidity heatmap's right-edge profile (Auto or Live book). */
+  const bookLiveWanted = createMemo(() => {
+    if (props.training || isRatio(market())) return false;
+    const spec = activeHeatmapSpec();
+    if (!spec || spec.kind !== 'bookheat') return false;
+    const at = (i: number, d: number) => (Number.isFinite(spec.params[i]) ? spec.params[i]! : d);
+    const profileOn = Math.round(at(3, 1)) !== 0;
+    const show = Math.round(at(7, 0));
+    const source = Math.round(at(16, 0));
+    return profileOn && show !== 1 && source !== 2;
+  });
+  let liveBookMarket = '';
+  createEffect(() => {
+    const m = market();
+    const want = bookLiveWanted();
+    if (!want || !m) {
+      if (liveBookMarket) {
+        liveBookMarket = '';
+        send({ t: 'liveBook', id: sid, tick: 0, reach: 0, flat: new Float64Array() });
+      }
+      return;
+    }
+    if (liveBookMarket && liveBookMarket !== m) {
+      send({ t: 'liveBook', id: sid, tick: 0, reach: 0, flat: new Float64Array() });
+    }
+    liveBookMarket = m;
+    let dead = false;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let release: (() => void) | undefined;
+    void import('../lib/orderflow').then(({ holdFlow, releaseFlow }) => {
+      if (dead) return;
+      const flow = holdFlow(m);
+      release = () => releaseFlow(flow);
+      let lastVer = -1;
+      const push = () => {
+        if (dead || !flow.book.synced || flow.version === lastVer) return;
+        const bids = flow.book.bids;
+        const asks = flow.book.asks;
+        if (bids.size === 0 && asks.size === 0) return;
+        lastVer = flow.version;
+        const buf = new Float64Array((bids.size + asks.size) * 2);
+        let i = 0;
+        let bestB = 0;
+        let worstB = Infinity;
+        for (const [p, q] of bids) {
+          if (!(p > 0 && q > 0)) continue;
+          buf[i++] = p;
+          buf[i++] = q;
+          if (p > bestB) bestB = p;
+          if (p < worstB) worstB = p;
+        }
+        let bestA = Infinity;
+        let worstA = 0;
+        for (const [p, q] of asks) {
+          if (!(p > 0 && q > 0)) continue;
+          buf[i++] = p;
+          buf[i++] = q;
+          if (p < bestA) bestA = p;
+          if (p > worstA) worstA = p;
+        }
+        if (i === 0) return;
+        const flat = i === buf.length ? buf : buf.slice(0, i);
+        const mid = bestB > 0 && Number.isFinite(bestA) ? (bestB + bestA) * 0.5 : bestB || (Number.isFinite(bestA) ? bestA : 0);
+        const bidReach = mid > 0 && Number.isFinite(worstB) ? Math.max(0, (mid - worstB) / mid) : 0;
+        const askReach = mid > 0 && worstA > 0 ? Math.max(0, (worstA - mid) / mid) : 0;
+        const reach = bidReach > 0 && askReach > 0 ? Math.min(bidReach, askReach) : Math.max(bidReach, askReach);
+        const tick = flow.tick() || untrack(marketTick);
+        send({ t: 'liveBook', id: sid, tick, reach, flat }, [flat.buffer]);
+      };
+      push();
+      timer = setInterval(push, 350);
+    });
+    onCleanup(() => {
+      dead = true;
+      if (timer !== undefined) clearInterval(timer);
+      release?.();
+    });
+  });
   const onAltD = (e: KeyboardEvent) => {
     if (e.altKey && (e.key === 'd' || e.key === 'D') && props.panel.footprintCard !== false) {
       e.preventDefault();
@@ -1929,7 +2037,16 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   async function clearDrawings(record = true): Promise<void> {
     const list = drawings();
     const n = list.length;
-    if (n === 0 || (record && !confirm(`Remove all ${n} drawings on ${symbolOf(market())}, on every timeframe? Ctrl+Z brings them back.`))) return;
+    if (n === 0) return;
+    if (record) {
+      const ok = await confirmDialog({
+        title: tl('Remove drawings'),
+        message: `Remove all ${n} drawings on ${symbolOf(market())}, on every timeframe? Ctrl+Z brings them back.`,
+        confirmLabel: tl('Remove'),
+        danger: true,
+      });
+      if (!ok) return;
+    }
     if (record) history.record({ kind: 'clear', items: list.map((d) => ({ ref: history.ref(d.id), drawing: d })) });
     setDrawings([]);
     setSelected(null);

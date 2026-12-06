@@ -2,6 +2,14 @@ import { createEffect, createResource, createSignal, For, onCleanup, Show } from
 import { call } from '../engine/client';
 import type { StudyParam } from '../engine/protocol';
 
+const GRID_TICKS = [1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10_000] as const;
+
+function fmtStep(v: number): string {
+  if (!(v > 0 && Number.isFinite(v))) return '—';
+  const clean = Number(v.toPrecision(6));
+  return clean >= 1e-4 ? String(clean) : clean.toFixed(8).replace(/0+$/, '').replace(/\.$/, '');
+}
+
 const PALETTE_DOTS: readonly { name: string; group: 'one' | 'two'; dots: [string, string, string]; grad: string }[] = [
   { name: 'Aurora', group: 'one', dots: ['#453781', '#4b9980', '#ffff00'], grad: 'linear-gradient(90deg,#120a24,#2a1554,#453781,#2d6583,#4b9980,#88cd66,#ffff00)' },
   { name: 'Lava', group: 'one', dots: ['#4c1a69', '#ce5b6c', '#faf1be'], grad: 'linear-gradient(90deg,#190831,#4c1a69,#9f3e71,#ce5b6c,#ea927f,#faf1be)' },
@@ -45,9 +53,11 @@ export function HeatmapSettings(props: {
   const wantUnit = (): 'usd' | 'coin' => (!isBook() || Math.round(val(9, 0)) === 0 ? 'usd' : 'coin');
   const wantMode = (): 'single' | 'agg' => (Math.round(val(8, 0)) === 1 ? 'agg' : 'single');
   const wantModel = () => (isBook() ? 0 : Math.round(val(4, 1)));
+  const wantProfileSrc = () => (isBook() ? Math.round(val(16, 0)) : 0);
+  const wantProfileGrid = () => (isBook() ? Math.round(val(17, 0)) : 0);
   const [pollTick, setPollTick] = createSignal(0);
   const [stats] = createResource(
-    () => ({ id: props.panelId, layer: isBook() ? 1 : 0, screenOnly: screenOn(), unit: wantUnit(), mode: wantMode(), model: wantModel(), tick: pollTick() }),
+    () => ({ id: props.panelId, layer: isBook() ? 1 : 0, screenOnly: screenOn(), unit: wantUnit(), mode: wantMode(), model: wantModel(), profileSrc: wantProfileSrc(), profileGrid: wantProfileGrid(), tick: pollTick() }),
     ({ id, layer, screenOnly }) => call('heatmapStats', { id, layer, screenOnly }).catch(() => null),
   );
   const unitMismatch = () => {
@@ -172,8 +182,47 @@ export function HeatmapSettings(props: {
     window.addEventListener('pointerup', onUp);
   };
 
+  const heatmapOn = () => Math.round(val(7, 0)) !== 2;
   const [palOpen, setPalOpen] = createSignal(false);
   const paletteInfo = () => PALETTE_DOTS[Math.round(val(0, 0))] ?? PALETTE_DOTS[0]!;
+
+  const gridOptions = () => {
+    const s = stats();
+    const tick = s?.tick ?? 0;
+    const price = s?.price ?? 0;
+    const feedStep = s?.feedStep ?? 0;
+    const live = s?.profileLive ?? (wantProfileSrc() === 1);
+    const floor = live ? tick : Math.max(tick, feedStep);
+    const maxStep = price > 0 ? price * 0.1 : Infinity;
+    const cur = wantProfileGrid();
+    const out: { ticks: number; label: string }[] = [];
+    const seen = new Set<string>();
+    for (const m of GRID_TICKS) {
+      if (tick > 0) {
+        const raw = tick * m;
+        if (raw < floor * (1 - 1e-6) && m !== cur) continue;
+        if (raw > maxStep && out.length >= 4 && m !== cur) continue;
+        const effective = !live && feedStep > 0 ? Math.ceil(raw / feedStep - 1e-9) * feedStep : raw;
+        const key = fmtStep(effective);
+        if (seen.has(key) && m !== cur) continue;
+        seen.add(key);
+        out.push({ ticks: m, label: `${key} (${m}×)` });
+      } else {
+        out.push({ ticks: m, label: `${m} ticks` });
+      }
+    }
+    return out;
+  };
+
+  const profileStatus = () => {
+    const s = stats();
+    if (!s) return '';
+    if (s.profileLive) {
+      const pct = s.liveReach && s.liveReach > 0 ? ` · ±${(s.liveReach * 100).toFixed(1)}%` : '';
+      return `Live book${pct}`;
+    }
+    return s.feedStep && s.feedStep > 0 ? `Heatmap · ${fmtStep(s.feedStep)}` : 'Heatmap';
+  };
 
   return (
     <div class="hm-set">
@@ -337,13 +386,45 @@ export function HeatmapSettings(props: {
         <div class="hm-sec-head"><span>Show</span></div>
         <div class="hm-seg three">
           <button type="button" classList={{ active: Math.round(val(7, 0)) === 1 }} onClick={() => set(7, 1)}>Heatmap</button>
-          <button type="button" classList={{ active: Math.round(val(7, 0)) === 2 }} onClick={() => set(7, 2)}>{isBook() ? 'Profile' : 'Map'}</button>
+          <button type="button" classList={{ active: Math.round(val(7, 0)) === 2 }} onClick={() => setMany([[7, 2], [magIdx(), 0]])}>{isBook() ? 'Profile' : 'Map'}</button>
           <button type="button" classList={{ active: Math.round(val(7, 0)) === 0 }} onClick={() => set(7, 0)}>Both</button>
         </div>
         <button type="button" class="hm-full-btn" classList={{ active: val(3, 1) !== 0 }} onClick={() => set(3, val(3, 1) !== 0 ? 0 : 1)}>
           Profile pane
         </button>
       </div>
+
+      <Show when={isBook()}>
+        <div class="hm-sec">
+          <div class="hm-sec-head">
+            <span>Profile price grid</span>
+            <Show when={profileStatus()}>{(txt) => <span class="hm-meta">{txt()}</span>}</Show>
+          </div>
+          <div class="hm-row">
+            <span class="hm-lbl">Source</span>
+            <div class="hm-seg three" style={{ width: 'auto', 'min-width': '186px' }}>
+              <button type="button" classList={{ active: wantProfileSrc() === 0 }} onClick={() => set(16, 0)}>Auto</button>
+              <button type="button" classList={{ active: wantProfileSrc() === 1 }} onClick={() => set(16, 1)}>Live book</button>
+              <button type="button" classList={{ active: wantProfileSrc() === 2 }} onClick={() => set(16, 2)}>Heatmap</button>
+            </div>
+          </div>
+          <div class="hm-row">
+            <span class="hm-lbl">Price grid</span>
+            <select
+              class="hm-select"
+              aria-label="Profile price grid"
+              value={String(wantProfileGrid())}
+              onChange={(e) => set(17, Number(e.currentTarget.value) || 0)}
+            >
+              <option value="0">
+                {stats()?.profileStep ? `Auto (${fmtStep(stats()!.profileStep!)})` : 'Auto'}
+              </option>
+              <For each={gridOptions()}>{(opt) => <option value={String(opt.ticks)}>{opt.label}</option>}</For>
+            </select>
+          </div>
+          <p class="hm-note">Auto uses the live order book when it covers ≥3% of price for finer bars on altcoins, and falls back to the heatmap feed otherwise.</p>
+        </div>
+      </Show>
 
       <Show when={isBook()}>
         <div class="hm-sec">
@@ -360,17 +441,17 @@ export function HeatmapSettings(props: {
         <div class="hm-seg three">
           <button type="button" classList={{ active: val(valuesIdx(), 0) !== 0 }} onClick={() => set(valuesIdx(), val(valuesIdx(), 0) !== 0 ? 0 : 1)}>Values</button>
           <button type="button" classList={{ active: val(cellValsIdx(), 1) !== 0 }} onClick={() => set(cellValsIdx(), val(cellValsIdx(), 1) !== 0 ? 0 : 1)}>Cell values</button>
-          <button type="button" classList={{ active: val(magIdx(), 1) !== 0 }} onClick={() => set(magIdx(), val(magIdx(), 1) !== 0 ? 0 : 1)}>Magnifier</button>
+          <button type="button" disabled={!heatmapOn()} classList={{ active: heatmapOn() && val(magIdx(), 1) !== 0 }} onClick={() => heatmapOn() && set(magIdx(), val(magIdx(), 1) !== 0 ? 0 : 1)}>Magnifier</button>
         </div>
       </div>
 
       <div class="hm-sec">
         <div class="hm-sec-head"><span>Magnifier size</span></div>
         <div class="hm-seg four">
-          <button type="button" classList={{ active: Math.round(val(magSizeIdx(), 1)) === 0 }} onClick={() => set(magSizeIdx(), 0)}>Small</button>
-          <button type="button" classList={{ active: Math.round(val(magSizeIdx(), 1)) === 1 }} onClick={() => set(magSizeIdx(), 1)}>Medium</button>
-          <button type="button" classList={{ active: Math.round(val(magSizeIdx(), 1)) === 2 }} onClick={() => set(magSizeIdx(), 2)}>Large</button>
-          <button type="button" classList={{ active: Math.round(val(magSizeIdx(), 1)) === 3 }} onClick={() => set(magSizeIdx(), 3)}>Extra large</button>
+          <button type="button" disabled={!heatmapOn()} classList={{ active: heatmapOn() && Math.round(val(magSizeIdx(), 1)) === 0 }} onClick={() => set(magSizeIdx(), 0)}>Small</button>
+          <button type="button" disabled={!heatmapOn()} classList={{ active: heatmapOn() && Math.round(val(magSizeIdx(), 1)) === 1 }} onClick={() => set(magSizeIdx(), 1)}>Medium</button>
+          <button type="button" disabled={!heatmapOn()} classList={{ active: heatmapOn() && Math.round(val(magSizeIdx(), 1)) === 2 }} onClick={() => set(magSizeIdx(), 2)}>Large</button>
+          <button type="button" disabled={!heatmapOn()} classList={{ active: heatmapOn() && Math.round(val(magSizeIdx(), 1)) === 3 }} onClick={() => set(magSizeIdx(), 3)}>Extra large</button>
         </div>
       </div>
 

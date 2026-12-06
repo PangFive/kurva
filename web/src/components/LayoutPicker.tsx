@@ -9,6 +9,7 @@ import type { SyncState } from '../workspace/model';
 import { doc, setSync, update } from '../workspace/store';
 import { applyTemplate, cellRects, surplus, TEMPLATES, type Template } from '../workspace/templates';
 import { tl, tlf } from '../lib/i18n';
+import { confirmDialog } from '../lib/dialog';
 
 /** The template's cells, drawn small. */
 function TemplateIcon(props: { template: Template }) {
@@ -30,9 +31,16 @@ const SYNCS: { key: keyof SyncState; label: string; tip: string }[] = [
 
 export function LayoutPicker(props: { onClose(): void }) {
   const counts = [...new Set(TEMPLATES.map((t) => t.count))];
-  const pick = (t: Template) => {
+  const pick = async (t: Template) => {
     const n = surplus(doc, t);
-    if (n > 0 && !confirm(`This layout has room for ${t.count} chart${t.count > 1 ? 's' : ''}: the last ${n} will be closed. Their drawings stay with their tickers.`)) return;
+    if (n > 0) {
+      const ok = await confirmDialog({
+        title: tl('Change layout'),
+        message: `This layout has room for ${t.count} chart${t.count > 1 ? 's' : ''}: the last ${n} will be closed. Their drawings stay with their tickers.`,
+        confirmLabel: tl('Apply'),
+      });
+      if (!ok) return;
+    }
     update((d) => void applyTemplate(d, t));
     props.onClose();
   };
@@ -45,7 +53,7 @@ export function LayoutPicker(props: { onClose(): void }) {
             <span class="lm-count num">{count}</span>
             <For each={TEMPLATES.filter((t) => t.count === count)}>
               {(t) => (
-                <button class="lm-tpl" data-tip={tl(t.label)} aria-label={tlf('{0}: {1} chart{2}', t.label, t.count, t.count > 1 ? 's' : '')} onClick={() => pick(t)}>
+                <button class="lm-tpl" data-tip={tl(t.label)} aria-label={tlf('{0}: {1} chart{2}', t.label, t.count, t.count > 1 ? 's' : '')} onClick={() => void pick(t)}>
                   <TemplateIcon template={t} />
                 </button>
               )}

@@ -15,6 +15,7 @@ import { forgetRecorded, KEEP_DAYS, recorderSettings, setRecorderSettings } from
 import { usage } from '../lib/fp-store';
 import { symbolOf, venueLabel } from '../lib/markets';
 import { tl, tlf } from '../lib/i18n';
+import { confirmDialog } from '../lib/dialog';
 import { LANGS, useLang } from '../lib/i18n-load';
 import './indicator-dialog.css';
 
@@ -484,9 +485,15 @@ function BrowserFootprints() {
   };
   refresh();
   const total = () => (used() ?? []).reduce((sum, m) => sum + m.bytes, 0);
-  const remove = (market?: string) => {
+  const remove = async (market?: string) => {
     const what = market ? `${symbolOf(market)} (${venueLabel(market)})'s footprint` : 'every footprint';
-    if (!confirm(`Delete ${what} recorded in this browser? This cannot be undone; the server's own markets are not touched.`)) return;
+    const ok = await confirmDialog({
+      title: tl('Delete recorded footprints'),
+      message: `Delete ${what} recorded in this browser? This cannot be undone; the server's own markets are not touched.`,
+      confirmLabel: tl('Delete'),
+      danger: true,
+    });
+    if (!ok) return;
     void forgetRecorded(market).then(refresh);
   };
   return (
@@ -663,9 +670,16 @@ function AdvancedSection(props: { onClose(): void }) {
           <button
             class="btn danger"
             onClick={() => {
-              if (!confirm('Replace this workspace with the default layout?')) return;
-              resetWorkspace();
-              props.onClose();
+              void confirmDialog({
+                title: tl('Reset workspace'),
+                message: tl('Replace this workspace with the default layout?'),
+                confirmLabel: tl('Reset'),
+                danger: true,
+              }).then((ok) => {
+                if (!ok) return;
+                resetWorkspace();
+                props.onClose();
+              });
             }}
           >
             {tl('Reset workspace')}
@@ -701,7 +715,12 @@ function OwnerRows() {
             class="btn"
             disabled={!OWNER_PATTERN.test(other().trim())}
             onClick={() => {
-              if (confirm("Switch to that id's drawings and layout? This browser's stay under its own id.")) switchOwner(other().trim());
+              const target = other().trim();
+              void confirmDialog({
+                title: tl('Switch browser id'),
+                message: "Switch to that id's drawings and layout? This browser's stay under its own id.",
+                confirmLabel: tl('Switch'),
+              }).then((ok) => ok && switchOwner(target));
             }}
           >
             {tl('Use')}
@@ -1144,9 +1163,16 @@ function DataSection(props: { onClose(): void }) {
             <button
               class="btn danger"
               onClick={() => {
-                if (!confirm('Replace this workspace with the default layout?')) return;
-                resetWorkspace();
-                props.onClose();
+                void confirmDialog({
+                  title: tl('Reset workspace'),
+                  message: tl('Replace this workspace with the default layout?'),
+                  confirmLabel: tl('Reset'),
+                  danger: true,
+                }).then((ok) => {
+                  if (!ok) return;
+                  resetWorkspace();
+                  props.onClose();
+                });
               }}
             >
               {tl('Reset workspace')}

@@ -222,6 +222,12 @@ export interface HeatmapStats {
   unit?: 'usd' | 'coin';
   mode?: 'single' | 'agg';
   pending?: boolean;
+  tick?: number;
+  price?: number;
+  feedStep?: number;
+  profileStep?: number;
+  profileLive?: boolean;
+  liveReach?: number;
 }
 
 export interface BookWallsSnapshot {
@@ -485,6 +491,8 @@ export type ToWorker =
   | { t: 'bigFills'; id: string; flat: Float64Array; fresh: boolean }
   /** The exchange's own price step for the market (0 where unknown): what the Big traders study rounds prices to. */
   | { t: 'priceTick'; id: string; tick: number }
+  /** The market's live resting order book `[p0, qty0, ...]` in coins, with native tick and nearer-side reach share. */
+  | { t: 'liveBook'; id: string; tick: number; reach: number; flat: Float64Array }
   /** Volume Bubble Delta's own bins: footprint bars flattened as for `footprint`, a row `bin` wide. */
   | { t: 'bubbleBins'; id: string; flat: Float64Array; bin: number }
   /** Volume by price: per bar, its time, how many levels follow, then each

@@ -40,6 +40,77 @@
   };
   const pool = (p) => (p ? `${p.inUse} / ${p.max} in use${p.waiting ? ` · ${p.waiting} waiting` : ''}` : '–');
 
+  /** In-page modal replacement for browser alert/confirm/prompt. */
+  function modal({ mode, title, message, initial = '', confirmText, danger = false }) {
+    return new Promise((resolve) => {
+      const bg = document.createElement('div');
+      bg.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(10,12,18,.68);backdrop-filter:blur(6px)';
+      const box = document.createElement('form');
+      box.style.cssText = 'width:min(420px,100vw - 32px);border:1px solid #2b2f3a;border-radius:14px;background:#14171f;color:#e6e8ee;box-shadow:0 24px 64px #000c;font:13px/1.5 system-ui,sans-serif;overflow:hidden';
+      const head = document.createElement('div');
+      head.style.cssText = 'padding:12px 16px;border-bottom:1px solid #2b2f3a;font-weight:600;font-size:14px';
+      head.textContent = title;
+      const body = document.createElement('div');
+      body.style.cssText = 'padding:14px 16px;display:flex;flex-direction:column;gap:10px';
+      const msg = document.createElement('div');
+      msg.textContent = message;
+      body.append(msg);
+      let input = null;
+      if (mode === 'prompt') {
+        input = document.createElement('input');
+        input.value = initial;
+        input.style.cssText = 'width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #2b2f3a;border-radius:8px;background:#1c202b;color:#e6e8ee;font:inherit';
+        body.append(input);
+      }
+      const foot = document.createElement('div');
+      foot.style.cssText = 'padding:10px 16px 14px;border-top:1px solid #2b2f3a;display:flex;justify-content:flex-end;gap:8px';
+      const done = (val) => {
+        window.removeEventListener('keydown', onKey, true);
+        bg.remove();
+        resolve(val);
+      };
+      const onKey = (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          done(mode === 'prompt' ? null : false);
+        }
+      };
+      if (mode !== 'alert') {
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.textContent = 'Cancel';
+        cancelBtn.style.cssText = 'padding:6px 14px;border:1px solid #2b2f3a;border-radius:8px;background:#1c202b;color:#e6e8ee;font:600 12.5px system-ui,sans-serif;cursor:pointer';
+        cancelBtn.onclick = () => done(mode === 'prompt' ? null : false);
+        foot.append(cancelBtn);
+      }
+      const okBtn = document.createElement('button');
+      okBtn.type = 'submit';
+      okBtn.textContent = confirmText || (mode === 'alert' ? 'OK' : 'Confirm');
+      okBtn.style.cssText = `padding:6px 14px;border:0;border-radius:8px;background:${danger ? '#e53935' : '#e6e8ee'};color:${danger ? '#fff' : '#111319'};font:600 12.5px system-ui,sans-serif;cursor:pointer`;
+      foot.append(okBtn);
+      box.onsubmit = (e) => {
+        e.preventDefault();
+        done(mode === 'prompt' ? input.value : true);
+      };
+      bg.onpointerdown = (e) => {
+        if (e.target === bg) done(mode === 'prompt' ? null : false);
+      };
+      box.append(head, body, foot);
+      bg.append(box);
+      document.body.append(bg);
+      window.addEventListener('keydown', onKey, true);
+      if (input) {
+        input.focus();
+        input.select();
+      } else {
+        okBtn.focus();
+      }
+    });
+  }
+  const askConfirm = (message, title = 'Confirm', danger = true) => modal({ mode: 'confirm', title, message, danger });
+  const askPrompt = (message, initial = '', title = 'Reason') => modal({ mode: 'prompt', title, message, initial, confirmText: 'Submit' });
+  const showNotice = (message, title = 'Notice') => modal({ mode: 'alert', title, message });
+
   function locked(note, bad) {
     clearTimeout(timer);
     $('gate').hidden = false;
@@ -169,7 +240,7 @@
     acts.append(view);
     const act = async (action, why) => {
       const r = await admin(`/api/admin/scripts/${encodeURIComponent(s.id)}`, { method: 'POST', body: JSON.stringify({ action, why }) }).catch(() => null);
-      if (!r?.ok) alert(`Not done: the server answered ${r ? r.status : 'nothing'}.`);
+      if (!r?.ok) await showNotice(`Not done: the server answered ${r ? r.status : 'nothing'}.`);
       void scripts();
       void read();
     };
@@ -179,15 +250,15 @@
       acts.append(back);
     } else {
       const off = el('button', 'danger', 'Remove');
-      off.onclick = () => {
-        const why = prompt(`Remove "${s.name}"? It is kept, and runs for no one. Why, for its author:`, '');
+      off.onclick = async () => {
+        const why = await askPrompt(`Remove "${s.name}"? It is kept, and runs for no one. Why, for its author:`, '', 'Remove script');
         if (why !== null) void act('remove', why);
       };
       acts.append(off);
     }
     const del = el('button', 'danger', 'Delete');
-    del.onclick = () => {
-      if (confirm(`Delete "${s.name}" for good? This cannot be undone.`)) void act('delete');
+    del.onclick = async () => {
+      if (await askConfirm(`Delete "${s.name}" for good? This cannot be undone.`, 'Delete script')) void act('delete');
     };
     acts.append(del);
     head.append(acts);
@@ -221,9 +292,9 @@
         if (m.reports) head.append(el('span', 'gone', `⚑ ${n(m.reports)} ${m.reports === 1 ? 'report' : 'reports'}`));
         const acts = el('span', 'acts');
         const act = async (body, ask) => {
-          if (ask && !confirm(ask)) return;
+          if (ask && !(await askConfirm(ask, 'Moderate message'))) return;
           const r = await admin(`/api/admin/messenger/${m.id}`, { method: 'POST', body: JSON.stringify(body) }).catch(() => null);
-          if (!r?.ok) alert(`Not done: the server answered ${r ? r.status : 'nothing'}.`);
+          if (!r?.ok) await showNotice(`Not done: the server answered ${r ? r.status : 'nothing'}.`);
           void messages();
         };
         const down = el('button', 'danger', 'Take down');
@@ -248,9 +319,9 @@
   }
   $('ms-brake').addEventListener('click', async () => {
     const on = $('ms-brake').getAttribute('aria-pressed') !== 'true';
-    if (on && !confirm('Let only signed-in accounts with a username write? Guests can still read.')) return;
+    if (on && !(await askConfirm('Let only signed-in accounts with a username write? Guests can still read.', 'Messenger mode', false))) return;
     const r = await admin('/api/admin/messenger-mode', { method: 'POST', body: JSON.stringify({ accountsOnly: on }) }).catch(() => null);
-    if (!r?.ok) alert(`Not done: the server answered ${r ? r.status : 'nothing'}.`);
+    if (!r?.ok) await showNotice(`Not done: the server answered ${r ? r.status : 'nothing'}.`);
     else brake((await r.json()).accountsOnly === true);
   });
   $('ms-refresh').addEventListener('click', () => void messages());
@@ -291,7 +362,7 @@
     }
   });
   $('an-down').addEventListener('click', async () => {
-    if (!confirm('Take the announcement down for everyone?')) return;
+    if (!(await askConfirm('Take the announcement down for everyone?', 'Take down announcement'))) return;
     const r = await admin('/api/admin/announcement', { method: 'DELETE' }).catch(() => null);
     set('an-note', r?.ok ? 'Taken down.' : 'Not taken down: no answer from the server.', r?.ok ? '' : 'bad');
     void announcement();
