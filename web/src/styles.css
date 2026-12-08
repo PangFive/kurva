@@ -2479,7 +2479,9 @@ body { background: var(--border); font-feature-settings: 'tnum' 1; }
   .chartcol .toolbar .mx-hdr-quote { gap: 5px; margin-left: 0; }
   .chartcol .toolbar .mx-hdr-price { font-size: .8125rem; }
   .chartcol .toolbar .mx-hdr-chg { font-size: .65625rem; padding: 2px 5px; }
-  .chartcol .toolbar .live { position: sticky; right: 0; z-index: 1; flex: none; align-self: stretch; padding: 0 4px 0 8px; background: var(--surface); box-shadow: -8px 0 10px -4px var(--surface); }
+  .chartcol .toolbar .live { position: sticky; right: 0; z-index: 1; flex: none; align-self: stretch; gap: 3px; padding: 0 3px 0 6px; background: var(--surface); box-shadow: -8px 0 10px -4px var(--surface); }
+  .chartcol .toolbar.fold5 .live .state { display: inline-flex; }
+  .chartcol .toolbar .live .state, .chartcol .toolbar .live .route { padding: 0 4px; }
   .rangebar.mbar { flex: 0 0 var(--bar-bottom); height: var(--bar-bottom); padding: 0 6px; gap: 4px; overflow-x: auto; scrollbar-width: none; }
   .rangebar.mbar.has-charts { padding: 0 4px; gap: 3px; }
   .rangebar.mbar .sep,
