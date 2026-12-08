@@ -126,6 +126,10 @@ export interface ChartStatus {
   live: LiveStatus;
   /** Through the Muara server, because this network blocks the exchange. */
   relayed: boolean;
+  /** Measured live-stream open latency (EWMA, ms) per route. */
+  latency?: { direct?: number; server?: number };
+  /** Whether historical candles came through the Muara server rather than straight from the exchange. */
+  historyRelayed?: boolean;
   /** The oldest bar there is has been loaded. */
   exhausted: boolean;
   /** What the status is of: the market and timeframe last asked for. */

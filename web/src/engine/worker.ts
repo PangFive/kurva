@@ -3,14 +3,14 @@
  * canvases. The page sends input and settings; this sends back only what the
  * page shows in the DOM — legend, cursor, events and status.
  */
-import '../lib/net-proxy';
+import { lastHttpRoute, mustProxyHttp } from '../lib/net-proxy';
 import init, { ChartEngine, LiveFeedEngine, bar_start, fold_candles, indicator_values, profile_spec, study_catalog, symbol_rating, symbol_returns, timeframe_info } from '../wasm/pkg/muara_wasm.js';
 
 import wasmUrl from '../wasm/pkg/muara_wasm_bg.wasm?url';
 import { decimalsOf, idxPriceDecimals, MAX_PRICE_DECIMALS } from '../lib/format';
 import { demoHit } from '../lib/demo';
 import { PERP_MARKS, markIndex } from '../lib/mark-order';
-import { parseMarket, ratioLegs, type MarketRef } from '../lib/markets';
+import { parseMarket, ratioLegs, type MarketRef, type Venue } from '../lib/markets';
 import { concatCols, emptyCols, formingRows, intervalMs, lowerBound, openSeries, rangeCols, sameCols, sliceCols, type CandleSeries, type Cols, type Series } from './history';
 import type { RatioSeries } from './ratio';
 import { lacksUtcOf, marketInterval } from './intervals';
@@ -23,7 +23,7 @@ import { StudyFeeds } from './feeds';
 import { filterIdxStudies, isIdxMarket } from './idx-guard';
 import { FrvpFeed } from '../lib/frvp-feed';
 import { StreamHub, type KlineMsg, type SocketState, type StreamListener, type StreamMsg } from './streams';
-import { onWake } from './reach';
+import { isBlocked, onWake } from './reach';
 import { LevelFeed } from './vwap-levels';
 import { describeFormula, formulaModule, formulaReady, runFormula, type FormulaBars } from './formula';
 import { labelOf, othersOf } from './formula-meta';
@@ -175,6 +175,53 @@ const baseBars = (series: CandleSeries, tf: TfInfo, bars: number): number =>
       ? Math.min(MAX_BASE_BARS, Math.ceil((bars * tf.barMs) / tf.baseMs))
       : Math.min(intervalMs(series.interval) < tf.barMs ? MAX_FOLDED_BARS : MAX_BASE_BARS, Math.ceil((bars * tf.barMs) / intervalMs(series.interval)));
 
+const REST_HOSTS: Partial<Record<Venue, readonly string[]>> = {
+  'binance-spot': ['api.binance.com', 'data-api.binance.vision'],
+  'binance-perp': ['fapi.binance.com'],
+  'bybit-spot': ['api.bybit.com'],
+  'bybit-perp': ['api.bybit.com'],
+  'okx-spot': ['www.okx.com'],
+  'okx-perp': ['www.okx.com'],
+  'bitget-spot': ['api.bitget.com'],
+  'bitget-perp': ['api.bitget.com'],
+  'hyperliquid-perp': ['api.hyperliquid.xyz'],
+  'kraken-spot': ['api.kraken.com'],
+  'kraken-perp': ['futures.kraken.com'],
+  'lighter-perp': ['mainnet.zklighter.elliot.ai'],
+  'gate-spot': ['api.gateio.ws'],
+  'gate-perp': ['api.gateio.ws'],
+  'aster-spot': ['sapi.asterdex.com'],
+  'aster-perp': ['fapi.asterdex.com'],
+  'htx-spot': ['api.huobi.pro'],
+  'htx-perp': ['api.hbdm.com'],
+  'bitfinex-spot': ['api-pub.bitfinex.com'],
+  'bitfinex-perp': ['api-pub.bitfinex.com'],
+  'deribit-perp': ['www.deribit.com'],
+  'coinbase-spot': ['api.exchange.coinbase.com'],
+  'bitstamp-spot': ['www.bitstamp.net'],
+  'bitstamp-perp': ['www.bitstamp.net'],
+  'bingx-spot': ['open-api.bingx.com'],
+  'bingx-perp': ['open-api.bingx.com'],
+  'blofin-perp': ['openapi.blofin.com'],
+};
+
+function venueHistoryRelayed(venue: Venue): boolean {
+  if (venue === 'index' || venue === 'idx') return true;
+  const hosts = REST_HOSTS[venue];
+  if (!hosts) return false;
+  if (hosts.some((host) => lastHttpRoute(host) === 'direct')) return false;
+  return hosts.some((host) => lastHttpRoute(host) === 'server' || mustProxyHttp(host) || isBlocked(host));
+}
+
+function seriesHistoryRelayed(series: CandleSeries, market: string): boolean | undefined {
+  if (series.source === 'archive') return true;
+  if (series.source === 'ratio') {
+    return (series as RatioSeries).legs.some((leg) => leg.source === 'archive' || venueHistoryRelayed(leg.ref.venue));
+  }
+  const ref = parseMarket(market);
+  return ref ? venueHistoryRelayed(ref.venue) : undefined;
+}
+
 /** A chart's candles: one market's series, or one market priced in another. */
 async function openChartSeries(market: string, tf: TfInfo): Promise<CandleSeries> {
   const legs = ratioLegs(market);
@@ -252,7 +299,7 @@ class Slot {
   private feed: LiveFeedEngine | null = null;
   private gen = 0;
   private cleanup: (() => void)[] = [];
-  private status: ChartStatus = { loading: false, error: null, bars: 0, source: null, live: 'off', relayed: false, exhausted: false };
+  private status: ChartStatus = { loading: false, error: null, bars: 0, source: null, live: 'off', relayed: false, historyRelayed: undefined, exhausted: false };
   private legendKey = '';
   private cursor = '';
   /** The time at its right edge when last seen or given, so only a scroll of its own goes to the others. */
@@ -806,7 +853,7 @@ class Slot {
     this.window = this.rest = this.restWindow(tf);
     this.engine.set_message('Loading…');
     this.candlesIn = false;
-    this.setStatus({ loading: true, error: null, bars: 0, source: null, live: 'off', relayed: false, exhausted: false });
+    this.setStatus({ loading: true, error: null, bars: 0, source: null, live: 'off', relayed: false, latency: undefined, historyRelayed: undefined, exhausted: false });
     try {
       const series = await openChartSeries(market, tf);
       if (gen !== this.gen) return;
@@ -912,7 +959,7 @@ class Slot {
     this.closed = closed;
     if (!same) this.pushCandles();
     this.syncOpenInterest();
-    this.setStatus({ loading: false, error: null, bars: this.closed.time.length, source: series.source, exhausted: series.exhausted });
+    this.setStatus({ loading: false, error: null, bars: this.closed.time.length, source: series.source, historyRelayed: seriesHistoryRelayed(series, this.market), exhausted: series.exhausted });
   }
 
   /** The bars the engine holds at rest: see WINDOW_BARS. */
@@ -989,7 +1036,7 @@ class Slot {
     }
     const ref = parseMarket(this.market);
     if (!ref) {
-      this.setStatus({ live: 'off' });
+      this.setStatus({ live: 'off', latency: undefined });
       const timer = setInterval(() => void this.series?.refreshTail(), POLL_MS);
       this.cleanup.push(() => clearInterval(timer));
       return;
@@ -1013,10 +1060,10 @@ class Slot {
         }
         if (changed) this.onLive(feed.bar() as Bar | null);
       },
-      state: (state: SocketState, relayed: boolean) => {
+      state: (state: SocketState, relayed: boolean, latency) => {
         if (gen !== this.gen) return;
         const was = this.status.live;
-        this.setStatus({ live: state, relayed });
+        this.setStatus({ live: state, relayed, latency });
         // Back from an outage: bars that closed meanwhile come from REST.
         if (state === 'live' && (was === 'retrying' || was === 'stalled')) void this.series?.refreshTail().catch(() => undefined);
       },
@@ -1056,11 +1103,11 @@ class Slot {
           const r = k && series.join(i as 0 | 1, k);
           if (r && feed.apply_kline(r.openTime, r.open, r.high, r.low, r.close, 0, 0, r.closed)) this.onLive(feed.bar() as Bar | null);
         },
-        state: (state: SocketState, viaRelay: boolean) => {
+        state: (state: SocketState, viaRelay: boolean, latency) => {
           if (gen !== this.gen) return;
           const was = this.status.live;
           const [worst, relayed] = series.stream(i as 0 | 1, state, viaRelay);
-          this.setStatus({ live: worst, relayed });
+          this.setStatus({ live: worst, relayed, ...(latency ? { latency } : {}) });
           if (worst === 'live' && (was === 'retrying' || was === 'stalled')) void this.series?.refreshTail().catch(() => undefined);
         },
       };

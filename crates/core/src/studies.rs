@@ -368,6 +368,11 @@ const fn p(name: &'static str, default: u32, min: u32, max: u32) -> StudyParam {
     StudyParam { name, default: default as f64, min: min as f64, max: max as f64, step: 1.0 }
 }
 
+/// A money or coin amount, in hundredths; 0 leaves the share beside it in force.
+const fn amount(name: &'static str) -> StudyParam {
+    StudyParam { name, default: 0.0, min: 0.0, max: 1e15, step: 0.01 }
+}
+
 /// A multiplier, in tenths.
 const fn x(name: &'static str, default: f64, min: f64) -> StudyParam {
     StudyParam { name, default, min, max: 10.0, step: 0.1 }
@@ -487,8 +492,8 @@ pub static STUDIES: [StudyDefinition; 78] = [
     StudyDefinition { kind: StudyKind::MarginRate, short: "Borrow Yearly Interest Rate", group: Group::Feed(49), params: &[] },
     StudyDefinition { kind: StudyKind::GrayscaleOi, short: "Grayscale Holdings", group: Group::Feed(50), params: &[] },
     // `palette` 0..11 (Aurora..Ink); `opacity` and `threshold` in percent; `profile` right edge; `model` 1..3.
-    StudyDefinition { kind: StudyKind::LiqHeat, short: "Liquidation Heatmap", group: Group::Price, params: &[p("palette", 1, 0, 16), p("opacity", 85, 10, 100), StudyParam { name: "threshold", default: 0.0, min: 0.0, max: 90.0, step: 0.01 }, p("profile", 1, 0, 1), p("model", 1, 1, 3), StudyParam { name: "ceiling", default: 70.0, min: 1.0, max: 100.0, step: 0.01 }, p("lens", 0, 0, 4), p("show", 0, 0, 2), p("keyLevels", 0, 0, 1), p("screenRange", 0, 0, 1), p("cellValues", 1, 0, 1), p("magnifier", 1, 0, 1), p("magnifierSize", 1, 0, 3), p("values", 0, 0, 1)] },
-    StudyDefinition { kind: StudyKind::BookHeat, short: "Liquidity Heatmap", group: Group::Price, params: &[p("palette", 0, 0, 18), p("opacity", 100, 10, 100), StudyParam { name: "threshold", default: 0.0, min: 0.0, max: 90.0, step: 0.01 }, p("profile", 1, 0, 1), p("walls", 1, 0, 1), p("wallRange", 3, 1, 10), StudyParam { name: "ceiling", default: 20.0, min: 1.0, max: 100.0, step: 0.01 }, p("show", 0, 0, 2), p("exchanges", 0, 0, 1), p("unit", 0, 0, 1), p("screenRange", 0, 0, 1), p("style3d", 0, 0, 1), p("cellValues", 1, 0, 1), p("magnifier", 1, 0, 1), p("magnifierSize", 1, 0, 3), p("values", 0, 0, 1), p("profileSource", 0, 0, 2), p("profileGrid", 0, 0, 10_000)] },
+    StudyDefinition { kind: StudyKind::LiqHeat, short: "Liquidation Heatmap", group: Group::Price, params: &[p("palette", 1, 0, 16), p("opacity", 85, 10, 100), StudyParam { name: "threshold", default: 0.0, min: 0.0, max: 90.0, step: 0.01 }, p("profile", 1, 0, 1), p("model", 1, 1, 3), StudyParam { name: "ceiling", default: 70.0, min: 1.0, max: 100.0, step: 0.01 }, p("lens", 0, 0, 4), p("show", 0, 0, 2), p("keyLevels", 0, 0, 1), p("screenRange", 0, 0, 1), p("cellValues", 1, 0, 1), p("magnifier", 1, 0, 1), p("magnifierSize", 1, 0, 3), p("values", 0, 0, 1), amount("thresholdAmount"), amount("ceilingAmount")] },
+    StudyDefinition { kind: StudyKind::BookHeat, short: "Liquidity Heatmap", group: Group::Price, params: &[p("palette", 0, 0, 18), p("opacity", 100, 10, 100), StudyParam { name: "threshold", default: 0.0, min: 0.0, max: 90.0, step: 0.01 }, p("profile", 1, 0, 1), p("walls", 1, 0, 1), p("wallRange", 3, 1, 10), StudyParam { name: "ceiling", default: 20.0, min: 1.0, max: 100.0, step: 0.01 }, p("show", 0, 0, 2), p("exchanges", 0, 0, 1), p("unit", 0, 0, 1), p("screenRange", 0, 0, 1), p("style3d", 0, 0, 1), p("cellValues", 1, 0, 1), p("magnifier", 1, 0, 1), p("magnifierSize", 1, 0, 3), p("values", 0, 0, 1), p("profileSource", 0, 0, 2), p("profileGrid", 0, 0, 10_000), amount("thresholdAmount"), amount("ceilingAmount")] },
     // `source` 0 Derive and Deribit, 1 Derive, 2 Deribit; how many call and put walls.
     StudyDefinition { kind: StudyKind::Gex, short: "GEX Levels", group: Group::Price, params: &[p("source", 3, 0, 7), p("calls", 2, 1, 5), p("puts", 3, 1, 5), p("show", 7, 0, 7), p("label", 0, 0, 1), p("width", 1, 1, 4), p("asset", 0, 0, 12), p("maxDist", 0, 0, 100)] },
     StudyDefinition { kind: StudyKind::SessionTpo, short: "Session TPO", group: Group::Price, params: &[p("period", 0, 0, 2), p("sessions", 10, 1, 60), p("rowTicks", 0, 0, 1_000_000), p("rowsTarget", 100, 20, 400), p("valueArea", 70, 30, 95), p("block", 0, 0, 6), p("blockColour", 0, 0, 1), p("lines", 1, 0, 1), p("reach", 0, 0, 2), p("side", 2, 0, 2), p("source", 0, 0, 1), p("sideWidth", 18, 3, 80), p("sideLines", 1, 0, 1), p("sideReach", 0, 0, 1), p("labels", 1, 0, 1), p("gap", 1, 0, 1), p("opacity", 100, 10, 100), p("tooltip", 1, 0, 1)] },
@@ -636,6 +641,7 @@ impl StudySpec {
         let kept = match self.kind {
             StudyKind::Vwap | StudyKind::VisibleProfile => 4,
             StudyKind::BookHeat => 16,
+            StudyKind::LiqHeat => 14,
             _ => n,
         };
         while n > kept && defaults.get(n - 1).is_some_and(|d| d.default == self.params[n - 1]) {
@@ -2584,6 +2590,19 @@ mod feed_tests {
             assert_eq!(definition(old).map(|d| d.kind.as_str()), Some(new), "{old}");
         }
         assert_eq!(StudyKind::Funding.feed_kind(), Some("funding"));
+    }
+
+    #[test]
+    fn heatmap_amounts_are_written_only_where_set() {
+        // Ids charts saved before the amounts existed still name the same study.
+        for old in ["liqheat:1:85:0:1:1:70:0:0:0:0:1:1:1:0", "bookheat:0:100:7:1:1:3:21:0:0:0:0:0:1:1:1:0"] {
+            let spec = &parse_studies(old, 1)[0];
+            assert_eq!(&spec.params[spec.params.len() - 2..], &[0.0, 0.0], "{old}");
+            assert_eq!(spec.id(), old);
+        }
+        for set in ["liqheat:1:85:0:1:1:70:0:0:0:0:1:1:1:0:1840000:16580000", "bookheat:0:100:7:1:1:3:21:0:0:0:0:0:1:1:1:0:0:0:12.5:40.25"] {
+            assert_eq!(parse_studies(set, 1)[0].id(), set);
+        }
     }
 
     #[test]

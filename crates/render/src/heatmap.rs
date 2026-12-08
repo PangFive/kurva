@@ -627,6 +627,10 @@ pub struct Settings {
     pub threshold: f32,
     /// The share of the strongest cell at which a cell takes the palette's full colour.
     pub upper: f32,
+    /// Cells under this amount are left out, whatever the strongest; 0 goes by `threshold`.
+    pub threshold_abs: f32,
+    /// The amount at which a cell takes the full colour; 0 goes by `upper`.
+    pub upper_abs: f32,
     /// The density of every visible column summed by row, against the right edge.
     pub profile: bool,
     /// 0 Both, 1 Heatmap only, 2 Profile/Map only.
@@ -641,7 +645,16 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { palette: Palette::Aurora, opacity: 0.85, threshold: 0.0, upper: 0.2, profile: true, show: 0, lens: 0, key_levels: false, screen_range: false }
+        Self { palette: Palette::Aurora, opacity: 0.85, threshold: 0.0, upper: 0.2, threshold_abs: 0.0, upper_abs: 0.0, profile: true, show: 0, lens: 0, key_levels: false, screen_range: false }
+    }
+}
+
+impl Settings {
+    /// The floor and the full-colour value, where the strongest cell is `base_max`.
+    pub fn range(&self, base_max: f32) -> (f32, f32) {
+        let floor = if self.threshold_abs > 0.0 { self.threshold_abs } else { base_max * self.threshold.clamp(0.0, 0.99) };
+        let ceiling = if self.upper_abs > 0.0 { self.upper_abs } else { base_max * self.upper.clamp(0.01, 1.0) };
+        (floor, ceiling.max(floor + f32::MIN_POSITIVE))
     }
 }
 
@@ -795,6 +808,7 @@ pub fn paint(f: &mut Frame, view: &View<'_>, grid: &Grid, s: Settings, raster: &
     (generation, n, grid.prices.len(), c0, c_end, r0, r1).hash(&mut hash);
     (view.bar_spacing.to_bits(), plot.x.to_bits(), plot.y.to_bits(), plot.w.to_bits(), plot.h.to_bits()).hash(&mut hash);
     (s.palette as u8, s.opacity.to_bits(), s.threshold.to_bits(), s.upper.to_bits(), s.show, s.lens, s.screen_range, s.profile).hash(&mut hash);
+    (s.threshold_abs.to_bits(), s.upper_abs.to_bits()).hash(&mut hash);
     view.sides.is_some().hash(&mut hash);
     (view.background.r, view.background.g, view.background.b).hash(&mut hash);
     if dual {
@@ -846,8 +860,7 @@ pub fn paint(f: &mut Frame, view: &View<'_>, grid: &Grid, s: Settings, raster: &
         }
         let base_max = if s.screen_range && visible_max > 0.0 { visible_max } else { grid.max };
         // The colour runs from the floor to a share of the strongest cell; above it, full colour.
-        let floor = base_max * s.threshold.clamp(0.0, 0.99);
-        let ceiling = (base_max * s.upper.clamp(0.01, 1.0)).max(floor + f32::MIN_POSITIVE);
+        let (floor, ceiling) = s.range(base_max);
         // The gradients over this background, and the reference's `scaleFor` cut: faint
         // noise under 1 % of the range is left out where the gradient starts dark.
         let bids_table = s.palette.table(view.background, false);
@@ -1148,6 +1161,55 @@ mod tests {
         let view = View { plot: Rect { x: 0.0, y: 0.0, w: 200.0, h: 200.0 }, x_of: &x, y: &y, bar_spacing: 20.0, sides: None, background: BACKDROP, close_at: None, hover: None, profile: None };
         paint(&mut f, &view, &g, Settings { threshold: 0.5, profile: false, ..Settings::default() }, &mut Raster::default(), 1);
         assert_eq!(painted(&f), 20 * 50, "the loud cell alone: one column wide, one row tall");
+    }
+
+    #[test]
+    fn an_amount_threshold_holds_whatever_the_strongest_cell_is() {
+        let x = |t: i64| Some(50.0 + t as f32 * 20.0);
+        let y = |p: f64| 180.0 - p as f32 * 50.0;
+        let view = View { plot: Rect { x: 0.0, y: 0.0, w: 200.0, h: 200.0 }, x_of: &x, y: &y, bar_spacing: 20.0, sides: None, background: BACKDROP, close_at: None, hover: None, profile: None };
+        for strongest in [100.0, 1_000.0, 100_000.0] {
+            let g = Grid::from_cells(vec![0, 1, 2], vec![0.0, 1.0, 2.0], 1.0, &[0.0, 0.0, strongest, 1.0, 1.0, 60.0, 2.0, 2.0, 40.0]);
+            let mut f = Frame::default();
+            f.begin(200.0, 200.0, 1.0, Color::hex(0));
+            paint(&mut f, &view, &g, Settings { threshold_abs: 50.0, upper_abs: 90.0, profile: false, ..Settings::default() }, &mut Raster::default(), 1);
+            assert_eq!(painted(&f), 2 * 20 * 50, "the strongest and the 60, not the 40, with the strongest at {strongest}");
+        }
+    }
+
+    #[test]
+    fn an_amount_ceiling_is_full_colour_at_that_amount_and_repaints_when_changed() {
+        let x = |t: i64| Some(50.0 + t as f32 * 20.0);
+        let y = |p: f64| 180.0 - p as f32 * 50.0;
+        let view = View { plot: Rect { x: 0.0, y: 0.0, w: 200.0, h: 200.0 }, x_of: &x, y: &y, bar_spacing: 20.0, sides: None, background: BACKDROP, close_at: None, hover: None, profile: None };
+        let rgb = |t: f32| {
+            let c = Palette::Aurora.shade(t);
+            [c.r, c.g, c.b, 255]
+        };
+        for strongest in [1_000.0, 100_000.0] {
+            let g = Grid::from_cells(vec![0, 1, 2], vec![0.0, 1.0, 2.0], 1.0, &[0.0, 0.0, strongest, 1.0, 1.0, 30.0, 2.0, 2.0, 15.0]);
+            let mut raster = Raster::default();
+            let mut shot = |upper_abs: f32| {
+                let mut f = Frame::default();
+                f.begin(200.0, 200.0, 1.0, Color::hex(0));
+                paint(&mut f, &view, &g, Settings { opacity: 1.0, upper_abs, profile: false, ..Settings::default() }, &mut raster, 1);
+                (pixel(&f, 70, 105), pixel(&f, 90, 55))
+            };
+            assert_eq!(shot(30.0), (rgb(1.0), rgb(0.5)), "30 is the top and 15 halfway, with the strongest at {strongest}");
+            assert_eq!(shot(60.0).0, rgb(0.5), "the same raster is painted again for a new amount");
+        }
+    }
+
+    #[test]
+    fn amounts_at_zero_go_by_the_shares() {
+        let shares = Settings { threshold: 0.04, upper: 0.38, ..Settings::default() };
+        assert_eq!(shares.range(100.0), (100.0 * 0.04, 100.0 * 0.38));
+        assert_eq!(Settings::default().range(100.0), (0.0, 100.0 * 0.2));
+        // One amount set leaves the other end on its share.
+        assert_eq!(Settings { threshold_abs: 7.0, ..shares }.range(100.0), (7.0, 100.0 * 0.38));
+        assert_eq!(Settings { upper_abs: 70.0, ..shares }.range(100.0), (100.0 * 0.04, 70.0));
+        // An amount floor above the ceiling never leaves the ceiling under it.
+        assert_eq!(Settings { threshold_abs: 500.0, ..shares }.range(100.0), (500.0, 500.0));
     }
 
     #[test]

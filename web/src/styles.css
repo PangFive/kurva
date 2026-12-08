@@ -525,7 +525,7 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .symbol { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px 0 2px; font-size: .8125rem; font-weight: 700; letter-spacing: -0.01em; color: var(--text); }
 .symbol:hover { color: var(--primary); }
 .live { display: inline-flex; align-items: center; gap: 5px; padding: 0 4px; font-size: .6875rem; }
-.live .state { display: inline-flex; align-items: center; height: 14px; font-size: .5625rem; letter-spacing: 0.12em; line-height: 1; padding: 0 5px; border: 1px solid color-mix(in oklab, currentColor 45%, transparent); background: color-mix(in oklab, currentColor 10%, transparent); }
+.live .state, .live .route { display: inline-flex; align-items: center; height: 14px; font-size: .5625rem; letter-spacing: 0.12em; line-height: 1; padding: 0 5px; white-space: nowrap; flex-shrink: 0; border: 1px solid color-mix(in oklab, currentColor 45%, transparent); background: color-mix(in oklab, currentColor 10%, transparent); }
 /* Exchange marks and market tags. */
 .xlogo { display: block; flex: none; }
 .venue { display: inline-flex; align-items: center; gap: 5px; flex: none; white-space: nowrap; }
@@ -2479,6 +2479,7 @@ body { background: var(--border); font-feature-settings: 'tnum' 1; }
   .chartcol .toolbar .mx-hdr-quote { gap: 5px; margin-left: 0; }
   .chartcol .toolbar .mx-hdr-price { font-size: .8125rem; }
   .chartcol .toolbar .mx-hdr-chg { font-size: .65625rem; padding: 2px 5px; }
+  .chartcol .toolbar .live { position: sticky; right: 0; z-index: 1; flex: none; align-self: stretch; padding: 0 4px 0 8px; background: var(--surface); box-shadow: -8px 0 10px -4px var(--surface); }
   .rangebar.mbar { flex: 0 0 var(--bar-bottom); height: var(--bar-bottom); padding: 0 6px; gap: 4px; overflow-x: auto; scrollbar-width: none; }
   .rangebar.mbar.has-charts { padding: 0 4px; gap: 3px; }
   .rangebar.mbar .sep,

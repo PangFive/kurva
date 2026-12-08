@@ -19,6 +19,7 @@ type Note = { blocked: [string, number][] } | { reached: string } | { ask: true 
 
 const blocked = new Map<string, number>();
 const wakers = new Set<() => void>();
+const blockers = new Set<() => void>();
 
 const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('muara-reach');
 const tell = (note: Note): void => channel?.postMessage(note);
@@ -32,9 +33,16 @@ function storage(): Storage | null {
   }
 }
 
-function merge(entries: [string, number][]): void {
+function merge(entries: [string, number][]): boolean {
   const since = Date.now() - BLOCKED_MS;
-  for (const [key, at] of entries) if (at > since && at > (blocked.get(key) ?? 0)) blocked.set(key, at);
+  let changed = false;
+  for (const [key, at] of entries) {
+    if (at > since && at > (blocked.get(key) ?? 0)) {
+      blocked.set(key, at);
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 function save(): void {
@@ -48,12 +56,33 @@ function save(): void {
 
 export const isBlocked = (key: string, now = Date.now()): boolean => (blocked.get(key) ?? 0) > now - BLOCKED_MS;
 
+/** Keys currently marked unreachable (within the 5-minute TTL). */
+export function blockedKeys(now = Date.now()): string[] {
+  const since = now - BLOCKED_MS;
+  const keys: string[] = [];
+  for (const [key, at] of blocked) {
+    if (at > since) keys.push(key);
+  }
+  return keys;
+}
+
+/** Called when any address is marked unreachable (locally or via BroadcastChannel). */
+export function onBlock(listener: () => void): () => void {
+  blockers.add(listener);
+  return () => blockers.delete(listener);
+}
+
+function notifyBlock(): void {
+  for (const listener of blockers) listener();
+}
+
 /** An address that failed to answer: a whole host when it never connected, or one URL. */
 export function block(key: string): void {
   const at = Date.now();
   blocked.set(key, at);
   save();
   tell({ blocked: [[key, at]] });
+  notifyBlock();
 }
 
 /** It answered after all, whatever it did before. */
@@ -83,8 +112,10 @@ if (channel) {
   channel.onmessage = (e: MessageEvent<Note>) => {
     const note = e.data;
     if ('blocked' in note) {
-      merge(note.blocked);
-      save();
+      if (merge(note.blocked)) {
+        save();
+        notifyBlock();
+      }
     } else if ('reached' in note) {
       if (blocked.delete(note.reached)) save();
     } else if ('ask' in note) {

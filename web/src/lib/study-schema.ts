@@ -277,7 +277,7 @@ export function searchEntries<T extends Pick<Entry, 'id' | 'name' | 'short' | 'k
 }
 
 /** The inputs a study gained after its first ones are written only where set, so the ids charts already hold still name it (`StudySpec::id` in muara-core). */
-const WRITTEN: Record<string, number> = { vwap: 4, vpvr: 4, bookheat: 16 };
+const WRITTEN: Record<string, number> = { vwap: 4, vpvr: 4, bookheat: 16, liqheat: 14 };
 
 /** A study's id with these inputs. */
 export function studyId(def: Pick<StudyDefinition, 'kind' | 'params'>, values: readonly number[]): string {
@@ -465,6 +465,8 @@ const PARAMS: Record<string, Record<string, ParamUi>> = {
     values: { label: 'Values', toggle: true },
     profileSource: { label: 'Profile source', options: ['Auto', 'Live book', 'Heatmap'] },
     profileGrid: { label: 'Price grid (ticks, 0 = Auto)' },
+    thresholdAmount: { label: 'Threshold amount (0 = percent)' },
+    ceilingAmount: { label: 'Ceiling amount (0 = percent)' },
   },
   bookheat: {
     palette: { label: 'Appearance', options: ['Aurora', 'Lava', 'Afterglow', 'Classic', 'Cool', 'Flame', 'Grayscale', 'Viridis', 'Deep Blue', 'Ocean', 'Spectrum', 'Ink', 'Heat', 'Emerald', 'Orchid', 'Polar', 'Coral', 'Circuit', 'High contrast'] },
@@ -485,6 +487,8 @@ const PARAMS: Record<string, Record<string, ParamUi>> = {
     values: { label: 'Values', toggle: true },
     profileSource: { label: 'Profile source', options: ['Auto', 'Live book', 'Heatmap'] },
     profileGrid: { label: 'Price grid (ticks, 0 = Auto)' },
+    thresholdAmount: { label: 'Threshold amount (0 = percent)' },
+    ceilingAmount: { label: 'Ceiling amount (0 = percent)' },
   },
   sessiontpo: {
     period: { label: 'Session period', options: ['Day', 'Week', 'Month'] },
@@ -572,7 +576,7 @@ const PARAMS: Record<string, Record<string, ParamUi>> = {
 const PARAM_ORDER: Record<string, readonly number[]> = {
   vwap: [7, 0, 4, 5, 6, 1, 2, 3, 8, 9],
   vpvr: [4, 5, 6, 7, 1, 2, 3, 8, 11, 10, 9],
-  bookheat: [8, 9, 0, 1, 2, 6, 10, 7, 3, 16, 17, 11, 15, 12, 13, 14, 4, 5],
+  bookheat: [8, 9, 0, 1, 2, 6, 18, 19, 10, 7, 3, 16, 17, 11, 15, 12, 13, 14, 4, 5],
 };
 export const paramOrder = (kind: string, count: number): readonly number[] => PARAM_ORDER[kind]?.filter((i) => i < count) ?? [...Array(count).keys()];
 
@@ -726,19 +730,29 @@ export interface StudyDefault {
 
 const KIND = /^[a-z][a-z0-9-]{0,60}$/;
 const ownerOf = (key: string): string => key.slice(0, key.indexOf('/'));
+
+/** Where each heatmap's locked amounts, `thresholdAmount` and `ceilingAmount`, sit among its inputs (muara-core's study definitions). */
+export const HEATMAP_AMOUNTS: Record<string, readonly number[]> = { bookheat: [18, 19], liqheat: [14, 15] };
+
+/** Inputs with the heatmap amounts at 0: they are one symbol's, so a default neither keeps nor gives them. */
+function withoutAmounts(kind: string, params: number[]): number[] {
+  const at = HEATMAP_AMOUNTS[kind];
+  return at ? params.map((v, i) => (at.includes(i) ? 0 : v)) : params;
+}
+
 /** The one saved for `kind` in a workspace's `studyDefaults`, where it reads as one. */
 export function savedDefault(all: Record<string, unknown> | undefined, kind: string): StudyDefault | null {
   const raw = all?.[kind];
   if (!KIND.test(kind) || typeof raw !== 'object' || raw === null) return null;
   const { params, styles } = raw as { params?: unknown; styles?: unknown };
   if (!Array.isArray(params) || params.length > 64 || !params.every((v) => typeof v === 'number' && Number.isFinite(v))) return null;
-  return { params, styles: readStyles(styles) };
+  return { params: withoutAmounts(kind, params), styles: readStyles(styles) };
 }
 
 /** The workspace's `studyDefaults` with `saved` for `kind`, or with it forgotten at null. */
 export function withDefault(all: Record<string, unknown> | undefined, kind: string, saved: StudyDefault | null): Record<string, unknown> {
   const next = { ...all };
-  if (saved) next[kind] = saved;
+  if (saved) next[kind] = { ...saved, params: withoutAmounts(kind, saved.params) };
   else delete next[kind];
   return next;
 }

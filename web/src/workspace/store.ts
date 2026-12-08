@@ -7,6 +7,7 @@
 import { batch, createSignal } from 'solid-js';
 import { createStore, reconcile, unwrap } from 'solid-js/store';
 import { api, ApiError } from '../lib/api';
+import { withoutHeatmapAmounts } from '../lib/heatmap-amounts';
 import { identity } from '../lib/owner';
 import { readJson, readPref, writePref } from '../lib/prefs';
 import { defaultWorkspace, panelTimeframe, tabsOf, validate, type ChartPanelState, type LinkColor, type Panel, type SyncState, type WorkspaceDoc } from './model';
@@ -151,19 +152,40 @@ function stepCharts(key: 'market' | 'timeframe', value: string): void {
   });
 }
 
+/**
+ * Every change of a chart's symbol goes through here, a chart behind another tab
+ * included: each one `change` moves loses its heatmaps' locked amounts.
+ */
+function movingMarkets(change: () => void): void {
+  batch(() => {
+    const charts = Object.values(doc.panels).filter((p): p is ChartPanelState => p.type === 'chart');
+    const before = charts.map(marketOf);
+    change();
+    charts.forEach((p, i) => {
+      const cleared = marketOf(p) !== before[i] && withoutHeatmapAmounts(p);
+      if (cleared) (setDoc as (...args: unknown[]) => void)('panels', p.id, cleared);
+    });
+  });
+}
+
 export function setPanelMarket(id: string, market: string): void {
   const p = doc.panels[id];
   if (!p && detached[id]) {
-    if (detached[id].market !== market) setDetached(id, 'market', market);
+    if (detached[id].market !== market) {
+      batch(() => {
+        setDetached(id, 'market', market);
+        const cleared = withoutHeatmapAmounts(detached[id]!);
+        if (cleared) setDetached(id, cleared);
+      });
+    }
     return;
   }
   if (!p || marketOf(p) === market) return;
-  if (doc.sync.symbol && p.type === 'chart') {
-    stepCharts('market', market);
-    touched();
-    return;
-  }
-  batch(() => {
+  movingMarkets(() => {
+    if (doc.sync.symbol && p.type === 'chart') {
+      stepCharts('market', market);
+      return;
+    }
     if (p.link) setDoc('links', p.link, 'market', market);
     setDoc('panels', id, 'market', market);
   });
@@ -202,7 +224,7 @@ export function setPanelLink(id: string, color: LinkColor | null): void {
   const p = doc.panels[id];
   if (!p) return;
   const held = color ?? p.link;
-  batch(() => {
+  movingMarkets(() => {
     if (held) {
       setDoc('panels', id, 'market', doc.links[held].market);
       if (p.type !== 'chart') setDoc('panels', id, 'timeframe', doc.links[held].timeframe);
@@ -214,7 +236,7 @@ export function setPanelLink(id: string, color: LinkColor | null): void {
 
 export function setLinkMarket(color: LinkColor, market: string): void {
   if (doc.links[color].market === market) return;
-  batch(() => {
+  movingMarkets(() => {
     setDoc('links', color, 'market', market);
     if (doc.sync.symbol) stepCharts('market', market);
   });
@@ -223,7 +245,7 @@ export function setLinkMarket(color: LinkColor, market: string): void {
 
 /** A sync switch: Symbol or Interval turned on brings every chart to the one in use's ticker or timeframe at once. */
 export function setSync(key: keyof SyncState, on: boolean): void {
-  batch(() => {
+  movingMarkets(() => {
     setDoc('sync', key, on);
     const chart = targetChart();
     if (on && chart && key === 'symbol') stepCharts('market', marketOf(chart));

@@ -325,7 +325,7 @@ function Health() {
       <span class="health" classList={{ bull: state() === 'ok', warn: state() === 'db', bear: state() === 'down', dim: state() === 'checking' }}>
         <Icon name="server" size={12} />
       </span>
-      <span>{state() === 'down' ? tl('OFFLINE') : state() === 'db' ? tl('NO DB') : tl('SERVER')}</span>
+      <span>{state() === 'down' ? tl('OFFLINE') : state() === 'db' ? tl('NO DB') : tl('MUARA')}</span>
     </span>
   );
 }

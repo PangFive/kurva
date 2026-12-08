@@ -97,28 +97,75 @@ export function HeatmapSettings(props: {
     return `${pre}${v.toFixed(0)}${suf}`;
   };
 
-  const thrPct = () => Math.min(89.99, Math.max(0, val(2, 0)));
-  const ceilPct = () => Math.min(100, Math.max(thrPct() + 0.01, val(ceilingIdx(), isBook() ? 20 : 70)));
-  const thrAbs = () => Math.round((dataMax() * thrPct()) / 100);
-  const ceilAbs = () => Math.round((dataMax() * ceilPct()) / 100);
+  // A handle is locked to the amount it was set at (0 = none, go by the share of the maximum).
+  const thrAmtIdx = () => (isBook() ? 18 : 14);
+  const ceilAmtIdx = () => thrAmtIdx() + 1;
+  const ceilDefault = () => (isBook() ? 20 : 70);
+  const thrAmt = () => val(thrAmtIdx(), 0);
+  const ceilAmt = () => val(ceilAmtIdx(), 0);
+  const locked = () => thrAmt() > 0 || ceilAmt() > 0;
+  const thrShare = () => Math.min(89.99, Math.max(0, val(2, 0)));
+  const ceilShare = () => Math.min(100, Math.max(thrShare() + 0.01, val(ceilingIdx(), ceilDefault())));
+  /** The maximum the chart reports; 0 where `dataMax` is only a stand-in, which no amount may be taken from. */
+  const liveMax = () => (isLoading() || unitMismatch() ? 0 : Math.max(0, stats()?.max ?? 0));
+  /** Where a handle stands: its amount against today's maximum, else its share. */
+  const place = (amount: number, share: number) => (amount > 0 && liveMax() > 0 ? Math.min(100, (amount / liveMax()) * 100) : share);
+  const thrPct = () => place(thrAmt(), thrShare());
+  const ceilPct = () => Math.max(thrPct(), place(ceilAmt(), ceilShare()));
+  const thrAbs = () => (thrAmt() > 0 ? thrAmt() : Math.round((dataMax() * thrShare()) / 100));
+  const ceilAbs = () => (ceilAmt() > 0 ? ceilAmt() : Math.round((dataMax() * ceilShare()) / 100));
   const thrText = () => (isLoading() ? 'Loading…' : fmtMetric(thrAbs()));
   const ceilText = () => (isLoading() ? 'Loading…' : fmtMetric(ceilAbs()));
   const maxText = () => (isLoading() ? 'Loading…' : fmtMetric(dataMax()));
-  const setAbsThreshold = (raw: string) => {
-    if (isLoading()) return;
-    const v = Number(raw);
-    if (Number.isFinite(v) && dataMax() > 0) {
-      const pct = Math.round(Math.max(0, Math.min(89.99, ceilPct() - 0.01, (v / dataMax()) * 100)) * 100) / 100;
-      set(2, pct);
+  const thrNow = () => (thrAmt() > 0 ? thrAmt() : (liveMax() * thrShare()) / 100);
+  const ceilNow = () => (ceilAmt() > 0 ? ceilAmt() : (liveMax() * ceilShare()) / 100);
+  /**
+   * Writes both amounts, and beside them their shares of today's maximum. The threshold is always stored under the
+   * ceiling: the side being edited is the one that gives way. Returns what was stored.
+   */
+  const lock = (thr: number, ceil: number, edited: 'thr' | 'ceil') => {
+    const max = liveMax();
+    if (max <= 0) return;
+    const hundredths = (v: number) => Math.round(v * 100) / 100;
+    const share = (v: number, lo: number, hi: number) => hundredths(Math.max(lo, Math.min(hi, (v / max) * 100)));
+    const amount = (v: number) => hundredths(Math.max(0, Math.min(1e15, v)));
+    let low = amount(thr);
+    let high = amount(ceil);
+    if (low >= high) {
+      if (edited === 'thr') low = Math.floor(high * 99) / 100;
+      else high = amount(low + Math.max(0.01, max * 0.01));
     }
+    setMany([
+      [2, share(low, 0, 89.99)],
+      [ceilingIdx(), share(high, 1, 100)],
+      [thrAmtIdx(), low],
+      [ceilAmtIdx(), high],
+    ]);
+    return { thr: low, ceil: high };
   };
-  const setAbsCeiling = (raw: string) => {
-    if (isLoading()) return;
+  // While typing, a number on the wrong side of the other handle is left unwritten; on commit it is clamped.
+  const setAbsThreshold = (raw: string, commit = false) => {
     const v = Number(raw);
-    if (Number.isFinite(v) && dataMax() > 0) {
-      const pct = Math.round(Math.max(1, thrPct() + 0.01, Math.min(100, (v / dataMax()) * 100)) * 100) / 100;
-      set(ceilingIdx(), pct);
-    }
+    if (raw.trim() === '' || !Number.isFinite(v) || liveMax() <= 0) return;
+    const ceil = ceilNow();
+    if (!commit && v >= ceil) return;
+    return lock(v, ceil, 'thr')?.thr;
+  };
+  const setAbsCeiling = (raw: string, commit = false) => {
+    const v = Number(raw);
+    if (!(v > 0) || !Number.isFinite(v) || liveMax() <= 0) return;
+    const thr = thrNow();
+    if (!commit && v <= thr) return;
+    return lock(thr, v, 'ceil')?.ceil;
+  };
+  const preset = (thr: number, ceil: number) => {
+    const max = liveMax();
+    if (max > 0) lock((max * thr) / 100, (max * ceil) / 100, 'ceil');
+    else if (!locked()) setMany([[2, thr], [ceilingIdx(), ceil]]);
+  };
+  /** Another unit or set of venues: an amount taken from the old data means nothing there, so both go and the shares stay. */
+  const setSource = (idx: number, v: number) => {
+    if (Math.round(val(idx, 0)) !== v) setMany([[idx, v], [thrAmtIdx(), 0], [ceilAmtIdx(), 0]]);
   };
 
   let valsEl: HTMLDivElement | undefined;
@@ -170,11 +217,27 @@ export function HeatmapSettings(props: {
     const rect = track.getBoundingClientRect();
     const apply = (clientX: number) => {
       const pct = Math.round(Math.max(0, Math.min(100, ((clientX - rect.left) / Math.max(1, rect.width)) * 100)));
-      if (which === 'thr') set(2, Math.min(pct, ceilPct() - 1, 90));
-      else set(ceilingIdx(), Math.max(pct, thrPct() + 1, 1));
+      const max = liveMax();
+      if (max <= 0) {
+        // No maximum to take an amount from: a locked handle stays, an unlocked one moves its share.
+        if (locked()) return;
+        if (which === 'thr') set(2, Math.min(pct, ceilShare() - 1, 90));
+        else set(ceilingIdx(), Math.max(pct, thrShare() + 1, 1));
+      } else if (which === 'thr') {
+        const ceil = ceilNow();
+        const under = ceil - Math.min(max, ceil) * 0.01;
+        lock(Math.max(0, Math.min((max * Math.min(pct, 90)) / 100, under)), ceil, 'thr');
+      } else {
+        const thr = thrNow();
+        lock(thr, Math.max((max * pct) / 100, thr + max * 0.01), 'ceil');
+      }
     };
-    apply(e.clientX);
-    const onMove = (ev: PointerEvent) => apply(ev.clientX);
+    // A tap leaves a handle's amount alone: only a drag of a few pixels moves it.
+    let moved = false;
+    const onMove = (ev: PointerEvent) => {
+      moved ||= Math.abs(ev.clientX - e.clientX) >= 3;
+      if (moved) apply(ev.clientX);
+    };
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
@@ -231,15 +294,15 @@ export function HeatmapSettings(props: {
         <div class="hm-row">
           <span class="hm-lbl">Exchanges</span>
           <div class="hm-seg">
-            <button type="button" classList={{ active: Math.round(val(8, 0)) === 0 }} onClick={() => set(8, 0)}>Single</button>
-            <button type="button" classList={{ active: Math.round(val(8, 0)) === 1 }} onClick={() => set(8, 1)}>Aggregated</button>
+            <button type="button" classList={{ active: Math.round(val(8, 0)) === 0 }} onClick={() => setSource(8, 0)}>Single</button>
+            <button type="button" classList={{ active: Math.round(val(8, 0)) === 1 }} onClick={() => setSource(8, 1)}>Aggregated</button>
           </div>
         </div>
         <div class="hm-row">
           <span class="hm-lbl">Unit</span>
           <div class="hm-seg">
-            <button type="button" classList={{ active: Math.round(val(9, 0)) === 0 }} onClick={() => set(9, 0)}>USD</button>
-            <button type="button" classList={{ active: Math.round(val(9, 0)) === 1 }} onClick={() => set(9, 1)}>COIN</button>
+            <button type="button" classList={{ active: Math.round(val(9, 0)) === 0 }} onClick={() => setSource(9, 0)}>USD</button>
+            <button type="button" classList={{ active: Math.round(val(9, 0)) === 1 }} onClick={() => setSource(9, 1)}>COIN</button>
           </div>
         </div>
       </Show>
@@ -315,7 +378,7 @@ export function HeatmapSettings(props: {
       <div class="hm-sec">
         <div class="hm-sec-head">
           <span>Sensitivity</span>
-          <button type="button" class="hm-link" onClick={() => setMany([[2, 0], [ceilingIdx(), isBook() ? 20 : 70]])}>Reset</button>
+          <button type="button" class="hm-link" onClick={() => setMany([[2, 0], [ceilingIdx(), ceilDefault()], [thrAmtIdx(), 0], [ceilAmtIdx(), 0]])}>Reset</button>
         </div>
         <div class="hm-hist-wrap">
           <div class="hm-hist-bars">
@@ -332,9 +395,9 @@ export function HeatmapSettings(props: {
           <div class="hm-hist-hint">Threshold · drag to adjust · Ceiling</div>
         </div>
         <div class="hm-seg three">
-          <button type="button" classList={{ active: thrPct() === 0 && ceilPct() <= 22 }} onClick={() => setMany([[2, 0], [ceilingIdx(), 20]])}>High</button>
-          <button type="button" classList={{ active: thrPct() >= 2 && thrPct() <= 6 && ceilPct() >= 30 && ceilPct() <= 45 }} onClick={() => setMany([[2, 4], [ceilingIdx(), 38]])}>Medium</button>
-          <button type="button" classList={{ active: thrPct() >= 10 && ceilPct() >= 60 }} onClick={() => setMany([[2, 12], [ceilingIdx(), 70]])}>Low</button>
+          <button type="button" classList={{ active: thrAmt() === 0 && thrShare() === 0 && ceilShare() <= 22 }} onClick={() => preset(0, 20)}>High</button>
+          <button type="button" classList={{ active: thrShare() >= 2 && thrShare() <= 6 && ceilShare() >= 30 && ceilShare() <= 45 }} onClick={() => preset(4, 38)}>Medium</button>
+          <button type="button" classList={{ active: thrShare() >= 10 && ceilShare() >= 60 }} onClick={() => preset(12, 70)}>Low</button>
         </div>
       </div>
 
@@ -349,7 +412,11 @@ export function HeatmapSettings(props: {
               placeholder={isLoading() ? 'Loading…' : undefined}
               disabled={isLoading()}
               onInput={(e) => setAbsThreshold(e.currentTarget.value)}
-              onChange={(e) => setAbsThreshold(e.currentTarget.value)}
+              onChange={(e) => {
+                // A clamp that lands on the amount already stored changes no signal, so the box is rewritten here.
+                const stored = setAbsThreshold(e.currentTarget.value, true);
+                if (stored !== undefined) e.currentTarget.value = String(stored);
+              }}
             />
           </label>
           <label class="hm-field">
@@ -360,7 +427,10 @@ export function HeatmapSettings(props: {
               placeholder={isLoading() ? 'Loading…' : undefined}
               disabled={isLoading()}
               onInput={(e) => setAbsCeiling(e.currentTarget.value)}
-              onChange={(e) => setAbsCeiling(e.currentTarget.value)}
+              onChange={(e) => {
+                const stored = setAbsCeiling(e.currentTarget.value, true);
+                if (stored !== undefined) e.currentTarget.value = String(stored);
+              }}
             />
           </label>
           <div class="hm-field ro">

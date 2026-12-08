@@ -1863,11 +1863,15 @@ impl Chart {
         let is_liq = spec.kind == StudyKind::LiqHeat;
         let (upper_at, upper) = if is_liq { (5, 70.0) } else { (6, 20.0) };
         let at = |i: usize, d: f64| spec.params.get(i).copied().unwrap_or(d);
+        // The threshold and ceiling amounts, last in each heatmap's list.
+        let amount_at = if is_liq { 14 } else { 18 };
         crate::heatmap::Settings {
             palette: crate::heatmap::Palette::from_index(at(0, 0.0) as usize),
             opacity: (at(1, 85.0) / 100.0) as f32,
             threshold: (at(2, 0.0) / 100.0) as f32,
             upper: (at(upper_at, upper) / 100.0) as f32,
+            threshold_abs: at(amount_at, 0.0) as f32,
+            upper_abs: at(amount_at + 1, 0.0) as f32,
             profile: at(3, 1.0) == 1.0,
             show: at(7, 0.0) as u8,
             lens: if is_liq { at(6, 0.0) as u8 } else { 0 },
@@ -1918,8 +1922,7 @@ impl Chart {
             };
             if let (Some(c), Some(r)) = (grid.column_of(time), grid.row_of(price)) {
                 let m = grid.matrix_sized(c, r, rc, rr);
-                let floor = grid.max * s.threshold.clamp(0.0, 0.99);
-                let ceiling = (grid.max * s.upper.clamp(0.01, 1.0)).max(floor + f32::MIN_POSITIVE);
+                let (floor, ceiling) = s.range(grid.max);
                 let mut sell_sum = 0.0_f64;
                 let mut buy_sum = 0.0_f64;
                 let color_rows: Vec<String> = m

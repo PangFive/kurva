@@ -1800,6 +1800,13 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       if (s && prev === s.market && m !== s.market) setShownTrades(null);
     }, { defer: true }),
   );
+  // A heatmap's settings left open still hold the old symbol's amounts, and would write them back.
+  createEffect(
+    on(market, (m, prev) => {
+      const e = untrack(studyEditing);
+      if (m !== prev && e?.panelId === id && /^(bookheat|liqheat)\b/.test(e.id)) setStudyEditing(null);
+    }, { defer: true }),
+  );
   /** Saved as this chart's own drawings: pictures of the trades, which the journal does not take for new ones. */
   const keepTrades = (s: ShownTrades) => {
     setShownTrades(null);
@@ -2536,7 +2543,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           )}
         </Show>
         <span class="spacer" />
-        <LiveBadge market={market()} live={status().live} relayed={status().relayed} price={price()} replay={replaying()} />
+        <LiveBadge market={market()} live={status().live} relayed={status().relayed} latency={status().latency} historyRelayed={status().historyRelayed} price={price()} replay={replaying()} />
       </div>
 
       <Show when={footprintMenu()} keyed>
@@ -3672,7 +3679,7 @@ function LayerRow(props: {
  * keeps its width as prints land on round prices, and it holds the colour of
  * the last change through unchanged prints.
  */
-function LiveBadge(props: { market: string; live: LiveStatus; relayed: boolean; price: LastPrice | null; replay: boolean }) {
+function LiveBadge(props: { market: string; live: LiveStatus; relayed: boolean; latency?: { direct?: number; server?: number }; historyRelayed?: boolean; price: LastPrice | null; replay: boolean }) {
   let digits = 0;
   createEffect(
     on(
@@ -3692,14 +3699,40 @@ function LiveBadge(props: { market: string; live: LiveStatus; relayed: boolean; 
     return formatPrice(p.price, digits);
   };
   const state = () => (props.replay ? REPLAY_BADGE : LIVE[props.live]);
+  const tip = () => {
+    const head =
+      props.live === 'off'
+        ? tl(state().title)
+        : tlf(
+            props.relayed
+              ? '{0} Live data through the Muara server, because a direct connection to the exchange failed or is blocked on this network.'
+              : '{0} Live data straight from the exchange.',
+            tl(state().title),
+          );
+    const lines = [head];
+    if (props.live !== 'off' && props.latency) {
+      const parts: string[] = [];
+      if (props.latency.direct !== undefined && Number.isFinite(props.latency.direct)) {
+        parts.push(`Direct ${Math.round(props.latency.direct)} ms`);
+      }
+      if (props.latency.server !== undefined && Number.isFinite(props.latency.server)) {
+        parts.push(`Server ${Math.round(props.latency.server)} ms`);
+      }
+      if (parts.length > 0) lines.push(parts.join(' · '));
+    }
+    if (props.historyRelayed !== undefined) {
+      lines.push(tl(props.historyRelayed ? 'History: through the Muara server' : 'History: from the exchange'));
+    }
+    return lines.join('\n');
+  };
   return (
-    <span class="live" data-tip={props.relayed ? tlf('{0} Through the Muara server, because this network blocks the exchange.', state().title) : state().title}>
+    <span class="live" data-tip={tip()}>
       <span class={`state ${state().tone}`} classList={{ pulse: props.live === 'connecting' || props.live === 'retrying' }}>
         {tl(state().label)}
       </span>
-      {/* Which way it came, where that is not the exchange itself. */}
-      <Show when={props.relayed}>
-        <span class="state dim">RELAY</span>
+      {/* Which way live data arrives: straight from the exchange or through the Muara server. */}
+      <Show when={props.live !== 'off'}>
+        <span class={`route ${props.relayed ? 'warn' : 'bull'}`}>{props.relayed ? 'SERVER' : 'DIRECT'}</span>
       </Show>
       <span class="num" classList={{ bull: direction() > 0, bear: direction() < 0, muted: direction() === 0 }}>
         {text()}
