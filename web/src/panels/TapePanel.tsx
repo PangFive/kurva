@@ -87,7 +87,7 @@ export function TapePanel(props: { panel: TapePanelState }) {
     ctx.fillStyle = c.border;
     ctx.fillRect(0, HEAD - 1, w, 1);
 
-    if (f.state.prints === 'none') return message(ctx, c, w, h, 'An index has no trades of its own.');
+    if (f.state.prints === 'none') return message(ctx, c, w, h, f.venue === 'idx' ? 'Trades tape not available for IDX.' : 'An index has no trades of its own.');
     if (groups.length === 0) {
       const venue = f.venue ? exchangeOfVenue(f.venue).name : 'the exchange';
       return message(ctx, c, w, h, f.state.prints === 'live' ? (min > 0 ? `No order of ${minLabel(min).slice(2)} or more yet.` : 'Waiting for the next trade.') : `Connecting to ${venue}…`);

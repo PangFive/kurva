@@ -18,7 +18,7 @@ import { call } from '../engine/client';
 import { dayOf, lastOf, watchDay, type Day } from '../lib/day-feed';
 import { catalog, type Catalog } from '../lib/api';
 import { useDismiss } from '../lib/dismiss';
-import { formatPct, formatPrice, formatTurnover, priceDecimals } from '../lib/format';
+import { formatPct, formatPrice, formatTurnover, marketPriceDecimals, priceDecimals } from '../lib/format';
 import { formatCountdown, useDerivativesMetrics } from '../lib/derivatives-feed';
 import { Icon } from '../lib/icons';
 import { ExchangeLogo, exchangeOfVenue, kindLabel } from '../lib/exchanges';
@@ -354,7 +354,10 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
   };
 
   const changePct = (r: Row | undefined): number | null => (r?.day ? ((r.last - r.day.open) / r.day.open) * 100 : null);
-  const digits = (market: string, last: number) => products()?.byMarket.get(market)?.priceDecimals ?? priceDecimals(last);
+  const digits = (market: string, last: number) => {
+    const p = products()?.byMarket.get(market);
+    return marketPriceDecimals(market, last, p?.priceDecimals, p?.class ?? p?.kind);
+  };
 
   // ------------------------------------------------------------ editing the list
 
@@ -677,7 +680,8 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
                         const coin = baseCoin(item);
                         const ex = exchangeOfVenue(parseMarket(item)?.venue ?? 'binance');
                         const exName = ex.name;
-                        const kind = kindLabel(item) === 'PERP' ? 'Perpetual' : kindLabel(item) || 'Spot';
+                        const prod = products()?.byMarket.get(item);
+                        const kind = prod?.class === 'stock' ? 'Stock' : prod?.class === 'index' ? 'Index' : kindLabel(item) === 'PERP' ? 'Perpetual' : kindLabel(item) === 'INDEX' ? 'Index' : 'Spot';
                         return (
                           <>
                             <span class="mkl-ico" style={{ width: `${wlIconSize()}px`, height: `${wlIconSize()}px` }}>

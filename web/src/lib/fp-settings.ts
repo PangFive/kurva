@@ -40,8 +40,8 @@ export function storeRecorderSettings(next: RecorderSettings): void {
   }
 }
 
-/** Whether a market's trades can be recorded here: an exchange's, not an index or a ratio. */
+/** Whether a market's trades can be recorded here: an exchange's, not an index, IDX, or a ratio. */
 export const recordable = (market: string): boolean => {
   const venue = parseMarket(market)?.venue;
-  return !!venue && venue !== 'index' && !isRatio(market);
+  return !!venue && venue !== 'index' && venue !== 'idx' && !isRatio(market);
 };

@@ -91,6 +91,19 @@ impl Doh {
 
     /// A WebSocket to `url`, its host looked up this way.
     pub async fn connect_ws(&self, url: &str) -> anyhow::Result<WebSocketStream<MaybeTlsStream<TcpStream>>> {
+        self.connect_ws_with_origin(url, None).await
+    }
+
+    /// A WebSocket to `url` with an optional `Origin` header (needed by feeds
+    /// such as TradingView that enforce a browser origin during the handshake).
+    pub async fn connect_ws_with_origin(
+        &self,
+        url: &str,
+        origin: Option<&str>,
+    ) -> anyhow::Result<WebSocketStream<MaybeTlsStream<TcpStream>>> {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        use tokio_tungstenite::tungstenite::http::HeaderValue;
+
         let uri: Uri = url.parse()?;
         let host = uri.host().ok_or_else(|| anyhow::anyhow!("{url} has no host"))?;
         let port = uri.port_u16().unwrap_or(if uri.scheme_str() == Some("wss") { 443 } else { 80 });
@@ -99,7 +112,17 @@ impl Doh {
         for ip in ips {
             match tokio::time::timeout(Duration::from_secs(10), TcpStream::connect(SocketAddr::new(ip, port))).await {
                 Ok(Ok(stream)) => {
-                    let (ws, _) = tokio_tungstenite::client_async_tls_with_config(url, stream, None, None).await?;
+                    let mut req = url.into_client_request()?;
+                    if let Some(orig) = origin {
+                        req.headers_mut().insert("Origin", HeaderValue::from_str(orig)?);
+                        req.headers_mut().insert(
+                            "User-Agent",
+                            HeaderValue::from_static(
+                                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36",
+                            ),
+                        );
+                    }
+                    let (ws, _) = tokio_tungstenite::client_async_tls_with_config(req, stream, None, None).await?;
                     return Ok(ws);
                 }
                 Ok(Err(e)) => last = Some(e.to_string()),

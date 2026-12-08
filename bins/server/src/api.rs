@@ -13,7 +13,7 @@ use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use muara_store::DataDir;
 
-use crate::{account, alerts, catalog::Catalog, drawings, econ, favourites, flow, footprint, footprint_history, indices, journal, limits, liquidations, open_interest, relay, session, signals, telegram, training, workspaces};
+use crate::{account, alerts, catalog::Catalog, drawings, econ, favourites, flow, footprint, footprint_history, idx, indices, journal, limits, liquidations, open_interest, relay, session, signals, telegram, training, workspaces};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -43,6 +43,8 @@ pub struct AppState {
     pub limits: Arc<limits::Limits>,
     /// The series this server works out itself.
     pub indices: Arc<indices::Indices>,
+    /// Indonesia Stock Exchange (IDX) bars and quotes via TradingView.
+    pub idx: Arc<idx::IdxFeed>,
     /// Training's live prices, and its engine's nudge.
     pub training: Arc<training::Live>,
     /// Signed-in browsers' sessions, and which ids are accounts'.
@@ -182,6 +184,9 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .route("/open-interest", get(open_interest::candles))
         .route("/index/candles", get(indices::candles))
         .route("/index/latest", get(indices::latest))
+        .route("/idx/candles", get(idx::candles))
+        .route("/idx/latest", get(idx::latest))
+        .route("/idx/quote", get(idx::quote))
         .route("/journal", get(journal::list).post(journal::create))
         .route("/journal/sync", axum::routing::post(journal::sync))
         .route("/journal/reviews", get(journal::reviews))

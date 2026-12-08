@@ -106,20 +106,26 @@ export function WorkspaceTabs() {
 }
 
 /** Under `+`: a blank workspace, a copy, the reader's three latest templates, the four built in, and all of them. */
-function WorkspaceMenu(props: { onClose(): void }) {
+export function WorkspaceMenu(props: { onClose(): void; inSheet?: boolean }) {
   const run = (f: () => Promise<void>) => () => {
     props.onClose();
     f().catch(failed);
   };
   const latest = () => myTemplates().slice(0, 3);
   return (
-    <div class="wst-menu" role="menu" onPointerDown={(e) => e.stopPropagation()}>
-      <button role="menuitem" class="wst-item" autofocus onClick={run(blankWorkspace)}>
+    <div
+      classList={{ 'wst-menu': !props.inSheet, 'wst-sheet': props.inSheet }}
+      role={props.inSheet ? undefined : 'menu'}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <button role={props.inSheet ? undefined : 'menuitem'} class="wst-item" autofocus={!props.inSheet} onClick={run(blankWorkspace)}>
         <Icon name="plus" size={13} />
         <span class="wst-grow">{tl('Blank workspace')}</span>
-        <span class="wst-meta">↵</span>
+        <Show when={!props.inSheet}>
+          <span class="wst-meta">↵</span>
+        </Show>
       </button>
-      <button role="menuitem" class="wst-item" onClick={run(duplicateWorkspace)}>
+      <button role={props.inSheet ? undefined : 'menuitem'} class="wst-item" onClick={run(duplicateWorkspace)}>
         <Icon name="copy" size={13} />
         <span class="wst-grow">{tl('Duplicate current workspace')}</span>
       </button>
@@ -128,7 +134,7 @@ function WorkspaceMenu(props: { onClose(): void }) {
         <div class="wst-title">{tl('My templates')}</div>
         <For each={latest()}>
           {(t) => (
-            <button role="menuitem" class="wst-item" data-tip={templateMeta(t)} onClick={run(() => openTemplate(t))}>
+            <button role={props.inSheet ? undefined : 'menuitem'} class="wst-item" data-tip={templateMeta(t)} onClick={run(() => openTemplate(t))}>
               <Icon name="layout" size={13} />
               <span class="wst-grow wst-ellipsis">{t.name}</span>
             </button>
@@ -139,14 +145,14 @@ function WorkspaceMenu(props: { onClose(): void }) {
       <div class="wst-title">{tl('Built-in templates')}</div>
       <For each={builtinTemplates()}>
         {(t) => (
-          <button role="menuitem" class="wst-item" data-tip={templateShows(t).join(' · ')} onClick={run(() => openTemplate(t))}>
+          <button role={props.inSheet ? undefined : 'menuitem'} class="wst-item" data-tip={templateShows(t).join(' · ')} onClick={run(() => openTemplate(t))}>
             <Icon name="layers" size={13} />
             <span class="wst-grow wst-ellipsis">{tl(t.name)}</span>
           </button>
         )}
       </For>
       <button
-        role="menuitem"
+        role={props.inSheet ? undefined : 'menuitem'}
         class="wst-item"
         onClick={() => {
           props.onClose();

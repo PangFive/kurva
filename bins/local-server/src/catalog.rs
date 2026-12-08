@@ -8,7 +8,7 @@ use serde_json::json;
 use tokio::sync::Mutex;
 use muara_venues::{
     aster, binance, bingx, bitfinex, bitget, bitstamp, blofin, bybit, coinbase, deribit, gate,
-    htx, hyperliquid, kraken, lighter, okx, Exchange, Product, Venue,
+    htx, hyperliquid, idx, kraken, lighter, okx, Exchange, Product, Venue,
 };
 
 const TTL: Duration = Duration::from_secs(30 * 60);
@@ -151,6 +151,7 @@ impl Catalog {
                 hyperliquid::parse_products(&coins?, xyz.ok().as_deref()).map_err(err)
             }
             Exchange::Index => Ok(Vec::new()),
+            Exchange::Idx => Ok(idx::products()),
             Exchange::Kraken if venue == Venue::KrakenSpot => {
                 let (list, tickers) = self.pair(kraken::spot_pairs_url(), kraken::spot_tickers_url()).await?;
                 kraken::parse_spot(&list, tickers.as_deref()).map_err(err)

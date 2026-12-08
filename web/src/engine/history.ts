@@ -131,6 +131,7 @@ const PAGE_LIMIT: Partial<Record<Venue, number>> = {
   'lighter-perp': 500,
   'blofin-perp': 1440,
   index: 2000,
+  idx: 1000,
 };
 
 /**
@@ -262,7 +263,7 @@ async function klines(ref: MarketRef, interval: string, range: Range, limit = pa
  */
 export async function rangeCols(market: string, interval: string, start: number, end: number): Promise<Cols> {
   const ref = parseMarket(market);
-  if (!ref || ref.venue === 'index') return emptyCols();
+  if (!ref || ref.venue === 'index' || ref.venue === 'idx') return emptyCols();
   // Rows past the bar, where an exchange sends them, are passed over by the backtest's own look up.
   return (await klines(ref, interval, { start, end: end - 1 }, Math.min(pageLimit(ref), Math.max(2, Math.ceil((end - start) / intervalMs(interval)))))).cols;
 }
@@ -575,6 +576,9 @@ export class Series {
    * faster in parallel — and the caller walks them in turn instead.
    */
   private async pagesAtOnce(want: number, limit: number, end: number): Promise<number> {
+    // IDX trades on WIB exchange sessions with midday breaks and weekends; wall-clock windows
+    // can land in closed stretches and prematurely flag exhaustion, so page sequentially by `end`.
+    if (this.ref.venue === 'idx') return 0;
     const step = EXACT_INTERVALS.has(this.interval) ? intervalMs(this.interval) : 0;
     const count = Math.ceil(want / limit);
     if (step <= 0 || count < 2) return 0;

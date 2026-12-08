@@ -35,6 +35,26 @@ export function priceDecimals(v: number | null | undefined): number {
  *  an average's float tail (80311.69999999998) or where a pointer let go. */
 export const roughDecimals = (v: number): number => (Number.isFinite(v) ? bucket(Math.abs(v)) : 2);
 
+const IDX_INDICES = new Set(['COMPOSITE', 'LQ45', 'IDX30', 'IDX80', 'IDXSMC_COM', 'JII', 'IDXHIDIV20', 'KOMPAS100']);
+
+/** Decimal places for an `idx:*` market: 2 for indices, 0 for IDR stocks. */
+export function idxPriceDecimals(marketOrSymbol: string, kindOrClass?: string | null): number {
+  if (kindOrClass === 'index') return 2;
+  const sym = marketOrSymbol.includes(':') ? marketOrSymbol.slice(marketOrSymbol.indexOf(':') + 1) : marketOrSymbol;
+  return IDX_INDICES.has(sym.toUpperCase()) ? 2 : 0;
+}
+
+/** Decimal places for a market's price: IDX rules for `idx:*`, else catalogue or value. */
+export function marketPriceDecimals(
+  market: string,
+  price: number | null | undefined,
+  catalogDecimals?: number | null,
+  kindOrClass?: string | null,
+): number {
+  if (market.startsWith('idx:')) return idxPriceDecimals(market, kindOrClass);
+  return catalogDecimals ?? priceDecimals(price);
+}
+
 const formatters = new Map<number, Intl.NumberFormat>();
 
 export function formatPrice(v: number | null | undefined, digits?: number): string {

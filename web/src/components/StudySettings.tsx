@@ -304,6 +304,61 @@ export function StudySettings(props: { panel: ChartPanelState; slotId?: string; 
         </div>
       );
     }
+    if (ui.autoManual) {
+      const am = ui.autoManual;
+      const isManual = () => value() > 0;
+      const manualUi: ParamUi = { ...ui, label: am.manualLabel };
+      return (
+        <>
+          <div class="drow" data-tip={tl(ui.hint)}>
+            <span class="dlabel">{tl(ui.label)}</span>
+            <div class="dctl">
+              <select
+                class="dinput"
+                aria-label={tl(ui.label)}
+                value={isManual() ? 'manual' : 'auto'}
+                onChange={(e) => {
+                  if (e.currentTarget.value === 'manual') set(value() > 0 ? value() : am.manualDefault);
+                  else set(0);
+                }}
+              >
+                <option value="auto" selected={!isManual()}>
+                  {tl(am.autoOption)}
+                </option>
+                <option value="manual" selected={isManual()}>
+                  {tl(am.manualOption)}
+                </option>
+              </select>
+            </div>
+          </div>
+          <Show
+            when={isManual()}
+            fallback={
+              <Show when={am.autoHint}>
+                {(hint) => <p class="dnote">{tl(hint())}</p>}
+              </Show>
+            }
+          >
+            <div class="drow">
+              <span class="dlabel">{tl(am.manualLabel)}</span>
+              <div class="dctl">
+                <NumField
+                  class="dinput narrow num"
+                  value={value()}
+                  step={p.param.step}
+                  label={tl(am.manualLabel)}
+                  onValue={(v) => {
+                    const rounded = p.param.step >= 1 ? Math.round(v) : v;
+                    if (rounded <= 0) return;
+                    setValue(p.index, p.param, manualUi, v);
+                  }}
+                />
+              </div>
+            </div>
+          </Show>
+        </>
+      );
+    }
     return (
       <div class="drow" data-tip={tl(ui.hint)}>
         <span class="dlabel">{tl(ui.label)}</span>

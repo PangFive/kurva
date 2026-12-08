@@ -31,7 +31,7 @@ function take(next: WorkspaceDoc): void {
 
 const slug = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'layout';
 
-export function LayoutsMenu(props: { onClose?(): void; inSettings?: boolean }) {
+export function LayoutsMenu(props: { onClose?(): void; inSettings?: boolean; inSheet?: boolean }) {
   const signedIn = () => session() !== null;
   const [saved, { refetch }] = createResource(signedIn, () => api.layouts());
   const done = () => props.onClose?.();
@@ -141,7 +141,7 @@ export function LayoutsMenu(props: { onClose?(): void; inSettings?: boolean }) {
 
   let picker!: HTMLInputElement;
   return (
-    <div class="layouts" classList={{ menu: !props.inSettings, 'layouts-menu': !props.inSettings }} onPointerDown={(e) => e.stopPropagation()}>
+    <div class="layouts" classList={{ menu: !props.inSettings && !props.inSheet, 'layouts-menu': !props.inSettings && !props.inSheet, 'layouts-sheet': props.inSheet }} onPointerDown={(e) => e.stopPropagation()}>
       <div class="cap">{tl('Recommended')}</div>
       <For each={LAYOUTS}>
         {(l) => (

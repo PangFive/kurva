@@ -1,0 +1,5931 @@
+[
+  {
+    "symbol": "AADI",
+    "name": "Pt Adaro Andalan Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "AALI",
+    "name": "PT Astra Agro Lestari Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "ABDA",
+    "name": "PT Asuransi Bina Dana Arta Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "ABMM",
+    "name": "PT ABM Investama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "ACES",
+    "name": "PT Aspirasi Hidup Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "ACRO",
+    "name": "PT Samcro Hyosung Adilestari Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "ACST",
+    "name": "PT Acset Indonusa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "ADES",
+    "name": "PT Akasha Wira International Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "ADMF",
+    "name": "PT Adira Dinamika Multi Finance Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "ADMG",
+    "name": "PT Polychem Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "ADMR",
+    "name": "PT Alamtri Minerals Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "ADRO",
+    "name": "PT Alamtri Resources Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "AEGS",
+    "name": "PT Anugerah Spareparts Sejahtera Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "AGAR",
+    "name": "PT Asia Sejahtera Mina Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "AGII",
+    "name": "PT Samator Indo Gas Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "AGRO",
+    "name": "PT Bank Raya Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "AGRS",
+    "name": "PT Bank IBK Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "AHAP",
+    "name": "PT Asuransi Harta Aman Pratama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "AIMS",
+    "name": "PT Artha Mahiya Investama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "AISA",
+    "name": "PT FKS Food Sejahtera Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "AKKU",
+    "name": "PT Anugerah Kagum Karya Utama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "AKPI",
+    "name": "PT Argha Karya Prima Industry Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "AKRA",
+    "name": "PT AKR Corporindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "AKSI",
+    "name": "PT Mineral Sumberdaya Mandiri Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "ALDO",
+    "name": "PT Alkindo Naratama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "ALII",
+    "name": "PT Ancara Logistics Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "ALKA",
+    "name": "PT Alakasa Industrindo, Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "AMAG",
+    "name": "PT Asuransi Multi Artha Guna Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "AMAN",
+    "name": "PT Makmur Berkah Amanda Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "AMAR",
+    "name": "PT Bank Amar Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "AMFG",
+    "name": "PT Asahimas Flat Glass Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "AMIN",
+    "name": "PT Ateliers Mecaniques D'Indonesie Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "AMMN",
+    "name": "PT Amman Mineral Internasional Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "AMMS",
+    "name": "PT Agung Menjangan Mas Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "AMOR",
+    "name": "PT Ashmore Asset Management Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "AMRT",
+    "name": "PT Sumber Alfaria Trijaya",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "ANDI",
+    "name": "PT Andira Agro Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "ANJT",
+    "name": "PT Austindo Nusantara Jaya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "ANTM",
+    "name": "PT ANTAM (Persero) Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "APEX",
+    "name": "PT Apexindo Pratama Duta Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "APIC",
+    "name": "PT Pacific Strategic Financial Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "APII",
+    "name": "PT Arita Prima Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "APLI",
+    "name": "PT Asiaplast Industries Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "APLN",
+    "name": "PT Agung Podomoro Land Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "ARCI",
+    "name": "PT Archi Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "AREA",
+    "name": "PT Dunia Virtual Online Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "ARGO",
+    "name": "PT Argo Pantes Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "ARII",
+    "name": "PT Atlas Resources Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "ARKO",
+    "name": "PT Arkora Hydro Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "ARNA",
+    "name": "PT Arwana Citramulia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "ARTA",
+    "name": "PT Arthavest Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "ARTO",
+    "name": "PT Bank Jago Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "ASBI",
+    "name": "PT Asuransi Bintang Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "ASDM",
+    "name": "PT Asuransi Dayin Mitra Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "ASGR",
+    "name": "PT Astra Graphia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "ASHA",
+    "name": "PT Cilacap Samudera Fishing Industry Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "ASII",
+    "name": "PT Astra International Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "ASJT",
+    "name": "PT Asuransi Jasa Tania Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "ASLC",
+    "name": "PT Autopedia Sukses Lestari Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "ASLI",
+    "name": "PT Asri Karya Lestari Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "ASMI",
+    "name": "PT Asuransi Maximus Graha Persada Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "ASPI",
+    "name": "PT Andalan Sakti Primaindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "ASPR",
+    "name": "PT Asia Pramulia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "ASRI",
+    "name": "PT Alam Sutera Realty Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "ASRM",
+    "name": "PT Asuransi Ramayana Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "ASSA",
+    "name": "PT Adi Sarana Armada Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "ATAP",
+    "name": "PT Trimitra Prawara Goldland Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "ATIC",
+    "name": "PT Anabatic Technologies Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "ATLA",
+    "name": "PT Atlantis Subsea Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "AUTO",
+    "name": "PT Astra Otoparts Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "AVIA",
+    "name": "PT Avia Avian Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "AWAN",
+    "name": "PT Era Digital Media Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "AXIO",
+    "name": "PT Tera Data Indonusa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "AYAM",
+    "name": "PT Janu Putra Sejahtera Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "AYLS",
+    "name": "PT Arkayana Lestari Grup Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BABP",
+    "name": "PT Bank MNC Internasional Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BABY",
+    "name": "PT Multitrend Indo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BACA",
+    "name": "PT Bank Capital Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BACH",
+    "name": "PT Bach Multi Global Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "BAIK",
+    "name": "PT Bersama Mencapai Puncak Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "BAJA",
+    "name": "PT Saranacentral Bajatama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BALI",
+    "name": "PT Bali Towerindo Sentra Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "BANK",
+    "name": "PT Bank Aladin Syariah Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BAPA",
+    "name": "PT Bekasi Asri Pemula Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BAPI",
+    "name": "PT Bhakti Agung Propertindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BATR",
+    "name": "PT Benteng Api Technic Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BAUT",
+    "name": "PT Mitra Angkasa Sejahtera Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BAYU",
+    "name": "PT Bayu Buana Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "BBCA",
+    "name": "PT Bank Central Asia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "BBHI",
+    "name": "PT Allo Bank Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "BBKP",
+    "name": "PT Bank KB Indonesia Tbk Class B",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BBLD",
+    "name": "PT Buana Finance Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "BBMD",
+    "name": "PT Bank Mestika Dharma Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "BBNI",
+    "name": "PT Bank Negara Indonesia (Persero) Tbk Class B",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "BBRI",
+    "name": "PT Bank Rakyat Indonesia (Persero) Tbk Class B",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "BBRM",
+    "name": "PT Pelayaran Nasional Bina Buana Raya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BBSI",
+    "name": "PT Krom Bank Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "BBSS",
+    "name": "PT Bumi Benowo Sukses Sejahtera Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BBTN",
+    "name": "PT Bank Tabungan Negara (Persero) Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "BBYB",
+    "name": "PT Bank Neo Commerce Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BCAP",
+    "name": "PT MNC Kapital Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BCIC",
+    "name": "PT Bank JTrust Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BCIP",
+    "name": "PT Bumi Citra Permai Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BDKR",
+    "name": "PT Berdikari Pondasi Perkasa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BDMN",
+    "name": "PT Bank Danamon Indonesia Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "BEEF",
+    "name": "PT Estika Tata Tiara Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "BEER",
+    "name": "PT Jobubu Jarum Minahasa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BEKS",
+    "name": "PT Bank Pembangunan Daerah Banten (Perseroda) Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BELI",
+    "name": "PT Global Digital Niaga Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BELL",
+    "name": "PT Trisula Textile Industries Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BESS",
+    "name": "PT Batulicin Nusantara Maritim Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "BEST",
+    "name": "PT Bekasi Fajar Industrial Estate Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BFIN",
+    "name": "PT BFI Finance Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "BGTG",
+    "name": "PT Bank Ganesha Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BHIT",
+    "name": "PT MNC Asia Holding Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BIKE",
+    "name": "PT Bhineka Inovasi Ketahanan Energi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "BINA",
+    "name": "PT Bank Ina Perdana Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "BINO",
+    "name": "PT Perma Plasindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BIPI",
+    "name": "PT Astrindo Nusantara Infrastruktur Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BIPP",
+    "name": "PT Bhuwanatala Indah Permai Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BIRD",
+    "name": "PT Blue Bird Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "BISI",
+    "name": "PT BISI International Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "BJBR",
+    "name": "PT Bank Pembangunan Daerah Jawa Barat & Banten Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "BJTM",
+    "name": "PT Bank Pembangunan Daerah Jawa Timur Tbk Class B",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "BKDP",
+    "name": "PT Bukit Darmo Property Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BKSL",
+    "name": "PT Sentul City Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BKSW",
+    "name": "PT Bank QNB Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BLES",
+    "name": "PT Superior Prima Sukses Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "BLOG",
+    "name": "PT Trimitra Trans Persada Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "BLTA",
+    "name": "PT Berlian Laju Tanker Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BLTZ",
+    "name": "PT Graha Layar Prima Tbk Class C",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "BLUE",
+    "name": "PT Berkah Prima Perkasa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "BMAS",
+    "name": "PT Bank Kasikorn Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "BMBL",
+    "name": "PT Lavender Bina Cendikia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BMHS",
+    "name": "PT Bundamedik Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "BMRI",
+    "name": "PT Bank Mandiri (Persero) Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "BMSR",
+    "name": "PT Bintang Mitra Semestaraya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "BMTR",
+    "name": "PT Global Mediacom Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BNBA",
+    "name": "PT Bank Bumi Arta Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "BNBR",
+    "name": "PT Bakrie & Brothers Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BNGA",
+    "name": "PT Bank CIMB Niaga Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "BNII",
+    "name": "PT Bank Maybank Indonesia Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BNLI",
+    "name": "PT Bank Permata Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "BOAT",
+    "name": "PT Newport Marine Services Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BOBA",
+    "name": "PT Formosa Ingredient Factory Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BOGA",
+    "name": "PT Apollo Global Interactive Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "BOLA",
+    "name": "PT Bali Bintang Sejahtera Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BOLT",
+    "name": "PT Garuda Metalindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "BPFI",
+    "name": "PT Woori Finance Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "BPII",
+    "name": "PT Batavia Prosperindo Internasional Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "BPTR",
+    "name": "PT Batavia Prosperindo Trans Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BRAM",
+    "name": "PT Indo Kordsa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "BREN",
+    "name": "PT Barito Renewables Energy Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "BRIS",
+    "name": "PT Bank Syariah Indonesia (Persero) Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "BRMS",
+    "name": "PT Bumi Resources Minerals Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "BRNA",
+    "name": "PT Berlina Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "BRPT",
+    "name": "PT Barito Pacific Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "BRRC",
+    "name": "PT Raja Roti Cemerlang Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BSBK",
+    "name": "PT Wulandari Bangun Laksana Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BSDE",
+    "name": "PT Bumi Serpong Damai Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "BSIM",
+    "name": "PT Bank Sinarmas Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "BSML",
+    "name": "PT Bintang Samudera Mandiri Lines Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BSSR",
+    "name": "PT Baramulti Suksessarana Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "BSWD",
+    "name": "PT Bank of India Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "BTEK",
+    "name": "PT Bumi Teknokultura Unggul Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BTON",
+    "name": "PT Betonjaya Manunggal Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "BTPS",
+    "name": "PT Bank BTPN Syariah Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "BUAH",
+    "name": "PT Segar Kumala Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "BUDI",
+    "name": "PT Budi Starch & Sweetener Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "BUKA",
+    "name": "PT Bukalapak.com Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BUKK",
+    "name": "PT Bukaka Teknik Utama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "BULL",
+    "name": "PT Buana Lintas Lautan Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "BUMI",
+    "name": "PT Bumi Resources Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BUVA",
+    "name": "PT Bukit Uluwatu Villa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "BVIC",
+    "name": "PT Bank Victoria International Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BWPT",
+    "name": "PT Eagle High Plantations Tbk.",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "BYAN",
+    "name": "PT Bayan Resources Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "CAKK",
+    "name": "PT Cahayaputra Asa Keramik Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "CAMP",
+    "name": "PT Campina Ice Cream Industry Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "CARE",
+    "name": "PT Metro Healthcare Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "CARS",
+    "name": "PT Industri dan Perdagangan Bintraco Dharma Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "CASA",
+    "name": "PT Capital Financial Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "CASH",
+    "name": "PT.Cashlez Worldwide Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "CASS",
+    "name": "PT Cahaya Aero Services Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "CBDK",
+    "name": "PT Bangun Kosambi Sukses Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "CBPE",
+    "name": "PT Citra Buana Prasida Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "CBRE",
+    "name": "PT Cakra Buana Resources Energi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "CBUT",
+    "name": "PT Citra Borneo Utama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "CCSI",
+    "name": "PT Communication Cable Systems Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "CDIA",
+    "name": "PT Chandra Daya Investasi Tbk.",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "CEKA",
+    "name": "PT Wilmar Cahaya Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "CENT",
+    "name": "PT Centratama Telekomunikasi Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "CFIN",
+    "name": "PT Clipan Finance Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "CGAS",
+    "name": "PT Citra Nusantara Gemilang Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "CHEK",
+    "name": "PT Diastika Biotekindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "CHEM",
+    "name": "PT Chemstar Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "CHIP",
+    "name": "PT Pelita Teknologi Global Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "CINT",
+    "name": "PT Chitose Internasional Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "CITA",
+    "name": "PT Cita Mineral Investindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "CITY",
+    "name": "PT Natura City Developments Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "CLAY",
+    "name": "PT Citra Putra Realty Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "CLEO",
+    "name": "PT Sariguna Primatirta Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "CLPI",
+    "name": "PT Colorpak Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "CMNP",
+    "name": "PT Citra Marga Nusaphala Persada Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "CMNT",
+    "name": "PT Cemindo Gemilang Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "CMRY",
+    "name": "PT Cisarua Mountain Dairy Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "CNMA",
+    "name": "PT Nusantara Sejahtera Raya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "COCO",
+    "name": "PT Wahana Interfood Nusantara Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "COIN",
+    "name": "PT Indokripto Koin Semesta Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "COMPOSITE",
+    "name": "IDX Composite Index",
+    "kind": "index",
+    "pricescale": 10000,
+    "minmov": 1
+  },
+  {
+    "symbol": "CPIN",
+    "name": "PT Charoen Pokphand Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "CPRO",
+    "name": "PT Central Proteina Prima Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "CRAB",
+    "name": "PT Toba Surimi Industries Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "CRSN",
+    "name": "PT Carsurin Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "CSAP",
+    "name": "PT Catur Sentosa Adiprana Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "CSIS",
+    "name": "PT Cahayasakti Investindo Sukses Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "CSMI",
+    "name": "PT Cipta Selera Murni Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "CSRA",
+    "name": "PT Cisadane Sawit Raya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "CTBN",
+    "name": "PT Citra Tubindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "CTRA",
+    "name": "PT Ciputra Development Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "CTTH",
+    "name": "PT Citatah Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "CUAN",
+    "name": "PT Petrindo Jaya Kreasi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "CYBR",
+    "name": "PT ITSEC Asia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "DAAZ",
+    "name": "PT Daaz Bara Lestari Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "DADA",
+    "name": "PT Diamond Citra Propertindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "DART",
+    "name": "PT Duta Anggada Realty Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "DATA",
+    "name": "PT Remala Abadi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "DAYA",
+    "name": "PT Duta Intidaya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "DCII",
+    "name": "PT DCI Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "DEFI",
+    "name": "PT Danasupra Erapacific Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "DEPO",
+    "name": "PT Caturkarda Depo Bangunan Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "DEWA",
+    "name": "PT Darma Henwa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "DEWI",
+    "name": "PT Dewi Shri Farmindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "DFAM",
+    "name": "PT Dafam Property Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "DGIK",
+    "name": "PT Nusa Konstruksi Enjiniring Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "DGNS",
+    "name": "PT Diagnos Laboratorium Utama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "DGWG",
+    "name": "PT Delta Giri Wacana Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "DILD",
+    "name": "PT Intiland Development Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "DIVA",
+    "name": "PT Distribusi Voucher Nusantara Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "DKFT",
+    "name": "PT Central Omega Resources Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "DKHH",
+    "name": "Pt Cipta Sarana Medika Tbk.",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "DLTA",
+    "name": "PT Delta Djakarta Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "DMAS",
+    "name": "PT Puradelta Lestari Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "DMMX",
+    "name": "PT Digital Mediatama Maxima Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "DMND",
+    "name": "PT Diamond Food Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "DNAR",
+    "name": "PT Bank Oke Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "DNET",
+    "name": "PT Indoritel Makmur Internasional Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "DOID",
+    "name": "PT BUMA Internasional Grup Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "DOOH",
+    "name": "PT Era Media Sejahtera Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "DOSS",
+    "name": "PT Global Sukses Digital Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "DPUM",
+    "name": "PT Dua Putra Utama Makmur Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "DRMA",
+    "name": "PT Dharma Polimetal Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "DSFI",
+    "name": "PT Dharma Samudera Fishing Industries Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "DSNG",
+    "name": "PT Dharma Satya Nusantara Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "DSSA",
+    "name": "PT Dian Swastatika Sentosa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "DUTI",
+    "name": "PT Duta Pertiwi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "DVLA",
+    "name": "PT Darya-Varia Laboratoria Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "DWGL",
+    "name": "PT Dwi Guna Laksana Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "DYAN",
+    "name": "PT Dyandra Media International Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "EAST",
+    "name": "PT Eastparc Hotel Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "ECII",
+    "name": "PT Electronic City Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "EKAD",
+    "name": "PT Ekadharma International Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "ELIT",
+    "name": "PT Data Sinergitama Jaya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "ELPI",
+    "name": "PT Pelayaran Nasional Ekalya Purnamasari Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "ELSA",
+    "name": "PT Elnusa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "ELTY",
+    "name": "PT Bakrieland Development Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "EMAS",
+    "name": "PT Merdeka Gold Resources Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "EMDE",
+    "name": "PT Megapolitan Developments Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "EMMI",
+    "name": "PT ESA Medika Mandiri Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "EMTK",
+    "name": "PT Elang Mahkota Teknologi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "ENAK",
+    "name": "PT Champ Resto Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "ENRG",
+    "name": "PT Energi Mega Persada Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "ENZO",
+    "name": "PT Morenzo Abadi Perkasa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "EPAC",
+    "name": "PT Megalestari Epack Sentosaraya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "EPMT",
+    "name": "PT Enseval Putera Megatrading Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "ERAA",
+    "name": "PT Erajaya Swasembada Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "ERAL",
+    "name": "PT Sinar Eka Selaras Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "ERTX",
+    "name": "PT Eratex Djaja Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "ESIP",
+    "name": "PT Sinergi Inti Plastindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "ESSA",
+    "name": "PT ESSA Industries Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "ESTA",
+    "name": "PT Esta Multi Usaha Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "ESTI",
+    "name": "PT Ever Shine Textile Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "EURO",
+    "name": "PT Estee Gold Feet Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "EXCL",
+    "name": "PT XLSMART Telecom Sejahtera Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "FAPA",
+    "name": "PT FAP Agri Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "FAST",
+    "name": "PT Fast Food Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "FILM",
+    "name": "PT MD Entertainment Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "FIRE",
+    "name": "PT Alfa Energi Investama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "FISH",
+    "name": "PT FKS Multi Agro Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "FITT",
+    "name": "PT Fortune Resources Investment Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "FLMC",
+    "name": "PT Falmaco Nonwoven Industri Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "FMII",
+    "name": "PT Fortune Mate Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "FOLK",
+    "name": "PT Multi Garam Utama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "FORE",
+    "name": "PT Fore Kopi Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "FORU",
+    "name": "PT Fortune Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "FPNI",
+    "name": "PT Lotte Chemical Titan Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "FUJI",
+    "name": "PT Fuji Finance Indonesia Tbk.",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "FUTR",
+    "name": "PT Futura Energi Global Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "FWCT",
+    "name": "PT Wijaya Cahaya Timber Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "GDST",
+    "name": "PT Gunawan Dianjaya Steel Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "GDYR",
+    "name": "PT Goodyear Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "GEMA",
+    "name": "PT Gema Grahasarana Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "GEMS",
+    "name": "PT Golden Energy Mines Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "GGRM",
+    "name": "PT Gudang Garam Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "GGRP",
+    "name": "PT Gunung Raja Paksi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "GHON",
+    "name": "PT Gihon Telekomunikasi Indonesia",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "GIAA",
+    "name": "PT Garuda Indonesia (Persero) Tbk Class B",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "GJTL",
+    "name": "PT Gajah Tunggal Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "GLVA",
+    "name": "PT Galva Technologies Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "GMFI",
+    "name": "PT Garuda Maintenance Facility Aero Asia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "GMTD",
+    "name": "PT Gowa Makassar Tourism Development Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "GOLD",
+    "name": "PT Visi Telekomunikasi Infrastruktur Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "GOLF",
+    "name": "PT Intra Golflink Resorts Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "GOOD",
+    "name": "PT Garudafood Putra Putri Jaya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "GOTO",
+    "name": "PT GoTo Gojek Tokopedia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "GPRA",
+    "name": "PT Perdana Gapuraprima Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "GPSO",
+    "name": "PT Geoprima Solusi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "GRIA",
+    "name": "PT Ingria Pratama Capitalindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "GRPH",
+    "name": "PT Griptha Putra Persada Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "GRPM",
+    "name": "PT Graha Prima Mentari Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "GSMF",
+    "name": "PT Equity Development Investment Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "GTBO",
+    "name": "PT Garda Tujuh Buana Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "GTRA",
+    "name": "PT Grahaprima Suksesmandiri Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "GTSI",
+    "name": "PT GTS Internasional",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "GULA",
+    "name": "PT Aman Agrindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "GUNA",
+    "name": "PT Gunanusa Eramandiri Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "GWSA",
+    "name": "PT Greenwood Sejahtera Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "GZCO",
+    "name": "PT Gozco Plantations Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "HADE",
+    "name": "PT Himalaya Energi Perkasa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "HAIS",
+    "name": "PT Hasnur Internasional Shipping Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "HAJJ",
+    "name": "PT Arsy Buana Travelindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "HALO",
+    "name": "PT Haloni Jane Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "HATM",
+    "name": "PT Habco Trans Maritima Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "HBAT",
+    "name": "PT Minahasa Membangun Hebat Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "HDFA",
+    "name": "PT Radana Bhaskara Finance Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "HDIT",
+    "name": "PT Hensel Davest Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "HEAL",
+    "name": "PT Medikaloka Hermina Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "HELI",
+    "name": "PT Jaya Trishindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "HERO",
+    "name": "PT DFI Retail Nusantara Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "HEXA",
+    "name": "PT Hexindo Adiperkasa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "HGII",
+    "name": "PT Hero Global Investment Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "HMSP",
+    "name": "PT Hanjaya Mandala Sampoerna Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "HOKI",
+    "name": "PT Buyung Poetra Sembada Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "HOMI",
+    "name": "PT Grand House Mulia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "HOPE",
+    "name": "PT Harapan Duta Pertiwi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "HRME",
+    "name": "PT Menteng Heritage Realty Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "HRTA",
+    "name": "PT Hartadinata Abadi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "HRUM",
+    "name": "PT Harum Energy Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "HUMI",
+    "name": "PT Humpuss Maritim Internasional Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "HYGN",
+    "name": "PT Ecocare Indo Pasifik Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "IATA",
+    "name": "PT Karya Pacific Energy Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "IBOS",
+    "name": "PT Indo Boga Sukses Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "ICBP",
+    "name": "PT Indofood CBP Sukses Makmur Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "ICON",
+    "name": "PT Island Concepts Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "IDEA",
+    "name": "PT Idea Indonesia Akademi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "IDPR",
+    "name": "PT Indonesia Pondasi Raya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "IDX30",
+    "name": "IDX 30 Index",
+    "kind": "index",
+    "pricescale": 10000,
+    "minmov": 1
+  },
+  {
+    "symbol": "IFII",
+    "name": "PT Indonesia Fibreboard Industry Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "IFSH",
+    "name": "PT Ifishdeco Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "IKAI",
+    "name": "PT Intikeramik Alamasri Industri Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "IKAN",
+    "name": "PT Era Mandiri Cemerlang Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "IKBI",
+    "name": "PT Sumi Indo Kabel Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "IKPM",
+    "name": "PT Ikapharmindo Putramas Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "IMAS",
+    "name": "PT Indomobil Sukses Internasional Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "IMJS",
+    "name": "PT Indomobil Multi Jasa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "IMPC",
+    "name": "PT Impack Pratama Industri Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "INAI",
+    "name": "PT Indal Aluminium Industry Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "INCI",
+    "name": "PT Intanwijaya Internasional Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "INCO",
+    "name": "PT Vale Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "INDF",
+    "name": "PT Indofood Sukses Makmur Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "INDO",
+    "name": "PT Royalindo Investa Wijaya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "INDR",
+    "name": "PT Indo-Rama Synthetics Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "INDS",
+    "name": "PT Indospring Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "INDY",
+    "name": "PT Indika Energy Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "INET",
+    "name": "PT Sinergi Inti Andalan Prima Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "INKP",
+    "name": "PT Indah Kiat Pulp & Paper Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "INOV",
+    "name": "PT Inocycle Technology Group Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "INPC",
+    "name": "PT Bank Artha Graha Internasional Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "INPP",
+    "name": "PT Indonesian Paradise Property Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "INPS",
+    "name": "PT Indah Prakasa Sentosa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "INTD",
+    "name": "PT Inter-Delta Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "INTP",
+    "name": "PT Indocement Tunggal Prakarsa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "IOTF",
+    "name": "PT Sumber Sinergi Makmur Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "IPCC",
+    "name": "PT Indonesia Kendaraan Terminal Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "IPCM",
+    "name": "PT Jasa Armada Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "IPOL",
+    "name": "PT Indopoly Swakarsa Industry Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "IPTV",
+    "name": "PT MNC Vision Networks Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "IRRA",
+    "name": "PT Itama Ranoraya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "IRSX",
+    "name": "PT Folago Global Nusantara Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "ISAP",
+    "name": "PT Isra Presisi Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "ISAT",
+    "name": "PT Indosat Tbk Class B",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "ISEA",
+    "name": "PT Indo American Seafoods Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "ISSP",
+    "name": "PT Steel Pipe Industry of Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "ITIC",
+    "name": "PT Indonesian Tobacco Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "ITMA",
+    "name": "PT Sumber Energi Andalan Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "ITMG",
+    "name": "PT Indo Tambangraya Megah Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "JARR",
+    "name": "PT Jhonlin Agro Raya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "JAST",
+    "name": "PT Jasnita Telekomindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "JATI",
+    "name": "PT Informasi Teknologi Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "JAWA",
+    "name": "PT Jaya Agra Wattie Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "JAYA",
+    "name": "PT Armada Berjaya Trans Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "JECC",
+    "name": "PT Jembo Cable Co. Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "JECX",
+    "name": "PT Nitrasanata Dharma Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "JELI",
+    "name": "PT Niramas Utama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "JGLE",
+    "name": "PT Graha Andrasentra Propertindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "JIHD",
+    "name": "PT Jakarta International Hotels & Development Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "JKON",
+    "name": "PT Jaya Konstruksi Manggala Pratama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "JPFA",
+    "name": "PT Japfa Comfeed Indonesia Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "JRPT",
+    "name": "PT Jaya Real Property Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "JSMR",
+    "name": "PT Jasa Marga (Persero) Tbk Class B",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "JSPT",
+    "name": "PT Jakarta Setiabudi Internasional Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "JTPE",
+    "name": "PT Jasuindo Tiga Perkasa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "KAEF",
+    "name": "PT Kimia Farma (Persero) Tbk Class B",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "KAQI",
+    "name": "PT Jantra Grupo Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "KBAG",
+    "name": "PT Karya Bersama Anugerah Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "KBLI",
+    "name": "PT KMI Wire & Cable Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "KBLM",
+    "name": "PT Kabelindo Murni Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "KBLV",
+    "name": "PT First Media Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "KDSI",
+    "name": "PT Kedawung Setia Industrial Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "KDTN",
+    "name": "PT Puri Sentul Permai Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "KEEN",
+    "name": "PT Kencana Energi Lestari Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "KEJU",
+    "name": "PT Mulia Boga Raya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "KETR",
+    "name": "PT Ketrosden Triasmitra Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "KICI",
+    "name": "PT Kedaung Indah Can Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "KIJA",
+    "name": "PT Kawasan Industri Jababeka Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "KING",
+    "name": "PT Hoffmen Cleanindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "KINO",
+    "name": "PT Kino Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "KIOS",
+    "name": "PT Kioson Komersial Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "KJEN",
+    "name": "PT Krida Jaringan Nusantara Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "KKES",
+    "name": "PT Kusuma Kemindo Sentosa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "KKGI",
+    "name": "PT Resource Alam Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "KLAS",
+    "name": "PT Pelayaran Kurnia Lautan Semesta Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "KLBF",
+    "name": "PT Kalbe Farma Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "KLIN",
+    "name": "PT Klinko Karya Imaji Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "KMDS",
+    "name": "PT Kurniamitra Duta Sentosa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "KMTR",
+    "name": "PT Kirana Megatara Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "KOBX",
+    "name": "PT Kobexindo Tractors Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "KOCI",
+    "name": "PT Kokoh Exa Nusantara Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "KOKA",
+    "name": "PT Koka Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "KOMPAS100",
+    "name": "IDX Kompas 100 Index",
+    "kind": "index",
+    "pricescale": 10000,
+    "minmov": 1
+  },
+  {
+    "symbol": "KONI",
+    "name": "PT Perdana Bangun Pusaka Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "KOPI",
+    "name": "PT Mitra Energi Persada Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "KOTA",
+    "name": "PT DMS Propertindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "KPIG",
+    "name": "PT MNC Tourism Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "KRAS",
+    "name": "PT Krakatau Steel (Persero) Tbk Class B",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "KREN",
+    "name": "PT Quantum Clovera Investama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "KRYA",
+    "name": "PT Bangun Karya Perkasa Jaya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "KSIX",
+    "name": "PT Kentanix Supra International Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "KUAS",
+    "name": "PT Ace Oldfields Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "LABA",
+    "name": "PT Green Power Group Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "LABS",
+    "name": "PT UBC Medical Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "LAJU",
+    "name": "PT Jasa Berdikari Logistics Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "LAND",
+    "name": "PT Trimitra Propertindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "LAPD",
+    "name": "PT JSI Sinergi Internasional Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "LEAD",
+    "name": "PT Logindo Samudramakmur Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "LFLO",
+    "name": "PT Imago Mulia Persada Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "LIFE",
+    "name": "PT MSIG Life Insurance Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "LINK",
+    "name": "PT Link Net Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "LION",
+    "name": "PT Lion Metal Works Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "LIVE",
+    "name": "PT Homeco Victoria Makmur Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "LMAX",
+    "name": "PT Lupromax Pelumas Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "LMPI",
+    "name": "PT Langgeng Makmur Industri Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "LOPI",
+    "name": "PT Logisticsplus International Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "LPCK",
+    "name": "PT Lippo Cikarang Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "LPGI",
+    "name": "PT Lippo General Insurance Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "LPIN",
+    "name": "PT Multi Prima Sejahtera Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "LPKR",
+    "name": "PT Lippo Karawaci Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "LPLI",
+    "name": "PT Star Pacific Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "LPPF",
+    "name": "PT MDS Retailing Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "LPPS",
+    "name": "PT Lenox Pasifik InvestamaTbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "LQ45",
+    "name": "IDX LQ45 Index",
+    "kind": "index",
+    "pricescale": 10000,
+    "minmov": 1
+  },
+  {
+    "symbol": "LRNA",
+    "name": "PT Eka Sari Lorena Transport Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "LSIP",
+    "name": "PT Perusahaan Perkebunan London Sumatra Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "LTLS",
+    "name": "PT Lautan Luas Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "LUCK",
+    "name": "PT Sentral Mitra Informatika Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "LUCY",
+    "name": "PT Lima Dua Lima Tiga Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MAHA",
+    "name": "PT Mandiri Herindo Adiperkasa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MAIN",
+    "name": "PT Malindo Feedmill Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "MANG",
+    "name": "PT Manggung Polahraya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MAPA",
+    "name": "PT MAP Aktif Adiperkasa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "MAPB",
+    "name": "PT Map Boga Adiperkasa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "MAPI",
+    "name": "PT Mitra Adiperkasa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "MARK",
+    "name": "PT Mark Dynamics Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "MASB",
+    "name": "PT Bank Multiarta Sentosa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "MAXI",
+    "name": "PT Maxindo Karya Anugerah Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MAYA",
+    "name": "PT Bank Mayapada Internasional Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MBAP",
+    "name": "PT Mitrabara Adiperdana Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "MBMA",
+    "name": "PT Merdeka Battery Materials Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "MBSS",
+    "name": "PT Mitrabahtera Segara Sejati Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "MBTO",
+    "name": "PT Martina Berto Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MCAS",
+    "name": "PT M Cash Integrasi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MCOL",
+    "name": "PT Prima Andalan Mandiri Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "MCOR",
+    "name": "PT Bank China Construction Bank Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MDIA",
+    "name": "PT Intermedia Capital Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MDIY",
+    "name": "PT Daya Intiguna Yasa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "MDKA",
+    "name": "PT Merdeka Copper Gold Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "MDKI",
+    "name": "PT Emdeki Utama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MDLA",
+    "name": "PT Medela Potentia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MDLN",
+    "name": "PT Modernland Realty Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MEDC",
+    "name": "PT Medco Energi Internasional Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "MEDS",
+    "name": "PT Hetzer Medical Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MEGA",
+    "name": "PT Bank Mega Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "MEJA",
+    "name": "PT Harta Djaya Karya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MERI",
+    "name": "PT Merry Riana Edukasi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MERK",
+    "name": "PT Merck Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "MGLV",
+    "name": "PT NexAI Digital Infrastruktur Tbk.",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "MGNA",
+    "name": "PT Magna Investama Mandiri Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MGRO",
+    "name": "PT Mahkota Group Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "MHKI",
+    "name": "PT Multi Hanna Kreasindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MICE",
+    "name": "PT Multi Indocitra Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "MIDI",
+    "name": "PT Midi Utama Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "MIKA",
+    "name": "PT Mitra Keluarga Karyasehat Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "MINA",
+    "name": "PT Sanurhasta Mitra Tbk.",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MINE",
+    "name": "PT Sinar Terang Mandiri TBK",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "MIRA",
+    "name": "PT Mitra International Resources Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MITI",
+    "name": "PT Mitra Investindo Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "MKAP",
+    "name": "PT Multikarya Asia Pasifik Raya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "MKPI",
+    "name": "PT Metropolitan Kentjana Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "MKTR",
+    "name": "PT Menthobi Karyatama Raya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MLBI",
+    "name": "PT Multi Bintang Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "MLIA",
+    "name": "PT Mulia Industrindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MLPL",
+    "name": "PT Multipolar Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MLPT",
+    "name": "PT Multipolar Technology Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "MMIX",
+    "name": "PT Multi Medika Internasional Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "MMLP",
+    "name": "PT Mega Manunggal Property Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "MNCN",
+    "name": "PT Media Nusantara Citra Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MOLI",
+    "name": "PT Madusari Murni Indah Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "MORA",
+    "name": "PT Ekamas Mora Republik Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "MPIX",
+    "name": "PT Mitra Pedagang Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MPMX",
+    "name": "PT Mitra Pinasthika Mustika Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "MPOW",
+    "name": "PT Megapower Makmur Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MPPA",
+    "name": "PT Matahari Putra Prima Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MPRO",
+    "name": "PT Maha Properti Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "MPXL",
+    "name": "PT MPX Logistics International Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "MRAT",
+    "name": "PT Mustika Ratu Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "MSIE",
+    "name": "PT Multisarana Intan Eduka Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MSIN",
+    "name": "PT MNC Digital Entertainment Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MSJA",
+    "name": "PT Multi Spunindo Jaya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "MSKY",
+    "name": "PT MNC Vision Network",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MSTI",
+    "name": "PT Mastersystem Infotama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "MTDL",
+    "name": "PT Metrodata Electronics Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "MTEL",
+    "name": "PT Dayamitra Telekomunikasi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "MTLA",
+    "name": "PT Metropolitan Land Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "MTMH",
+    "name": "PT Murni Sadar Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "MTWI",
+    "name": "PT Malacca Trust Wuwungan Insurance Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "MUTU",
+    "name": "PT Mutuagung Lestari Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "MYOH",
+    "name": "PT Samindo Resources Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "MYOR",
+    "name": "PT Mayora Indah Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "NAIK",
+    "name": "PT Adiwarna Anugerah Abadi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "NANO",
+    "name": "PT Nanotech Indonesia Global Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "NASA",
+    "name": "PT Andalan Perkasa Abadi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "NASI",
+    "name": "PT Wahana Inti Makmur Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "NATO",
+    "name": "PT Olympus Strategic Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "NAYZ",
+    "name": "PT Hassana Boga Sejahtera Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "NCKL",
+    "name": "PT Trimegah Bangun Persada Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "NELY",
+    "name": "PT Pelayaran Nelly Dwi Putri Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "NEST",
+    "name": "PT Esta Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "NETV",
+    "name": "PT MDTV Media Technologies Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "NFCX",
+    "name": "PT NFC Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "NICE",
+    "name": "PT Adhi Kartiko Pratama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "NICK",
+    "name": "PT Charnic Capital Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "NICL",
+    "name": "PT PAM Mineral Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "NIKL",
+    "name": "PT Pelat Timah Nusantara Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "NINE",
+    "name": "PT Techno9 Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "NIRO",
+    "name": "PT City Retail Developments Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "NISP",
+    "name": "PT Bank OCBC NISP Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "NOBU",
+    "name": "PT Bank Nationalnobu Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "NPGF",
+    "name": "PT Nusa Palapa Gemilang Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "NRCA",
+    "name": "PT Nusa Raya Cipta Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "NSSS",
+    "name": "PT Nusantara Sawit Sejahtera Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "NTBK",
+    "name": "PT Nusatama Berkah Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "NZIA",
+    "name": "PT Nusantara Almazia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "OASA",
+    "name": "PT Maharaksa Biru Energi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "OBAT",
+    "name": "PT Brigit Biofarmaka Teknologi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "OBMD",
+    "name": "PT OBM Drilchem Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "OILS",
+    "name": "PT Indo Oil Perkasa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "OKAS",
+    "name": "PT Ancora Indonesia Resources Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "OLIV",
+    "name": "PT Atlas Nexus Group Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "OMED",
+    "name": "PT Jayamas Medica Industri Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "OMRE",
+    "name": "PT Indonesia Prima Property Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "OPMS",
+    "name": "PT Optima Prima Metal Sinergi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PACK",
+    "name": "PT Abadi Nusantara Hijau Investama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "PADA",
+    "name": "PT Personel Alih Daya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PADI",
+    "name": "PT Minna Padi Investama Sekuritas Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PALM",
+    "name": "PT Provident Investasi Bersama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "PAMG",
+    "name": "PT Bima Sakti Pertiwi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PANI",
+    "name": "PT Pantai Indah Kapuk Dua Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "PANR",
+    "name": "PT Panorama Sentrawisata Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "PANS",
+    "name": "PT Panin Sekuritas Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "PART",
+    "name": "PT Cipta Perdana Lancar Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PBID",
+    "name": "PT Panca Budi Idaman Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "PBRX",
+    "name": "PT Pan Brothers Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PBSA",
+    "name": "PT Paramita Bangun Sarana Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "PCAR",
+    "name": "PT Prima Cakrawala Abadi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PDES",
+    "name": "PT Destinasi Tirta Nusantara Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "PDPP",
+    "name": "PT Primadaya Plastisindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "PEGE",
+    "name": "PT Panca Global Kapital Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PEHA",
+    "name": "PT Phapros Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "PEVE",
+    "name": "PT Penta Valent Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "PGAS",
+    "name": "PT Perusahaan Gas Negara (Persero) Tbk Class B",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "PGEO",
+    "name": "PT Pertamina Geothermal Energy Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "PGJO",
+    "name": "PT Bahtera Bumi Raya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "PGLI",
+    "name": "PT Pembangunan Graha Lestari Indah Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "PGUN",
+    "name": "PT Pradiksi Gunatama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "PICO",
+    "name": "PT Pelangi Indah Canindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PIPA",
+    "name": "PT Oxala Energy International Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PJAA",
+    "name": "PT Pembangunan Jaya Ancol Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "PJHB",
+    "name": "PT Pelayaran Jaya Hidup Baru",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PKPK",
+    "name": "PT Paragon Karya Perkasa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "PLAN",
+    "name": "PT Planet Properindo Jaya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PMJS",
+    "name": "PT Putra Mandiri Jembar Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PMUI",
+    "name": "PT Prima Multi Usaha Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PNBN",
+    "name": "PT Bank Pan Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "PNBS",
+    "name": "PT Bank Panin Dubai Syariah Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PNGO",
+    "name": "PT AEP Pinago Plantations Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "PNIN",
+    "name": "PT Paninvest Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "PNLF",
+    "name": "PT Panin Financial Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PNSE",
+    "name": "PT Pudjiadi & Sons Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "POLA",
+    "name": "PT Pool Advista Finance Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "POLI",
+    "name": "PT Pollux Hotels Group Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "POLU",
+    "name": "PT Golden Flower Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "PORT",
+    "name": "PT Nusantara Pelabuhan Handal Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "POWR",
+    "name": "PT Cikarang Listrindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "PPGL",
+    "name": "PT Prima Globalindo Logistik Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PPRE",
+    "name": "PT PP Presisi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PPRI",
+    "name": "PT Paperocks Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PPRO",
+    "name": "PT PP Properti Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PRAY",
+    "name": "PT Famon Awal Bros Sedaya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "PRDA",
+    "name": "PT Prodia Widyahusada Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "PRDL",
+    "name": "PT Prodia Diagnostic Line Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PRIM",
+    "name": "PT Royal Prima Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PSAB",
+    "name": "PT J Resources Asia Pasifik Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "PSAT",
+    "name": "PT Pancaran Samudera Transport Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "PSDN",
+    "name": "PT Prasidha Aneka Niaga Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PSGO",
+    "name": "PT Palma Serasih Tbk.",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PSKT",
+    "name": "PT Red Planet Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "PSSI",
+    "name": "PT IMC Pelita Logistik Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "PTBA",
+    "name": "PT Bukit Asam (Persero) Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "PTIS",
+    "name": "PT Indo Straits Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "PTMP",
+    "name": "PT Mitra Pack Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PTPS",
+    "name": "PT Pulau Subur Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PTPW",
+    "name": "PT Pratama Widya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "PTRO",
+    "name": "PT Petrosea Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "PTSN",
+    "name": "PT Sat Nusapersada Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "PTSP",
+    "name": "PT Pioneerindo Gourmet International Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "PUDP",
+    "name": "PT Pudjiadi Prestige Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PURA",
+    "name": "PT Putra Rajawali Kencana Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PURI",
+    "name": "PT Puri Global Sukses Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PWON",
+    "name": "PT Pakuwon Jati Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "PYFA",
+    "name": "PT Pyridam Farma Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "PZZA",
+    "name": "PT Sarimelati Kencana Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "RAAM",
+    "name": "PT Tripar Multivision Plus Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "RAJA",
+    "name": "PT Rukun Raharja Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "RALS",
+    "name": "PT Ramayana Lestari Sentosa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "RANC",
+    "name": "PT Supra Boga Lestari Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "RANS",
+    "name": "PT Rans Entertainmen Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "RATU",
+    "name": "PT Raharja Energi Cepu Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "RBMS",
+    "name": "PT Ristia Bintang Mahkotasejati Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "RCCC",
+    "name": "PT Utama Radar Cahaya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "RDTX",
+    "name": "PT Roda Vivatex Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "REAL",
+    "name": "PT Repower Asia Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "RELF",
+    "name": "PT Graha Mitra Asia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "RELI",
+    "name": "PT Reliance Sekuritas Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "RGAS",
+    "name": "PT Kian Santang Muliatama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "RICY",
+    "name": "PT Ricky Putra Globalindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "RIGS",
+    "name": "PT Rig Tenders Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "RISE",
+    "name": "PT Jaya Sukses Makmur Sentosa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "RLCO",
+    "name": "PT Abadi Lestari Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "RMKE",
+    "name": "PT RMK Energy Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "RMKO",
+    "name": "PT Royaltama Mulia Kontraktorindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "ROCK",
+    "name": "PT Rockfields Properti Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "RODA",
+    "name": "PT Pikko Land Development Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "RONY",
+    "name": "PT Aracord Nusantara Group Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "ROTI",
+    "name": "PT Nippon Indosari Corpindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "RSCH",
+    "name": "PT Charlie Hospital Semarang Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "RSGK",
+    "name": "PT Kedoya Adyaraya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "RUIS",
+    "name": "PT Radiant Utama Interinsco Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "RUNS",
+    "name": "PT Global Sukses Solusi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SAFE",
+    "name": "PT Steady Safe Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "SAGE",
+    "name": "PT Saptausaha Gemilangindah Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SAME",
+    "name": "PT Sarana Meditama Metropolitan Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "SAMF",
+    "name": "PT Saraswanti Anugerah Makmur Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "SAPX",
+    "name": "PT Satria Antaran Prima Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "SATU",
+    "name": "PT Kota Satu Properti Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "SBMA",
+    "name": "PT Surya Biru Murni Acetylene Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SCCO",
+    "name": "PT Supreme Cable Manufacturing & Commerce Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "SCMA",
+    "name": "PT Surya Citra Media Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SCNP",
+    "name": "PT Selaras Citra Nusantara Perkasa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SDMU",
+    "name": "PT Sidomulyo Selaras Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SDPC",
+    "name": "PT Millennium Pharmacon International Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SDRA",
+    "name": "PT Bank Woori Saudara Indonesia 1906 Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SEMA",
+    "name": "PT Semacom Integrated Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "SFAN",
+    "name": "PT Surya Fajar Capital Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "SGER",
+    "name": "PT Sumber Global Energy Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "SGRO",
+    "name": "PT Prime Agri Resources Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "SHID",
+    "name": "PT Hotel Sahid Jaya International Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "SHIP",
+    "name": "PT Sillo Maritime Perdana Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "SICO",
+    "name": "PT Sigma Energy Compressindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SIDO",
+    "name": "PT Industri Jamu dan Farmasi Sido Muncul Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "SILO",
+    "name": "PT Siloam International Hospitals Tbk Reg-S",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "SIMP",
+    "name": "PT Salim Ivomas Pratama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "SINI",
+    "name": "PT Singaraja Putra Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "SIPD",
+    "name": "PT Sreeya Sewu Indonesia Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "SKBM",
+    "name": "PT Sekar Bumi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "SKLT",
+    "name": "PT Sekar Laut Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SKRN",
+    "name": "PT Superkrane Mitra Utama",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "SLIS",
+    "name": "PT Gaya Abadi Sempurna Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SMAR",
+    "name": "PT Sinar Mas Agro Resources & Technology Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "SMBR",
+    "name": "PT Semen Baturaja (Persero) Tbk Class B",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SMDM",
+    "name": "PT Suryamas Dutamakmur Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "SMDR",
+    "name": "PT Samudera Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "SMGA",
+    "name": "PT Sumber Mineral Global Abadi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SMGR",
+    "name": "PT Semen Indonesia (Persero) Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "SMIL",
+    "name": "PT Sarana Mitra Luas Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "SMKL",
+    "name": "PT Satyamitra Kemas Lestari Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SMKM",
+    "name": "PT Sumber Mas Konstruksi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SMLE",
+    "name": "PT Sinergi Multi Lestarindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SMMA",
+    "name": "PT Sinar Mas Multiartha Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "SMMT",
+    "name": "PT Golden Eagle Energy Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "SMRA",
+    "name": "PT Summarecon Agung Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "SMSM",
+    "name": "PT Selamat Sempurna Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "SNLK",
+    "name": "PT Sunter Lakeside Hotel Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SOCI",
+    "name": "PT Soechi Lines Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "SOFA",
+    "name": "PT Solusi Environment Asia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SOHO",
+    "name": "PT Soho Global Health Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "SOLA",
+    "name": "PT Xolare Rcr Energy Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SONA",
+    "name": "PT Sona Topas Tourism Industry Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "SOSS",
+    "name": "PT ALSOK Indonesia Services Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "SOTS",
+    "name": "PT Satria Mega Kencana Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "SPMA",
+    "name": "PT Suparma Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SPRE",
+    "name": "PT Soraya Berjaya Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SPTO",
+    "name": "PT Surya Pertiwi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "SQMI",
+    "name": "PT Wilton Makmur Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SRAJ",
+    "name": "PT Sejahteraraya Anugrahjaya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "SRSN",
+    "name": "PT Indo Acidatama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SRTG",
+    "name": "PT Saratoga Investama Sedaya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "SSIA",
+    "name": "PT Surya Semesta Internusa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "SSMS",
+    "name": "PT Sawit Sumbermas Sarana Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "SSTM",
+    "name": "PT Sunson Textile Manufacturer Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "STAA",
+    "name": "PT Sumber Tani Agung Resources Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "STAR",
+    "name": "PT Calculus Global Ventures Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "STRK",
+    "name": "PT Lovina Beach Brewery Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "STTP",
+    "name": "PT Siantar Top Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "SULI",
+    "name": "PT SLJ Global Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SUNI",
+    "name": "PT Sunindo Pratama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "SUPA",
+    "name": "PT Super Bank Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "SURE",
+    "name": "PT Super Energy Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "SURI",
+    "name": "PT Maja Agung Latexindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "SWID",
+    "name": "PT Saraswanti Indoland Development Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "TALF",
+    "name": "PT Tunas Alfin Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "TAMA",
+    "name": "PT Lancartama Sejati Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "TAMU",
+    "name": "PT Pelayaran Tamarin Samudra Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "TAPG",
+    "name": "PT Triputra Agro Persada Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "TARA",
+    "name": "PT Agung Semesta Sejahtera Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "TAXI",
+    "name": "PT Express Transindo Utama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "TBIG",
+    "name": "PT Tower Bersama Infrastructure Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "TBLA",
+    "name": "PT Tunas Baru Lampung Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "TBMS",
+    "name": "PT Tembaga Mulia Semanan Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "TCID",
+    "name": "PT Mandom Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "TCPI",
+    "name": "PT Transcoal Pacific",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "TEBE",
+    "name": "PT Dana Brata Luhur Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "TFAS",
+    "name": "PT Telefast Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "TFCO",
+    "name": "PT Tifico Fiber Indonesia, Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "TGKA",
+    "name": "PT Tigaraksa Satria Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "TGUK",
+    "name": "PT Platinum Wahab Nusantara Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "TIFA",
+    "name": "PT KDB Tifa Finance Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "TINS",
+    "name": "PT TIMAH (Persero) Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "TIRA",
+    "name": "PT Tira Austenite Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "TKIM",
+    "name": "PT Pabrik Kertas Tjiwi Kimia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "TLDN",
+    "name": "PT Teladan Prima Agro Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "TLKM",
+    "name": "PT Telkom Indonesia (Persero) Tbk Class B",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "TMAS",
+    "name": "PT Temas Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "TMPO",
+    "name": "PT Tempo Inti Media Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "TNCA",
+    "name": "PT Trimuda Nuansa Citra Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "TOBA",
+    "name": "PT TBS Energi Utama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "TOOL",
+    "name": "PT Rohartindo Nusantara Luas Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "TOSK",
+    "name": "PT Topindo Solusi Komunika Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "TOTL",
+    "name": "PT Total Bangun Persada Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "TOTO",
+    "name": "PT Surya Toto Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "TOWR",
+    "name": "PT Sarana Menara Nusantara Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "TPIA",
+    "name": "PT Chandra Asri Pacific Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "TPMA",
+    "name": "PT Trans Power Marine Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "TRGU",
+    "name": "PT Cerestar Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "TRIM",
+    "name": "PT Trimegah Sekuritas Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "TRIN",
+    "name": "PT Perintis Triniti Properti Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "TRIS",
+    "name": "PT Trisula International Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "TRJA",
+    "name": "PT Transkon Jaya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "TRON",
+    "name": "PT Teknologi Karya Digital Nusa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "TRST",
+    "name": "PT Trias Sentosa, Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "TRUE",
+    "name": "PT Triniti Dinamik Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "TRUS",
+    "name": "PT Trust Finance Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "TSPC",
+    "name": "PT Tempo Scan Pacific Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "TUGU",
+    "name": "PT Asuransi Tugu Pratama Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "TYRE",
+    "name": "PT King Tire Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "UANG",
+    "name": "PT Pakuan Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "UCID",
+    "name": "PT Uni-Charm Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "UDNG",
+    "name": "PT Agro Bahari Nusantara Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "UFOE",
+    "name": "PT Damai Sejahtera Abadi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "ULTJ",
+    "name": "PT Ultrajaya Milk Industry & Trading Co. Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "UNIC",
+    "name": "PT Unggul Indah Cahaya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "UNIQ",
+    "name": "PT Ulima Nitra Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "UNSP",
+    "name": "PT Bakrie Sumatera Plantations Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "UNTD",
+    "name": "PT Terang Dunia Internusa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "UNTR",
+    "name": "PT United Tractors Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 25
+  },
+  {
+    "symbol": "UNVR",
+    "name": "PT Unilever Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "URBN",
+    "name": "PT Urban Jakarta Propertindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "UVCR",
+    "name": "PT Trimegah Karya Pratama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "VAST",
+    "name": "PT Vastland Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "VERN",
+    "name": "PT Verona Indah Pictures Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "VICI",
+    "name": "PT Victoria Care Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "VICO",
+    "name": "PT Victoria Investama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "VINS",
+    "name": "PT Victoria Insurance Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "VISI",
+    "name": "PT Satu Visi Putra Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "VIVA",
+    "name": "PT Visi Media Asia Tbk Class A",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "VKTR",
+    "name": "PT VKTR Teknologi Mobilitas Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "VOKS",
+    "name": "PT Voksel Electric Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "VRNA",
+    "name": "PT Mizuho Leasing Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "VTNY",
+    "name": "PT Venteny Fortuna International Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "WAPO",
+    "name": "PT Wahana Pronatural Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "WBSA",
+    "name": "PT BSA Logistics Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "WEGE",
+    "name": "PT Wijaya Karya Bangunan Gedung Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "WEHA",
+    "name": "PT WEHA Transportasi Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "WGSH",
+    "name": "PT Wira Global Solusi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "WIDI",
+    "name": "PT Widiant Jaya Krenindo Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "WIFI",
+    "name": "PT Solusi Sinergi Digital Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "WIIM",
+    "name": "PT Wismilak Inti Makmur Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "WINE",
+    "name": "PT Hatten Bali Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "WINR",
+    "name": "PT Winner Nusantara Jaya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "WINS",
+    "name": "PT Wintermar Offshore Marine Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "WIRG",
+    "name": "PT WIR Asia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "WMPP",
+    "name": "PT Widodo Makmur Perkasa Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "WMUU",
+    "name": "PT Widodo Makmur Unggas Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "WOMF",
+    "name": "PT Wahana Ottomitra Multiartha Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 2
+  },
+  {
+    "symbol": "WOOD",
+    "name": "PT Integra Indocabinet Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "WOWS",
+    "name": "PT Ginting Jaya Energi Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "WTON",
+    "name": "PT Wijaya Karya Beton Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "XCID",
+    "name": "DIRE CIPTADANA PROPERTI RITEL INDONESIA",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "XCIS",
+    "name": "Dana Investasi Real Estat Ciptadana Properti Perhotelan Padjajaran",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "XSPI",
+    "name": "Dana Investasi Real Estat Simas Plaza Indonesia",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "YELO",
+    "name": "PT Yelooo Integra Datanet Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "YOII",
+    "name": "PT Asuransi Digital Bersama Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "YPAS",
+    "name": "PT Yanaprima Hastapersada Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "YULE",
+    "name": "PT Yulie Sekuritas Indonesia Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 10
+  },
+  {
+    "symbol": "YUPI",
+    "name": "Pt Yupi Indo Jelly Gum Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "ZATA",
+    "name": "PT Bersama Zatta Jaya Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  },
+  {
+    "symbol": "ZONE",
+    "name": "PT Mega Perintis Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 5
+  },
+  {
+    "symbol": "ZYRX",
+    "name": "PT Zyrexindo Mandiri Buana Tbk",
+    "kind": "stock",
+    "pricescale": 1,
+    "minmov": 1
+  }
+]

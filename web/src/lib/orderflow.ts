@@ -464,7 +464,7 @@ export class Flow {
       this.offs.push(feed(this));
       return;
     }
-    if (!this.venue || this.venue === 'index') {
+    if (!this.venue || this.venue === 'index' || this.venue === 'idx') {
       this.state = { prints: 'none', book: 'none' };
       return;
     }
@@ -612,7 +612,7 @@ interface Entry {
  */
 export function listenPrints(market: string, listener: { print(time: number, price: number, qty: number, buy: boolean): void; state(state: SocketState): void }): () => void {
   const venue = parseMarket(market)?.venue;
-  if (!venue || venue === 'index') return () => {};
+  if (!venue || venue === 'index' || venue === 'idx') return () => {};
   let off: (() => void) | null = null;
   let closed = false;
   void (async () => {

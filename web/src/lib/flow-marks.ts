@@ -8,6 +8,7 @@
  */
 import { createStore } from 'solid-js/store';
 import { api, type FlowMinute } from './api';
+import { parseMarket } from './markets';
 
 /** How often a market's marks are asked for again while a chart shows it. */
 const POLL_MS = 15_000;
@@ -34,6 +35,8 @@ async function read(market: string): Promise<void> {
 
 /** Follow `market`'s marks until the returned function is called. */
 export function watchFlowMarks(market: string): () => void {
+  const venue = parseMarket(market)?.venue;
+  if (!venue || venue === 'index' || venue === 'idx') return () => {};
   const held = watchers.get(market);
   if (held) {
     held.readers += 1;

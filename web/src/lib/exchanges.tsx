@@ -8,7 +8,7 @@ import { Dynamic, For } from 'solid-js/web';
 import type { ExchangeMark } from './exchange-marks';
 import { parseMarket, ratioLegs, venueLabel, type Venue } from './markets';
 
-export type ExchangeId = 'binance' | 'bybit' | 'okx' | 'bitget' | 'hyperliquid' | 'kraken' | 'lighter' | 'index' | 'gate' | 'htx' | 'bitfinex' | 'aster' | 'deribit' | 'coinbase' | 'bitstamp' | 'bingx' | 'blofin';
+export type ExchangeId = 'binance' | 'bybit' | 'okx' | 'bitget' | 'hyperliquid' | 'kraken' | 'lighter' | 'index' | 'idx' | 'gate' | 'htx' | 'bitfinex' | 'aster' | 'deribit' | 'coinbase' | 'bitstamp' | 'bingx' | 'blofin';
 
 interface LogoProps {
   size?: number;
@@ -64,6 +64,7 @@ export const EXCHANGES: Record<ExchangeId, ExchangeDef> = {
   kraken: { id: 'kraken', name: 'Kraken', live: true, Logo: logo('kraken') },
   lighter: { id: 'lighter', name: 'Lighter', live: true, Logo: logo('lighter') },
   index: { id: 'index', name: 'Index', live: true, Logo: logo('index') },
+  idx: { id: 'idx', name: 'IDX', live: true, Logo: logo('idx') },
   gate: { id: 'gate', name: 'Gate', live: true, Logo: logo('gate') },
   htx: { id: 'htx', name: 'HTX', live: true, Logo: logo('htx') },
   bitfinex: { id: 'bitfinex', name: 'Bitfinex', live: true, Logo: logo('bitfinex') },

@@ -265,7 +265,7 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
     if (!f || !both) return;
     const { trades: t, profile } = both;
     setState(f.state.book);
-    if (f.state.book === 'none') return message(ctx, c, w, h, 'An index has no order book.');
+    if (f.state.book === 'none') return message(ctx, c, w, h, f.venue === 'idx' ? 'Order book not available for IDX.' : 'An index has no order book.');
     const tick = f.tick();
     if (!f.book.synced || tick === 0) {
       const venue = f.venue ? exchangeOfVenue(f.venue).name : 'the exchange';

@@ -22,7 +22,7 @@ use axum::body::Bytes;
 use serde::Serialize;
 use serde_json::json;
 use tokio::sync::Mutex;
-use muara_venues::{aster, binance, bingx, bitfinex, blofin, bitget, bitstamp, bybit, coinbase, deribit, gate, htx, hyperliquid, kraken, lighter, okx, Exchange, Product, Venue};
+use muara_venues::{aster, binance, bingx, bitfinex, blofin, bitget, bitstamp, bybit, coinbase, deribit, gate, htx, hyperliquid, idx, kraken, lighter, okx, Exchange, Product, Venue};
 
 const TTL: Duration = Duration::from_secs(30 * 60);
 
@@ -152,6 +152,7 @@ impl Catalog {
                 Some(indices) => indices.products().await,
                 None => Vec::new(),
             }),
+            Exchange::Idx => Ok(idx::products()),
             Exchange::Kraken if venue == Venue::KrakenSpot => {
                 let (list, tickers) = self.pair(kraken::spot_pairs_url(), kraken::spot_tickers_url()).await?;
                 kraken::parse_spot(&list, tickers.as_deref()).map_err(err)

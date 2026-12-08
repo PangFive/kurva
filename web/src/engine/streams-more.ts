@@ -156,6 +156,8 @@ export const lighterResolution = (interval: string): string => INTERVALS['lighte
 export const lighterPoller = (): Poller => new Poller(lighterRead, 3_000);
 /** The server reads its sources every minute or so; a quarter of that is soon enough. */
 export const indexPoller = (): Poller => new Poller(indexRead, 15_000);
+/** Server-side TradingView IDX feed: live bar updates read in batches every 5s. */
+export const idxPoller = (): Poller => new Poller(idxRead, 5_000);
 
 /** A bar as a poll reads it: `[open time, open, high, low, close, volume]`. */
 type Bar = [number, number, number, number, number, number];
@@ -187,6 +189,24 @@ const indexRead: Read = async (keys) => {
   await Promise.all(
     [...byLength].map(async ([interval, symbols]) => {
       const res = await fetch(`/api/index/latest?interval=${interval}&symbols=${symbols.join(',')}`);
+      if (!res.ok) return;
+      for (const [symbol, bars] of Object.entries((await res.json()) as Record<string, Bar[]>)) out.set(`${symbol}|${interval}`, bars);
+    }),
+  );
+  return out;
+};
+
+/** IDX equities & indices from our server's TradingView feed, batched by bar length. */
+const idxRead: Read = async (keys) => {
+  const byLength = new Map<string, string[]>();
+  for (const key of keys) {
+    const [symbol, interval] = key.split('|') as [string, string];
+    byLength.set(interval, [...(byLength.get(interval) ?? []), symbol]);
+  }
+  const out = new Map<string, Bar[]>();
+  await Promise.all(
+    [...byLength].map(async ([interval, symbols]) => {
+      const res = await fetch(`/api/idx/latest?interval=${encodeURIComponent(interval)}&symbols=${encodeURIComponent(symbols.join(','))}`);
       if (!res.ok) return;
       for (const [symbol, bars] of Object.entries((await res.json()) as Record<string, Bar[]>)) out.set(`${symbol}|${interval}`, bars);
     }),

@@ -7,7 +7,7 @@ import '../lib/net-proxy';
 import init, { ChartEngine, LiveFeedEngine, bar_start, fold_candles, indicator_values, profile_spec, study_catalog, symbol_rating, symbol_returns, timeframe_info } from '../wasm/pkg/muara_wasm.js';
 
 import wasmUrl from '../wasm/pkg/muara_wasm_bg.wasm?url';
-import { decimalsOf, MAX_PRICE_DECIMALS } from '../lib/format';
+import { decimalsOf, idxPriceDecimals, MAX_PRICE_DECIMALS } from '../lib/format';
 import { demoHit } from '../lib/demo';
 import { PERP_MARKS, markIndex } from '../lib/mark-order';
 import { parseMarket, ratioLegs, type MarketRef } from '../lib/markets';
@@ -20,6 +20,7 @@ import { followLiquidations } from '../lib/liquidation-feed';
 import { serverTicker } from '../lib/liquidation-venues';
 import { coinOf, oiVenues, OpenInterestFeed } from './open-interest';
 import { StudyFeeds } from './feeds';
+import { filterIdxStudies, isIdxMarket } from './idx-guard';
 import { FrvpFeed } from '../lib/frvp-feed';
 import { StreamHub, type KlineMsg, type SocketState, type StreamListener, type StreamMsg } from './streams';
 import { onWake } from './reach';
@@ -434,7 +435,7 @@ class Slot {
 
   setStudies(value: string): void {
     this.studies = value;
-    this.engine.set_studies(value);
+    this.engine.set_studies(isIdxMarket(this.market) ? filterIdxStudies(value) : value);
     this.metaDirty = true;
     this.syncOpenInterest();
     this.reach();
@@ -624,6 +625,12 @@ class Slot {
   /** Open interest follows the chart's market, bars and the study's venues. */
   private syncOpenInterest(): void {
     const ref = parseMarket(this.market);
+    if (ref?.venue === 'idx' || ref?.venue === 'index') {
+      this.openInterest.stop();
+      this.engine.set_open_interest(EMPTY, EMPTY, EMPTY, EMPTY, EMPTY);
+      this.feeds.follow(this.market, this.timeframe, this.studies);
+      return;
+    }
     // A window's first bar moves as it widens and narrows: open interest keeps
     // to the first bar of the history behind it instead, and is not fetched again.
     const from = Number.isFinite(this.window) ? this.series?.cols.time : this.closed.time;
@@ -660,14 +667,15 @@ class Slot {
    */
   watchLiquidations(markets: string[]): void {
     // The chart's own market decides the server's ticker: a Lighter BTCUSD chart may list no direct venue at all.
-    const symbol = parseMarket(this.market)?.symbol ?? markets.map((m) => parseMarket(m)?.symbol).find(Boolean);
+    const ref = parseMarket(this.market);
+    const symbol = ref?.symbol ?? markets.map((m) => parseMarket(m)?.symbol).find(Boolean);
     const key = `${symbol}|${markets.join()}`;
     if (key === this.liquidationKey) return;
     this.liquidationKey = key;
     for (const off of this.liquidationOff.splice(0)) off();
     this.liquidationMarkets = markets;
     this.engine.clear_liquidations();
-    if (!symbol) return;
+    if (!symbol || ref?.venue === 'idx' || ref?.venue === 'index') return;
     const ticker = serverTicker(symbol);
     // The server's feed carries every exchange it follows; without it, the chart's own sockets.
     let direct = false;
@@ -756,6 +764,20 @@ class Slot {
     this.reached = 0;
     this.market = market;
     this.timeframe = timeframe;
+    // Re-apply studies when switching between crypto and IDX so order-flow-only studies
+    // become inert on IDX and are restored when returning to a crypto market.
+    this.engine.set_studies(isIdxMarket(market) ? filterIdxStudies(this.studies) : this.studies);
+    if (isIdxMarket(market)) {
+      this.openInterest.stop();
+      this.feeds.stop();
+      this.engine.set_open_interest(EMPTY, EMPTY, EMPTY, EMPTY, EMPTY);
+      this.engine.set_book_heatmap(0, EMPTY, '');
+      this.engine.set_liq_heatmap(EMPTY, EMPTY, 1, EMPTY);
+      this.engine.set_gex('');
+      this.engine.set_big_trades(EMPTY);
+      this.engine.set_bubble_bins(EMPTY, 0);
+      this.engine.clear_liquidations();
+    }
     this.bars = bars;
     this.depth = 0;
     this.closed = emptyCols();
@@ -879,7 +901,8 @@ class Slot {
     this.foldedLast = last;
     // A ratio has no exchange's tick to keep to: its decimals come from its own
     // moves. Any other market's are read off its prices (-1).
-    this.engine.set_price_decimals(series.source === 'ratio' ? (series as RatioSeries).decimals() : -1);
+    // IDX trades in whole rupiah; its indices carry two decimals.
+    this.engine.set_price_decimals(series.source === 'ratio' ? (series as RatioSeries).decimals() : isIdxMarket(this.market) ? idxPriceDecimals(this.market) : -1);
     this.extra = this.extra.filter((b) => b.time > last);
     const closed = this.extra.length > 0 ? concatCols([folded, barCols(this.extra)]) : folded;
     // The exchange vouching for a bar the stream already closed changes no bar:

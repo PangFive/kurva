@@ -117,7 +117,11 @@ export function rank(
       else if (p.symbol.startsWith(needle)) score = 70;
       else if (p.base.startsWith(needle)) score = 60;
       else if (p.symbol.includes(needle)) score = 30;
-      else continue;
+      else if (p.name && terms.length > 0) {
+        const nameUpper = p.name.toUpperCase();
+        if (terms.every((t) => nameUpper.includes(t))) score = 20;
+        else continue;
+      } else continue;
     }
     // Turnover is counted in the quote: a BTC/IDR market's runs to trillions
     // of rupiah, so among equals a dollar-quoted market comes first.

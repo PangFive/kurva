@@ -14,7 +14,7 @@ import { createStore, produce } from 'solid-js/store';
 import { api, catalog, errorText, type Alert, type AlertCondition, type AlertLog, type AlertStyle, type Catalog } from './api';
 import { alertTitle, fires, rose } from './alert-rules';
 import { watchDay } from './day-feed';
-import { formatPrice, priceDecimals } from './format';
+import { formatPrice, marketPriceDecimals } from './format';
 import { readJson, writePref } from './prefs';
 import { toast } from './toasts';
 import { activate, addPanel, newPanel, tabsOf } from '../workspace/model';
@@ -58,7 +58,10 @@ export function markLogSeen(): void {
 
 const [products, setProducts] = createSignal<Catalog | null>(null);
 /** Decimals a market's price is written with: the exchange's tick, else the price's own. */
-export const digitsFor = (market: string, price: number): number => products()?.byMarket.get(market)?.priceDecimals ?? priceDecimals(price);
+export const digitsFor = (market: string, price: number): number => {
+  const p = products()?.byMarket.get(market);
+  return marketPriceDecimals(market, price, p?.priceDecimals, p?.class ?? p?.kind);
+};
 export const titleOf = (a: { market: string; condition: AlertCondition; price: number }): string => alertTitle(a, digitsFor(a.market, a.price));
 
 const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('muara-alerts') : null;

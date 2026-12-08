@@ -86,6 +86,16 @@ export async function venueRows(ref: MarketRef, native: string, interval: string
       if (!Array.isArray(body)) throw new Error(body.error || `the index answered ${res.status}`);
       return body;
     }
+    case 'idx': {
+      // Indonesian stocks & indices fetched server-side from TradingView.
+      let url = `/api/idx/candles?symbol=${encodeURIComponent(ref.symbol)}&interval=${encodeURIComponent(interval)}&limit=${limit}`;
+      if (range.start !== undefined) url += `&start=${range.start}`;
+      if (range.end !== undefined) url += `&end=${range.end}`;
+      const res = await fetch(url);
+      const body = (await res.json()) as Row[] | { error?: string };
+      if (!Array.isArray(body)) throw new Error(body.error || `IDX feed answered ${res.status}`);
+      return body;
+    }
     default: {
       // The newer exchanges' loaders are in a file of their own.
       const { loadVenues } = await import('./venue-load');

@@ -428,7 +428,7 @@ pub static STUDIES: [StudyDefinition; 78] = [
     StudyDefinition { kind: StudyKind::Cvd, short: "CVD", group: Group::Cvd, params: &[p("reset", 0, 0, 5), p("view", 0, 0, 1), p("smooth", 0, 0, 1000)] },
     // `side` 0 Auto (right edge, automatically moves left when orderbook heatmap profile is active), 1 Left, 2 Right;
     // `profileType` 0 Volume, 1 Bid/Ask, 2 Delta, 3 Delta + Total;
-    // `style` 0 Solid, 1 Hollow, 2 Line, 3 Combined; `envelope` 0 Off, 1 On; `rowTicks` 0 use `rows`, else fixed tick height;
+    // `style` 0 Solid, 1 Hollow, 2 Line, 3 Combined; `envelope` 0 Off, 1 On; `rowTicks` 0 auto (FRVP Auto grouping in ticks; `rows` kept only for index compat / unknown-tick fallback), else fixed tick height;
     // `source` 0 Footprint (fallback OHLCV), 1 Candles only; `vwap` 0 Off, 1 On; `labels` 0 Off, 1 On; `lineReach` 0 Profile only, 1 Full chart, 2 Off.
     StudyDefinition { kind: StudyKind::VisibleProfile, short: "VPVR", group: Group::Price, params: &[p("rows", 200, 5, 400), p("va", 70, 1, 100), p("width", 14, 5, 90), p("side", 0, 0, 2), p("profileType", 3, 0, 3), p("style", 3, 0, 3), p("envelope", 1, 0, 1), p("rowTicks", 0, 0, 100_000), p("source", 0, 0, 1), p("vwap", 0, 0, 1), p("labels", 0, 0, 1), p("lineReach", 0, 0, 2)] },
     StudyDefinition { kind: StudyKind::Atr, short: "ATR", group: Group::Atr, params: &[p("length", 14, 2, 1000)] },
@@ -669,7 +669,8 @@ impl StudySpec {
             return label;
         }
         if self.kind == StudyKind::VisibleProfile {
-            return format!("{short} {}", self.param(0));
+            let ticks = self.param(7);
+            return if ticks == 0 { format!("{short} Auto") } else { format!("{short} {ticks}t") };
         }
         if self.kind.is_overlay_feed() {
             return short.to_string();
@@ -2520,6 +2521,12 @@ mod tests {
         assert_eq!(format_duration((2 * DAY + 4 * HOUR) as f64), "2d 4h");
         assert_eq!(format_duration((3 * DAY) as f64), "3d");
         assert_eq!(format_duration((6 * HOUR + 59 * 60_000) as f64), "6h");
+    }
+
+    #[test]
+    fn visible_profile_label_uses_row_ticks_auto_or_manual() {
+        assert_eq!(parse_studies("vpvr:200:70:14:0", 12)[0].label(), "VPVR Auto");
+        assert_eq!(parse_studies("vpvr:200:70:14:0:3:3:1:3", 12)[0].label(), "VPVR 3t");
     }
 }
 

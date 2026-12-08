@@ -8,7 +8,7 @@
 import { listing } from './catalog-wire';
 import { parseMarket, type Venue } from './markets';
 
-const SAME: ReadonlySet<Venue> = new Set(['binance-spot', 'binance-perp', 'bybit-spot', 'bybit-perp', 'bitget-spot', 'bitget-perp', 'index']);
+const SAME: ReadonlySet<Venue> = new Set(['binance-spot', 'binance-perp', 'bybit-spot', 'bybit-perp', 'bitget-spot', 'bitget-perp', 'index', 'idx']);
 
 let table: Promise<Map<string, string>> | null = null;
 

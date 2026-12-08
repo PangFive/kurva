@@ -160,3 +160,34 @@ Deno.test('another of a Frost Script sets its first setting that can be otherwis
   const colour = { ...fx, params: [{ name: 'c', default: 255, min: 0, max: 4_294_967_295, step: 1, kind: 'colour' as const }] };
   assertEquals(anotherId(colour, ['fx-x']), null, 'a colour alone tells none apart');
 });
+
+Deno.test('vpvr models Grouping from rowTicks without changing study param indices', () => {
+  const vpvr: StudyDefinition = {
+    kind: 'vpvr',
+    short: 'VPVR',
+    group: 'price',
+    params: [
+      param('rows', 200, 5, 400),
+      param('va', 70, 1, 100),
+      param('width', 14, 5, 90),
+      param('side', 0, 0, 2),
+      param('profileType', 3, 0, 3),
+      param('style', 3, 0, 3),
+      param('envelope', 1, 0, 1),
+      param('rowTicks', 0, 0, 100_000),
+      param('source', 0, 0, 1),
+      param('vwap', 0, 0, 1),
+      param('labels', 0, 0, 1),
+      param('lineReach', 0, 0, 2),
+    ],
+  };
+  const ui = paramUi('vpvr', vpvr.params[7]!);
+  assertEquals(ui.label, 'Grouping');
+  assertEquals(ui.autoManual?.autoOption, 'Automatic (price)');
+  assertEquals(ui.autoManual?.manualOption, 'Manual (ticks)');
+  assertEquals(ui.autoManual?.manualLabel, 'Manual ticks');
+  assertEquals(ui.autoManual?.manualDefault, 100);
+  assertEquals(paramOrder('vpvr', vpvr.params.length), [4, 5, 6, 7, 1, 2, 3, 8, 11, 10, 9]);
+  assertEquals(studyId(vpvr, [200, 70, 14, 0, 3, 3, 1, 0, 0, 0, 0, 0]), 'vpvr:200:70:14:0');
+  assertEquals(studyId(vpvr, [200, 70, 14, 0, 3, 3, 1, 100, 0, 0, 0, 0]), 'vpvr:200:70:14:0:3:3:1:100');
+});

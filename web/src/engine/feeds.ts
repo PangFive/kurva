@@ -5,6 +5,7 @@
  */
 import { coinOf } from './open-interest';
 import { activeGexSources, decodeGexSource, GEX_ASSETS } from '../lib/gex-settings';
+import { parseMarket } from '../lib/markets';
 
 export interface EngineTargets {
   /** `fallback` names the stand-in the server used when the main source had nothing; empty otherwise. */
@@ -141,6 +142,17 @@ export class StudyFeeds {
   ) {}
 
   follow(market: string, timeframe: string, studies: string): void {
+    const venue = parseMarket(market)?.venue;
+    if (venue === 'idx' || venue === 'index') {
+      this.stop();
+      const engine = this.getEngine();
+      if (engine) {
+        engine.set_book_heatmap(0, new Float64Array(0), '');
+        engine.set_liq_heatmap(new Float64Array(0), new Float64Array(0), 1, new Float64Array(0));
+        engine.set_gex('');
+      }
+      return;
+    }
     const tokens = parseStudyTokens(studies);
     const active = tokens.filter(
       (t) => t.kind in KLINE_MAP || t.kind === 'liqheat' || t.kind === 'bookheat' || t.kind === 'gex',

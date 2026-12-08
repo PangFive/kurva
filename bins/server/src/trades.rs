@@ -37,8 +37,8 @@ pub fn stream_urls(venue: Venue) -> &'static [&'static str] {
         Venue::BingxSpot => &["wss://open-api-ws.bingx.com/market"],
         Venue::BingxPerp => &["wss://open-api-swap.bingx.com/swap-market"],
         Venue::BlofinPerp => &["wss://openapi.blofin.com/ws/public"],
-        // An index is worked out here: nothing trades on it.
-        Venue::Index => &[],
+        // An index is worked out here; IDX has no public trade stream.
+        Venue::Index | Venue::Idx => &[],
     }
 }
 
@@ -569,7 +569,7 @@ mod tests {
     #[test]
     fn every_venue_but_the_index_has_somewhere_to_listen() {
         for venue in Venue::ALL {
-            assert_eq!(stream_urls(venue).is_empty(), venue == Venue::Index, "{}", venue.id());
+            assert_eq!(stream_urls(venue).is_empty(), matches!(venue, Venue::Index | Venue::Idx), "{}", venue.id());
         }
     }
 }

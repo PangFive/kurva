@@ -589,6 +589,7 @@ export class StreamHub {
   private extra: Awaited<ReturnType<typeof loadMore>> | null = null;
   private poller: InstanceType<Awaited<ReturnType<typeof loadMore>>['Poller']> | null = null;
   private indexPoller: InstanceType<Awaited<ReturnType<typeof loadMore>>['Poller']> | null = null;
+  private idxPoller: InstanceType<Awaited<ReturnType<typeof loadMore>>['Poller']> | null = null;
 
   subscribe(venue: Venue, spec: StreamSpec, listener: StreamListener): () => void {
     const socket = socketOf(venue, spec);
@@ -618,6 +619,15 @@ export class StreamHub {
       }
       this.indexPoller ??= this.extra.indexPoller();
       return this.indexPoller.add(spec.symbol, spec.interval, listener);
+    }
+    // IDX bars come from our server's shared TradingView websocket; no trades/orderbook/liquidations.
+    if (venue === 'idx' && this.extra) {
+      if (spec.kind !== 'kline') {
+        listener.state('stalled', false);
+        return () => {};
+      }
+      this.idxPoller ??= this.extra.idxPoller();
+      return this.idxPoller.add(spec.symbol, spec.interval, listener);
     }
     let conn = this.connections.get(socket);
     if (!conn) {

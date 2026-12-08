@@ -2,6 +2,7 @@ mod catalog;
 mod feeds;
 mod dns;
 mod gex;
+mod idx;
 mod liquidations;
 mod logos;
 
@@ -111,6 +112,7 @@ struct AppState {
     logos: Arc<logos::Logos>,
     gex: Arc<GexStore>,
     feeds: Arc<FeedClient>,
+    idx: Arc<idx::IdxFeed>,
     store_path: PathBuf,
     store: Arc<Mutex<StoreData>>,
 }
@@ -182,6 +184,7 @@ async fn main() -> anyhow::Result<()> {
     let logos = Arc::new(logos::Logos::new(http.clone(), cli.data_dir.clone()));
     let gex = Arc::new(GexStore::new(http.clone()));
     let feeds = Arc::new(FeedClient::new(http.clone()));
+    let idx = idx::IdxFeed::start(Arc::clone(&doh));
 
     let store_path = cli.data_dir.join("muara-store.json");
     let legacy_store = cli.data_dir.join("tradoor-store.json");
@@ -202,6 +205,7 @@ async fn main() -> anyhow::Result<()> {
         logos,
         gex,
         feeds,
+        idx,
         store_path,
         store,
     };
@@ -264,6 +268,9 @@ async fn main() -> anyhow::Result<()> {
         .route("/footprint/markets", get(|| async { Json(json!({ "markets": [], "keptDays": 0 })) }))
         .route("/index/latest", get(|| async { Json(json!({ "indices": [] })) }))
         .route("/index/candles", get(|| async { Json(json!({ "candles": [] })) }))
+        .route("/idx/candles", get(idx::candles))
+        .route("/idx/latest", get(idx::latest))
+        .route("/idx/quote", get(idx::quote))
         .route("/relay/rest", get(relay_rest))
         .route("/relay/ws", get(relay_ws))
         .with_state(state.clone());

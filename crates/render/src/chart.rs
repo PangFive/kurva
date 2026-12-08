@@ -4261,7 +4261,7 @@ impl Chart {
                 taker_buy,
             });
         }
-        let tick = self.effective_book_tick();
+        let tick = tpo::infer_tick(&self.candles, self.precision());
         crate::visible_profile::compute(&bars, &self.footprint, tick, opts)
     }
 
@@ -4620,28 +4620,15 @@ impl Chart {
 
         let style = &shape.style;
         let tick = tpo::infer_tick(&self.candles, self.precision());
-        let mid = 0.5 * (p_min0 + p_max0);
-        let mut row = match style.vp_grouping.unwrap_or_default() {
-            drawings::VpGrouping::Manual => tick.max(style.vp_manual_ticks.unwrap_or(100) as f64 * tick),
-            drawings::VpGrouping::Auto => {
-                // Match the orderbook heatmap's price-scaled finer bar grid (~2 bps of price),
-                // falling back to `vp_nice_step` if tick is ultra-tiny, and ensuring tight ranges get >=24 rows.
-                let want = mid * 0.0002;
-                let grid_row = tick * f64::from(crate::heatmap::auto_ticks(tick, mid));
-                let price_row = if grid_row >= want * 0.99 { grid_row } else { vp_nice_step(want, tick) }.max(tick);
-                let tight_row = vp_nice_step((p_max0 - p_min0) / 24.0, tick);
-                price_row.min(tight_row).max(tick)
+        let row = match style.vp_grouping.unwrap_or_default() {
+            drawings::VpGrouping::Manual => {
+                let raw = tick.max(style.vp_manual_ticks.unwrap_or(100) as f64 * tick);
+                crate::visible_profile::clamp_row_size(raw, tick, p_min0, p_max0, MAX_VP_ROWS)
             }
+            drawings::VpGrouping::Auto => crate::visible_profile::auto_row_size(tick, p_min0, p_max0, MAX_VP_ROWS),
         };
         if !(row.is_finite() && row > 0.0) {
             return None;
-        }
-        let min_row = (p_max0 - p_min0) / (MAX_VP_ROWS - 1) as f64;
-        if row < min_row {
-            row = vp_nice_step(min_row, tick).max(min_row);
-        }
-        while ((p_max0 / row).floor() as i64 - (p_min0 / row).floor() as i64 + 1) as usize > MAX_VP_ROWS {
-            row *= 1.05;
         }
 
         let r0 = (p_min0 / row).floor() as i64;
@@ -6001,25 +5988,6 @@ fn candle_widths(bar_spacing: f64, dpr: f32) -> (f32, f32) {
 /// The most rows a fixed-range volume profile is cut into, however fine its rows are set.
 const MAX_VP_ROWS: usize = 2_000;
 
-/// Muara's row for a profile fitted to a range: `raw` rounded to 1, 2, 5 or 10
-/// times a power of ten ticks, and never under one tick.
-fn vp_nice_step(raw: f64, tick: f64) -> f64 {
-    let t = if tick > 0.0 { tick } else { 0.1 };
-    let ratio = (raw / t).max(1.0);
-    let pow = 10f64.powf(ratio.log10().floor());
-    let norm = ratio / pow;
-    let mult = if norm <= 1.5 {
-        1.0
-    } else if norm <= 3.5 {
-        2.0
-    } else if norm <= 7.5 {
-        5.0
-    } else {
-        10.0
-    };
-    t.max(mult * pow * t)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6233,9 +6201,9 @@ mod tests {
         c.set_hidden("ribbon,ema200,volume,liquidations");
         c.set_studies("vpvr:10:70:30:0");
         let study = c.studies[0].clone();
-        assert_eq!(study.label, "VPVR 10");
+        assert_eq!(study.label, "VPVR Auto");
         let profile = c.visible_profile(&study).expect("bars on screen");
-        assert_eq!(profile.total.len(), 10);
+        assert!(!profile.total.is_empty());
         let (from, to) = c.time.visible();
         let shown: f64 = (from.ceil() as usize..=(to.floor() as usize).min(c.total_bars() - 1)).filter_map(|i| c.bar(i)).map(|b| b.volume).sum();
         assert!((profile.total.iter().sum::<f64>() - shown).abs() < 1e-6, "every bar on screen and none other");
@@ -6324,7 +6292,7 @@ mod tests {
 
     #[test]
     fn frvp_auto_uses_price_scaled_finer_bars_like_book_heatmap() {
-        // SOL-like price (~$61, tick $0.01, range ~$3.50): Auto should pick $0.02 fine bars (~175 rows), not chunky ~$0.05/$0.10 rows.
+        // SOL-like price (~$61.5, tick $0.01, range ~$3.05): Auto (~0.045% of mid) should pick $0.03 fine bars (~102 rows), not chunky ~$0.05/$0.10 rows.
         let mut c = Chart::new(ChartTimeframe::M5);
         c.resize(1000.0, 600.0, 1.0);
         let mut bars = Vec::with_capacity(60);
@@ -6347,13 +6315,13 @@ mod tests {
         let a = Anchor { time: (base_t + 5 * 300_000) as f64, price: 60.0 };
         let b = Anchor { time: (base_t + 55 * 300_000) as f64, price: 63.0 };
         let auto_shape = DrawingShape::new(Some(10), DrawingKind::VolumeProfile, vec![a, b]);
-        let mut manual_2t = DrawingShape::new(Some(11), DrawingKind::VolumeProfile, vec![a, b]);
-        manual_2t.style = DrawingStyle::from_pairs([("vpGrouping", "manual"), ("vpTicks", "2")]);
-        c.set_drawings(vec![auto_shape, manual_2t]);
+        let mut manual_3t = DrawingShape::new(Some(11), DrawingKind::VolumeProfile, vec![a, b]);
+        manual_3t.style = DrawingStyle::from_pairs([("vpGrouping", "manual"), ("vpTicks", "3")]);
+        c.set_drawings(vec![auto_shape, manual_3t]);
         let auto_vp = c.place(&c.drawings[0], false).unwrap().vprofile.unwrap();
         let ref_vp = c.place(&c.drawings[1], false).unwrap().vprofile.unwrap();
-        assert_eq!(auto_vp.rows.len(), ref_vp.rows.len(), "Auto on SOL (~$61, tick $0.01) must match 2-tick ($0.02) finer grid");
-        assert!(auto_vp.rows.len() >= 120, "expected fine bars (~150+), got {}", auto_vp.rows.len());
+        assert_eq!(auto_vp.rows.len(), ref_vp.rows.len(), "Auto on SOL (~$61.5, tick $0.01) must match 3-tick ($0.03) grid");
+        assert!(auto_vp.rows.len() >= 90, "expected fine bars (~102), got {}", auto_vp.rows.len());
     }
 
     #[test]
@@ -7692,7 +7660,14 @@ mod tests {
         let fine = c.place(&ticks, false).unwrap().vprofile.unwrap();
         assert!(fine.rows.len() > vp.rows.len(), "a row a tick is finer than the fitted rows: {} vs {}", fine.rows.len(), vp.rows.len());
         assert!((fine.vah_price - fine.val_price) > 0.0 && fine.rows.iter().filter(|r| r.is_poc).count() == 1);
-        assert_eq!((vp_nice_step(66.4, 0.1), vp_nice_step(0.01, 0.1), vp_nice_step(18.0, 1.0)), (50.0, 0.1, 20.0));
+        assert_eq!(
+            (
+                crate::visible_profile::vp_nice_step(66.4, 0.1),
+                crate::visible_profile::vp_nice_step(0.01, 0.1),
+                crate::visible_profile::vp_nice_step(18.0, 1.0)
+            ),
+            (50.0, 0.1, 20.0)
+        );
         assert!(vp.val_price <= vp.poc_price && vp.poc_price <= vp.vah_price);
         assert!(vp.total_vol > 0.0 && vp.vwap_pts.len() >= 2);
     }

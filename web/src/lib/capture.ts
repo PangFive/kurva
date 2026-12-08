@@ -1,12 +1,13 @@
 /**
- * A picture of a chart, copied to the clipboard in one press.
+ * A picture of a chart, saved as a PNG and copied to the clipboard in one press.
  *
  * The engine draws the chart again into canvases of its own, so the picture is
- * as large as asked for however small the panel is — 4K across by default. The
- * clipboard item is made while the click is still in hand, because Safari only
- * allows a write that starts in the gesture, and it takes the promise of the
- * picture rather than the picture itself. Where a browser will not write an
- * image at all, the file is offered instead.
+ * as large as asked for however small the panel is — 4K across by default. Every
+ * press downloads the PNG file once the picture resolves. When the browser allows
+ * image clipboard writes (and `save` is not set to skip the clipboard), the
+ * clipboard item is also started while the click is still in hand, because
+ * Safari only allows a write that starts in the gesture, and it takes the
+ * promise of the picture rather than the picture itself.
  */
 import { call } from '../engine/client';
 import { errorText } from './api';
@@ -26,6 +27,8 @@ function keep(blob: Blob, name: string): void {
 
 const canWrite = (): boolean => typeof ClipboardItem === 'function' && typeof navigator.clipboard?.write === 'function';
 
+const pngName = (name: string): string => (name.toLowerCase().endsWith('.png') ? name : `${name}.png`);
+
 /** What a picture says it is of, top left: see capture-title. */
 export interface CaptureTitle {
   symbol: string;
@@ -42,19 +45,38 @@ export interface CaptureTitle {
 }
 
 /**
- * Copy the chart in `slot`; `save` writes the file instead, as does a browser
- * that refuses the clipboard. `name` is what the file is called.
+ * Save the chart in `slot` as a PNG called `name`, and also copy it to the
+ * clipboard when the browser allows unless `save` requests file-only.
  */
 export function captureChart(slot: string, name: string, title: CaptureTitle, save = false): void {
+  const fileName = pngName(name);
   const picture = Promise.all([call('capture', { id: slot, wide: CAPTURE_WIDE, mark: false }), import('./capture-title')]).then(([shot, { titled }]) => titled(shot, title));
   const failed = (e: unknown) => toast({ tone: 'warn', title: 'Picture not taken', body: errorText(e) });
-  if (save || !canWrite()) {
-    picture.then((blob) => keep(blob, name), failed);
-    return;
+  let copied: Promise<boolean> = Promise.resolve(false);
+  if (!save && canWrite()) {
+    try {
+      copied = navigator.clipboard.write([new ClipboardItem({ 'image/png': picture })]).then(
+        () => true,
+        () => false,
+      );
+    } catch {
+      copied = Promise.resolve(false);
+    }
   }
-  navigator.clipboard.write([new ClipboardItem({ 'image/png': picture })]).then(
-    () => toast({ tone: 'info', title: 'Chart copied', body: 'Paste it anywhere; hold shift to save the file instead.' }, 4_000),
-    // A browser that would not take it still gives the file.
-    () => picture.then((blob) => keep(blob, name), failed),
+  picture.then(
+    (blob) => {
+      keep(blob, fileName);
+      copied.then((ok) =>
+        toast(
+          {
+            tone: 'info',
+            title: 'Chart saved',
+            body: ok ? 'Saved as PNG and copied to the clipboard.' : 'Saved as PNG.',
+          },
+          4_000,
+        ),
+      );
+    },
+    failed,
   );
 }

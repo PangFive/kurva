@@ -307,7 +307,7 @@ export function DrawingSettings(props: {
             <Show
               when={str('vpGrouping', 'auto') === 'manual'}
               fallback={
-                <p class="dnote">{tl('Auto sizes rows by price (~0.02% per bar) for finer bars across BTC and altcoins.')}</p>
+                <p class="dnote">{tl('Sizes rows by price: about 0.045% of price per row (200 ticks on BTC near 46k, 3 ticks on SOL near 61).')}</p>
               }
             >
               <Row label="Manual ticks">

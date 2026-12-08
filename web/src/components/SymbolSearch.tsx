@@ -6,7 +6,7 @@
 import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js';
 import { call } from '../engine/client';
 import { catalog, errorText, type Product } from '../lib/api';
-import { formatPct, formatPrice, formatTurnover, priceDecimals } from '../lib/format';
+import { formatPct, formatPrice, formatTurnover, marketPriceDecimals, priceDecimals } from '../lib/format';
 import { ExchangeLogo, exchangeOfVenue, LIVE_EXCHANGES, type ExchangeId } from '../lib/exchanges';
 import { isChartMarket, isMarket, ratioOf, symbolOf, venueLabel } from '../lib/markets';
 import { CATEGORIES, inCategory, popularity, rank, type Category, type Kind, type Sort } from '../lib/symbol-rank';
@@ -330,9 +330,9 @@ export function SymbolSearch(props: {
                           <span class="venue-name">{exchangeOfVenue(p.venue).name}</span>
                         </span>
                         <span class="badge" classList={{ bull: p.kind === 'perp' }}>
-                          {p.kind.toUpperCase()}
+                          {(p.class ?? p.kind).toUpperCase()}
                         </span>
-                        <span class="col num muted">{formatPrice(p.lastPrice, p.priceDecimals ?? priceDecimals(p.lastPrice))}</span>
+                        <span class="col num muted">{formatPrice(p.lastPrice, marketPriceDecimals(p.market, p.lastPrice, p.priceDecimals, p.class ?? p.kind))}</span>
                         <span class="col s num" classList={{ bull: (p.changePct ?? 0) > 0, bear: (p.changePct ?? 0) < 0 }}>
                           {formatPct(p.changePct)}
                         </span>

@@ -22,6 +22,7 @@ mod flow;
 mod footprint;
 mod footprint_history;
 mod footprint_lighter;
+mod idx;
 mod import;
 mod indices;
 mod journal;
@@ -201,6 +202,7 @@ async fn main() -> anyhow::Result<()> {
             let telegram = if token.is_empty() { None } else { Some(telegram::Telegram::start(pool.clone(), token, &doh, sessions.clone())?) };
             let catalog = Arc::new(catalog::Catalog::new(cli.binance_spot_rest.clone(), &doh)?);
             let indices = indices::Indices::start(pool.clone(), &doh)?;
+            let idx = idx::IdxFeed::start(doh.clone());
             catalog.list_indices(indices.clone());
             catalog.keep_fresh();
             let econ = econ::Calendar::start(&doh)?;
@@ -228,6 +230,7 @@ async fn main() -> anyhow::Result<()> {
                 relay: relay::Relay::new(doh)?,
                 limits: Arc::new(limits::Limits::default()),
                 indices,
+                idx,
                 training,
                 sessions,
                 announcements,

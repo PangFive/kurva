@@ -145,6 +145,9 @@ export const TOOL_KEYS: Record<string, string> = {
 export const [mobile, setMobile] = createSignal(false);
 /** Whether that menu is open. */
 export const [mobileMenu, setMobileMenu] = createSignal(false);
+/** Phone view mode: one chart full screen ('single') or the workspace's split tree ('layout'). */
+export type MobileView = 'single' | 'layout';
+export const [mobileView, setMobileView] = createSignal<MobileView>('single');
 /** Whether the trading journal covers the workspace. */
 export const [journalOpen, setJournalOpen] = createSignal(false);
 /** The training view over the workspace, and the id its chart goes by. */

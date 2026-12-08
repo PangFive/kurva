@@ -365,6 +365,14 @@ export interface ParamUi {
   order?: readonly number[];
   /** A band: on with this multiple, off at 0. */
   band?: number;
+  /** 0 = automatic, > 0 = manual: renders a mode select plus a conditional number input when > 0. */
+  autoManual?: {
+    autoOption: string;
+    manualOption: string;
+    manualLabel: string;
+    manualDefault: number;
+    autoHint?: string;
+  };
   /** One checkbox per bit, with these names. */
   bits?: readonly string[];
   /** A box to tick: 1 on, 0 off. */
@@ -391,8 +399,16 @@ const PARAMS: Record<string, Record<string, ParamUi>> = {
     profileType: { label: 'Profile type', options: ['Volume', 'Bid / Ask', 'Delta', 'Delta + Total volume'] },
     style: { label: 'Visual style', options: ['Solid', 'Hollow', 'Line', 'Combined'] },
     envelope: { label: 'Smooth envelope', toggle: true, hint: 'Draws a smooth contour outline along the outer profile edge' },
-    rows: { label: 'Rows (when row ticks = 0)' },
-    rowTicks: { label: 'Row height (ticks, 0 = auto)', hint: 'Fixed row size in exchange ticks; 0 fits the configured row count to the visible range' },
+    rowTicks: {
+      label: 'Grouping',
+      autoManual: {
+        autoOption: 'Automatic (price)',
+        manualOption: 'Manual (ticks)',
+        manualLabel: 'Manual ticks',
+        manualDefault: 100,
+        autoHint: 'Sizes rows by price: about 0.045% of price per row (200 ticks on BTC near 46k, 3 ticks on SOL near 61).',
+      },
+    },
     va: { label: 'Value area, %' },
     width: { label: 'Width, % of pane' },
     side: { label: 'Side', options: ['Auto', 'Left', 'Right'], hint: 'Auto anchors to the right and moves to the left automatically when the orderbook heatmap profile is active' },
@@ -555,7 +571,7 @@ const PARAMS: Record<string, Record<string, ParamUi>> = {
 /** The order a study's inputs are asked for in, where not their own. */
 const PARAM_ORDER: Record<string, readonly number[]> = {
   vwap: [7, 0, 4, 5, 6, 1, 2, 3, 8, 9],
-  vpvr: [4, 5, 6, 0, 7, 1, 2, 3, 8, 11, 10, 9],
+  vpvr: [4, 5, 6, 7, 1, 2, 3, 8, 11, 10, 9],
   bookheat: [8, 9, 0, 1, 2, 6, 10, 7, 3, 16, 17, 11, 15, 12, 13, 14, 4, 5],
 };
 export const paramOrder = (kind: string, count: number): readonly number[] => PARAM_ORDER[kind]?.filter((i) => i < count) ?? [...Array(count).keys()];

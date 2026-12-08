@@ -9,6 +9,7 @@
  * a while (the connection lost, the computer asleep), the feed fills the hole
  * once it is back.
  */
+import { parseMarket } from './markets';
 import { listenPrints } from './orderflow';
 
 /** A row as the large-trade feed sends it. */
@@ -90,6 +91,10 @@ function flatten(rows: Iterable<OrderRow>, min: number): Float64Array {
 
 /** Watches `market`'s big trades: the feed's from `span` before now, then every live fill as it comes. */
 export function watchBigTrades(market: string, hands: BigTradesHands, options: BigTradesOptions): BigTradesWatch {
+  const venue = parseMarket(market)?.venue;
+  if (!venue || venue === 'index' || venue === 'idx') {
+    return { setSpan() {}, stop() {} };
+  }
   let alive = true;
   const isAlive = () => alive;
   const opened = Date.now();

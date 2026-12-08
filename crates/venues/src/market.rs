@@ -24,6 +24,9 @@ pub enum Exchange {
     /// capitalisation and its parts, and indices such as the VIX — rather
     /// than markets anyone trades.
     Index,
+    /// Indonesia Stock Exchange (BEI/IDX) equities and indices, sourced from
+    /// TradingView's server-side feed.
+    Idx,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -71,10 +74,11 @@ pub enum Venue {
     BingxPerp,
     BlofinPerp,
     Index,
+    Idx,
 }
 
 impl Venue {
-    pub const ALL: [Venue; 28] = [
+    pub const ALL: [Venue; 29] = [
         Self::BinanceSpot,
         Self::BinancePerp,
         Self::BybitSpot,
@@ -103,6 +107,7 @@ impl Venue {
         Self::BingxPerp,
         Self::BlofinPerp,
         Self::Index,
+        Self::Idx,
     ];
 
     pub fn id(self) -> &'static str {
@@ -135,6 +140,7 @@ impl Venue {
             Self::BingxPerp => "bingx-perp",
             Self::BlofinPerp => "blofin-perp",
             Self::Index => "index",
+            Self::Idx => "idx",
         }
     }
 
@@ -168,6 +174,7 @@ impl Venue {
             Self::BingxPerp => "BingX Perp",
             Self::BlofinPerp => "BloFin Perp",
             Self::Index => "Index",
+            Self::Idx => "IDX",
         }
     }
 
@@ -190,13 +197,14 @@ impl Venue {
             Self::BingxSpot | Self::BingxPerp => Exchange::Bingx,
             Self::BlofinPerp => Exchange::Blofin,
             Self::Index => Exchange::Index,
+            Self::Idx => Exchange::Idx,
         }
     }
 
     pub fn kind(self) -> Kind {
         match self {
-            // An index is no perpetual: nothing is funded or liquidated on it.
-            Self::BinanceSpot | Self::BybitSpot | Self::OkxSpot | Self::BitgetSpot | Self::KrakenSpot | Self::GateSpot | Self::AsterSpot | Self::HtxSpot | Self::BitfinexSpot | Self::CoinbaseSpot | Self::BitstampSpot | Self::BingxSpot | Self::Index => Kind::Spot,
+            // An index or equity venue is no perpetual: nothing is funded or liquidated on it.
+            Self::BinanceSpot | Self::BybitSpot | Self::OkxSpot | Self::BitgetSpot | Self::KrakenSpot | Self::GateSpot | Self::AsterSpot | Self::HtxSpot | Self::BitfinexSpot | Self::CoinbaseSpot | Self::BitstampSpot | Self::BingxSpot | Self::Index | Self::Idx => Kind::Spot,
             _ => Kind::Perp,
         }
     }
@@ -256,6 +264,9 @@ mod tests {
         assert!(MarketRef::parse("binance-perp:btcusdt").is_none());
         assert_eq!(MarketRef::parse("kraken-spot:BTCUSD").unwrap().venue, Venue::KrakenSpot);
         assert_eq!(MarketRef::parse("index:TOTAL2").map(|m| m.dir()), Some("index/TOTAL2".to_string()));
+        assert_eq!(MarketRef::parse("idx:BBCA").map(|m| (m.venue, m.symbol.clone(), m.venue.exchange(), m.venue.kind(), m.dir())), Some((Venue::Idx, "BBCA".to_string(), Exchange::Idx, Kind::Spot, "idx/BBCA".to_string())));
+        assert_eq!(MarketRef::parse("idx:COMPOSITE").map(|m| m.to_string()), Some("idx:COMPOSITE".to_string()));
+        assert_eq!(MarketRef::parse("idx:IDXSMC_COM").map(|m| m.symbol), Some("IDXSMC_COM".to_string()));
         assert!(MarketRef::parse("kucoin-spot:BTCUSDT").is_none());
         assert_eq!(MarketRef::parse("gate-perp:BTCUSDT").map(|m| (m.venue.exchange(), m.venue.kind())), Some((Exchange::Gate, Kind::Perp)));
         assert_eq!(MarketRef::parse("coinbase-spot:BTCUSD").map(|m| m.venue.kind()), Some(Kind::Spot));

@@ -191,6 +191,107 @@ impl VisibleProfile {
 /// Hard safety cap on row count when `row_ticks` is very fine on a wide viewport.
 const MAX_TICK_ROWS: usize = 600;
 
+/// Muara's row for a profile fitted to a range: `raw` rounded to 1, 2, 5 or 10
+/// times a power of ten ticks, and never under one tick.
+pub(crate) fn vp_nice_step(raw: f64, tick: f64) -> f64 {
+    let t = if tick > 0.0 { tick } else { 0.1 };
+    let ratio = (raw / t).max(1.0);
+    let pow = 10f64.powf(ratio.log10().floor());
+    let norm = ratio / pow;
+    let mult = if norm <= 1.5 {
+        1.0
+    } else if norm <= 3.5 {
+        2.0
+    } else if norm <= 7.5 {
+        5.0
+    } else {
+        10.0
+    };
+    t.max(mult * pow * t)
+}
+
+/// Number of aligned price bins of width `step` covering `[low, high]`, using the
+/// same `+ 1e-9` boundary epsilon as [`compute`].
+fn aligned_row_count(low: f64, high: f64, step: f64) -> usize {
+    let r0 = (low / step + 1e-9).floor();
+    let r1 = (high / step + 1e-9).floor();
+    let count = r1 - r0 + 1.0;
+    if !count.is_finite() || count >= usize::MAX as f64 {
+        usize::MAX
+    } else if count <= 1.0 {
+        1
+    } else {
+        count as usize
+    }
+}
+
+/// Clamp a candidate row step so `[low, high]` never exceeds `max_rows` aligned bins.
+/// When the step must grow, chooses the smallest tick-aligned step on the
+/// `1, 2, 5 × 10^n` ticks ladder that yields at most `max_rows` rows.
+pub(crate) fn clamp_row_size(row: f64, tick: f64, low: f64, high: f64, max_rows: usize) -> f64 {
+    if !(row.is_finite() && row > 0.0) {
+        return row;
+    }
+    if !(high > low && low.is_finite() && high.is_finite()) {
+        return row;
+    }
+    let max_rows = max_rows.max(2);
+    if aligned_row_count(low, high, row) <= max_rows {
+        return row;
+    }
+    let t = if tick.is_finite() && tick > 0.0 { tick } else { 0.1 };
+    let min_ticks = (row / t).max((high - low) / (max_rows as f64 * t)).max(1.0);
+    let mut exp = if min_ticks.is_finite() && min_ticks > 0.0 {
+        (min_ticks.log10().floor() as i32 - 1).max(0)
+    } else {
+        0
+    };
+    const LADDER: [f64; 3] = [1.0, 2.0, 5.0];
+    let mut last_valid = row;
+    for _ in 0..320 {
+        let pow10 = 10f64.powi(exp);
+        if !pow10.is_finite() {
+            break;
+        }
+        for &mult in &LADDER {
+            let candidate = mult * pow10 * t;
+            if !candidate.is_finite() || candidate <= 0.0 {
+                return last_valid;
+            }
+            last_valid = candidate;
+            if candidate >= row && aligned_row_count(low, high, candidate) <= max_rows {
+                return candidate;
+            }
+        }
+        exp += 1;
+    }
+    last_valid
+}
+
+/// Target price fraction per auto profile row: about 0.045% of mid-price
+/// (200 ticks on BTC near 46k, 3 ticks on SOL near 61).
+const AUTO_ROW_PRICE_FRACTION: f64 = 0.00045;
+
+/// Automatic row size in ticks for `[low, high]` at exchange `tick`, targeting
+/// ~0.045% of mid-price per row (whole ticks below 10 ticks, nice 1/2/5/10 × 10^n
+/// ticks from 10 ticks up, tighter for narrow ranges, clamped to at most `max_rows` rows).
+pub fn auto_row_size(tick: f64, low: f64, high: f64, max_rows: usize) -> f64 {
+    if !(tick > 0.0 && tick.is_finite() && high > low && low.is_finite() && high.is_finite()) {
+        return 0.0;
+    }
+    let mid = 0.5 * (low + high);
+    let ticks = mid * AUTO_ROW_PRICE_FRACTION / tick;
+    let price_row = if ticks < 10.0 {
+        ticks.round().max(1.0) * tick
+    } else {
+        vp_nice_step(ticks * tick, tick)
+    }
+    .max(tick);
+    let tight_row = vp_nice_step((high - low) / 24.0, tick);
+    let row = price_row.min(tight_row).max(tick);
+    clamp_row_size(row, tick, low, high, max_rows)
+}
+
 /// Compute the Visible Range Volume Profile across `bars`, using `footprint`
 /// bars where timestamps match and `opts.use_footprint` is enabled.
 pub fn compute(bars: &[BarInput], footprint_bars: &[footprint::Bar], tick: f64, opts: Options) -> Option<VisibleProfile> {
@@ -218,6 +319,11 @@ pub fn compute(bars: &[BarInput], footprint_bars: &[footprint::Bar], tick: f64, 
         let b = (low / s + 1e-9).floor() * s;
         let n = (((high - b) / s + 1e-9).floor() as usize + 1).clamp(1, MAX_TICK_ROWS);
         (b, s, n)
+    } else if tick > 0.0 && tick.is_finite() {
+        let s = auto_row_size(tick, low, high, MAX_TICK_ROWS);
+        let r0 = (low / s + 1e-9).floor() as i64;
+        let n = ((high / s + 1e-9).floor() as i64 - r0 + 1).clamp(1, MAX_TICK_ROWS as i64) as usize;
+        (r0 as f64 * s, s, n)
     } else {
         let n = opts.rows.max(1);
         (low, (high - low) / n as f64, n)
@@ -229,7 +335,7 @@ pub fn compute(bars: &[BarInput], footprint_bars: &[footprint::Bar], tick: f64, 
 
     let mut up = vec![0.0; rows];
     let mut down = vec![0.0; rows];
-    let row_of = |price: f64| (((price - base) / step).floor().max(0.0) as usize).min(rows - 1);
+    let row_of = |price: f64| (((price - base) / step + 1e-6).floor().max(0.0) as usize).min(rows - 1);
 
     let mut used_footprint = false;
     let mut vwap = Vec::with_capacity(bars.len());
@@ -665,5 +771,189 @@ mod tests {
         assert!(f.texts.iter().any(|t| t.text == "POC"));
         assert!(f.texts.iter().any(|t| t.text == "VAH"));
         assert!(f.texts.iter().any(|t| t.text == "VAL"));
+    }
+
+    #[test]
+    fn auto_row_size_matches_compute_and_is_whole_number_of_ticks() {
+        let bars = vec![
+            bar(0, 1_000, 60.2, 61.5, 60.0, 61.0, 100.0, Some(60.0)),
+            bar(1, 2_000, 61.0, 62.0, 60.8, 61.8, 120.0, Some(50.0)),
+        ];
+        let tick = 0.01;
+        // Pass a small `rows` value alongside `row_ticks = 0` to verify `opts.rows` is ignored.
+        let opts = Options { rows: 10, row_ticks: 0, ..Options::from_params(&[]) };
+        let p = compute(&bars, &[], tick, opts).expect("profile");
+        let expected = auto_row_size(tick, 60.0, 62.0, MAX_TICK_ROWS);
+        assert!((p.step - expected).abs() < 1e-12, "compute step {} != auto_row_size {}", p.step, expected);
+        let ticks = p.step / tick;
+        assert!((ticks - ticks.round()).abs() < 1e-9 && ticks.round() >= 1.0, "step {} must be a whole number of ticks ({})", p.step, tick);
+        let r0 = (60.0 / p.step + 1e-9).floor() as i64;
+        let expected_rows = ((62.0 / p.step + 1e-9).floor() as i64 - r0 + 1) as usize;
+        assert!((p.low - r0 as f64 * p.step).abs() < 1e-12);
+        assert_eq!(p.total.len(), expected_rows);
+    }
+
+    #[test]
+    fn auto_step_does_not_jump_when_visible_price_range_widens() {
+        let tick = 0.01;
+        let opts = Options { rows: 20, row_ticks: 0, ..Options::from_params(&[]) };
+        let narrow = vec![
+            bar(0, 1_000, 60.2, 61.4, 60.0, 61.0, 100.0, None),
+            bar(1, 2_000, 61.0, 62.0, 60.8, 61.7, 100.0, None),
+        ];
+        let wide = vec![
+            bar(0, 1_000, 59.0, 61.4, 58.0, 61.0, 100.0, None),
+            bar(1, 2_000, 61.0, 64.0, 60.8, 63.2, 100.0, None),
+        ];
+        let p_narrow = compute(&narrow, &[], tick, opts).expect("narrow");
+        let p_wide = compute(&wide, &[], tick, opts).expect("wide");
+        assert!((p_narrow.step - p_wide.step).abs() < 1e-12, "step must depend on price level and tick, not range: {} vs {}", p_narrow.step, p_wide.step);
+        assert!(p_wide.total.len() > p_narrow.total.len() * 2, "widening 2.0 -> 6.0 should roughly triple row count: {} vs {}", p_wide.total.len(), p_narrow.total.len());
+    }
+
+    #[test]
+    fn auto_row_size_targets_045_pct_btc_200_ticks_and_sol_3_ticks() {
+        let btc = auto_row_size(0.1, 45_000.0, 48_340.0, MAX_TICK_ROWS);
+        assert!((btc - 20.0).abs() < 1e-9, "expected BTC auto row = 20.0 (200 ticks), got {}", btc);
+
+        let sol = auto_row_size(0.01, 58.0, 64.16, MAX_TICK_ROWS);
+        assert!((sol - 0.03).abs() < 1e-9, "expected SOL auto row = 0.03 (3 ticks), got {}", sol);
+
+        let narrow_sol = auto_row_size(0.01, 61.0, 61.24, MAX_TICK_ROWS);
+        assert!(narrow_sol <= 0.01 + 1e-9, "expected narrow SOL range <= 0.01, got {}", narrow_sol);
+
+        let sol_60_62 = auto_row_size(0.01, 60.0, 62.0, MAX_TICK_ROWS);
+        let sol_56_66 = auto_row_size(0.01, 56.0, 66.0, MAX_TICK_ROWS);
+        assert!((sol_60_62 - 0.03).abs() < 1e-9 && (sol_56_66 - 0.03).abs() < 1e-9, "widening range at same mid ~61 should keep 0.03: {} vs {}", sol_60_62, sol_56_66);
+    }
+
+    #[test]
+    fn manual_row_ticks_still_uses_tick_times_row_ticks() {
+        let bars = vec![
+            bar(0, 1_000, 60.2, 61.5, 60.0, 61.0, 100.0, None),
+            bar(1, 2_000, 61.0, 62.0, 60.8, 61.8, 120.0, None),
+        ];
+        let tick = 0.01;
+        let opts = Options { row_ticks: 5, ..Options::from_params(&[]) };
+        let p = compute(&bars, &[], tick, opts).expect("profile");
+        assert!((p.step - 0.05).abs() < 1e-12, "expected tick*5 = 0.05, got {}", p.step);
+    }
+
+    #[test]
+    fn boundary_footprint_levels_land_in_exact_rows_without_sawtooth() {
+        // Tick 0.01, 3-tick rows (0.03), prices 60.00..=63.00: 100 full rows of 3 levels + 1 top boundary level.
+        let levels_sol: Vec<(f64, f64, f64)> = (6000..=6300).map(|i| (i as f64 * 0.01, 1.0, 0.0)).collect();
+        let bars_sol = vec![bar(0, 1_000, 60.0, 63.0, 60.0, 63.0, levels_sol.len() as f64, None)];
+        let fp_sol = vec![footprint::Bar { time: 1_000, levels: levels_sol, ..Default::default() }];
+
+        for (label, opts) in [
+            ("auto", Options { row_ticks: 0, ..Options::from_params(&[]) }),
+            ("manual", Options { row_ticks: 3, ..Options::from_params(&[]) }),
+        ] {
+            let p = compute(&bars_sol, &fp_sol, 0.01, opts).expect("sol profile");
+            assert!(p.used_footprint);
+            assert!((p.step - 0.03).abs() < 1e-12, "{label}: expected step 0.03, got {}", p.step);
+            assert!((p.low - 60.0).abs() < 1e-9, "{label}: expected base 60.0, got {}", p.low);
+            assert_eq!(p.total.len(), 101, "{label}: expected 101 rows, got {}", p.total.len());
+            for (r, &v) in p.total[..100].iter().enumerate() {
+                assert!(
+                    (v - 3.0).abs() < 1e-9,
+                    "{label}: full row {r} (price {:.2}) received {v} levels instead of 3",
+                    p.low + r as f64 * p.step
+                );
+            }
+            assert!((p.total[100] - 1.0).abs() < 1e-9, "{label}: top boundary row received {} instead of 1", p.total[100]);
+        }
+
+        // Tick 0.001, 3-tick rows (0.003), prices 1.500..=1.800.
+        let levels_fine: Vec<(f64, f64, f64)> = (1500..=1800).map(|i| (i as f64 * 0.001, 1.0, 0.0)).collect();
+        let bars_fine = vec![bar(0, 1_000, 1.5, 1.8, 1.5, 1.8, levels_fine.len() as f64, None)];
+        let fp_fine = vec![footprint::Bar { time: 1_000, levels: levels_fine, ..Default::default() }];
+        let opts_fine = Options { row_ticks: 3, ..Options::from_params(&[]) };
+        let pf = compute(&bars_fine, &fp_fine, 0.001, opts_fine).expect("fine profile");
+        assert_eq!(pf.total.len(), 101);
+        for (r, &v) in pf.total[..100].iter().enumerate() {
+            assert!((v - 3.0).abs() < 1e-9, "fine full row {r} received {v} levels instead of 3");
+        }
+        assert!((pf.total[100] - 1.0).abs() < 1e-9, "fine top row received {} instead of 1", pf.total[100]);
+    }
+
+    fn assert_whole_ticks(step: f64, tick: f64, ctx: &str) {
+        let ticks = step / tick;
+        assert!(
+            ticks >= 1.0 - 1e-9 && ((ticks - ticks.round()).abs() / ticks.max(1.0)) < 1e-9,
+            "{ctx}: step {step} is not a whole multiple of tick {tick} (ratio {ticks})"
+        );
+    }
+
+    fn assert_125_tick_multiple(step: f64, tick: f64, ctx: &str) {
+        assert_whole_ticks(step, tick, ctx);
+        let ticks = (step / tick).round();
+        let exp = ticks.log10().floor();
+        let norm = ticks / 10f64.powf(exp);
+        let is_125 = [1.0, 2.0, 5.0, 10.0].iter().any(|&m| (norm - m).abs() < 1e-6);
+        assert!(is_125, "{ctx}: {ticks} ticks (step {step}, tick {tick}) is not on 1/2/5×10^n ladder (norm={norm})");
+    }
+
+    #[test]
+    fn cap_uses_stable_tick_aligned_125_ladder_and_keeps_normal_cases() {
+        let tick = 0.1;
+        let r_90k = auto_row_size(tick, 60_000.0, 90_000.0, MAX_TICK_ROWS);
+        let r_91k = auto_row_size(tick, 60_000.0, 91_000.0, MAX_TICK_ROWS);
+        assert!((r_90k - r_91k).abs() < 1e-12, "row size drifted across scroll at cap: 60k-90k={r_90k} vs 60k-91k={r_91k}");
+        assert_125_tick_multiple(r_90k, tick, "BTC 60k-90k capped");
+        assert!((r_90k - 100.0).abs() < 1e-9, "expected 100.0 (1000 ticks), got {r_90k}");
+
+        for (hi, step) in [(90_000.0, r_90k), (91_000.0, r_91k)] {
+            let r0 = (60_000.0 / step + 1e-9).floor() as i64;
+            let rows = ((hi / step + 1e-9).floor() as i64 - r0 + 1) as usize;
+            assert!(rows <= MAX_TICK_ROWS, "range 60k..{hi} at step {step} yielded {rows} > {MAX_TICK_ROWS}");
+        }
+
+        // Smallest ladder step that fits: 60,000..89,900 fits in 599 rows at 50.0 (500 ticks).
+        let r_fit50 = auto_row_size(tick, 60_000.0, 89_900.0, MAX_TICK_ROWS);
+        assert_125_tick_multiple(r_fit50, tick, "BTC 60k-89.9k capped");
+        assert!((r_fit50 - 50.0).abs() < 1e-9, "expected smallest fitting ladder step 50.0, got {r_fit50}");
+
+        // Aligned boundary case: 60,001..89,999 fits in exactly 600 rows at 50.0 even though span/599 > 50.
+        let r_exact600 = auto_row_size(tick, 60_001.0, 89_999.0, MAX_TICK_ROWS);
+        assert_125_tick_multiple(r_exact600, tick, "BTC 60001-89999 capped");
+        assert!((r_exact600 - 50.0).abs() < 1e-9, "expected 50.0 (600 aligned rows), got {r_exact600}");
+
+        // FRVP 2000-row cap via clamp_row_size also stays tick-aligned on 1/2/5 ladder.
+        let frvp_capped = clamp_row_size(0.1, 0.1, 60_000.0, 90_000.0, 2_000);
+        assert_125_tick_multiple(frvp_capped, 0.1, "FRVP 2000-row cap");
+        assert!((frvp_capped - 20.0).abs() < 1e-9, "expected 20.0 (200 ticks), got {frvp_capped}");
+
+        // Normal SOL-like case (mid 61.08, range 58.0..64.16) remains 0.03 (3 ticks).
+        let sol = auto_row_size(0.01, 58.0, 64.16, MAX_TICK_ROWS);
+        assert_whole_ticks(sol, 0.01, "SOL normal");
+        assert!((sol - 0.03).abs() < 1e-12, "expected SOL 0.03 unchanged, got {sol}");
+
+        // End-to-end compute() at cap produces identical step and <= MAX_TICK_ROWS rows.
+        let auto_opts = Options { row_ticks: 0, ..Options::from_params(&[]) };
+        let p90 = compute(&[bar(0, 1_000, 60_000.0, 90_000.0, 60_000.0, 85_000.0, 100.0, None)], &[], 0.1, auto_opts).expect("p90");
+        let p91 = compute(&[bar(0, 1_000, 60_000.0, 91_000.0, 60_000.0, 85_000.0, 100.0, None)], &[], 0.1, auto_opts).expect("p91");
+        assert!((p90.step - p91.step).abs() < 1e-12);
+        assert_125_tick_multiple(p90.step, 0.1, "compute capped");
+        assert!(p90.total.len() <= MAX_TICK_ROWS && p91.total.len() <= MAX_TICK_ROWS);
+
+        // Sweep across diverse ticks, spans, and caps: always a whole number of ticks and <= max_rows.
+        for &(t, lo, hi, cap) in &[
+            (1e-5, 0.004, 0.02, 600),
+            (0.001, 1.5, 4.5, 600),
+            (0.01, 58.0, 64.16, 600),
+            (0.01, 10.0, 250.0, 600),
+            (0.1, 45_000.0, 48_340.0, 600),
+            (0.1, 60_000.0, 90_000.0, 600),
+            (0.1, 60_000.0, 91_000.0, 600),
+            (0.1, 10_000.0, 150_000.0, 2_000),
+            (1.0, 1_000.0, 25_000.0, 50),
+        ] {
+            let s = auto_row_size(t, lo, hi, cap);
+            assert_whole_ticks(s, t, "sweep");
+            let count = aligned_row_count(lo, hi, s);
+            assert!(count <= cap, "sweep ({t}, {lo}..{hi}, cap={cap}): step={s} produced {count} > {cap}");
+        }
     }
 }

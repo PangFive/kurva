@@ -5,10 +5,10 @@
  */
 import { batch, createEffect, createMemo, createSignal, For, type JSX, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { lazy } from '../lib/lazy';
-import { barJump, pricePick, armedTool, chartControllers, controllersChanged, covered, drawingsChanged, layersOpen, liveShapes, setLiveShapes, magnet, mobile, setArmedTool, setControllersChanged, setDrawingsChanged, setLayersOpen, setMobileMenu, setOverlay, setShownPattern, setShownTrades, setStudyEditing, setWallFeed, sharedRail, shownPattern, type ShownPattern, shownTrades, type ShownTrades, smoothZoom, studyEditing, wallPickReq } from '../app/ui';
-import { Brand } from '../components/Brand';
+import { barJump, pricePick, armedTool, chartControllers, controllersChanged, covered, drawingsChanged, layersOpen, liveShapes, setLiveShapes, magnet, mobile, setArmedTool, setControllersChanged, setDrawingsChanged, setLayersOpen, setMobileMenu, setMobileView, setOverlay, setShownPattern, setShownTrades, setStudyEditing, setWallFeed, sharedRail, shownPattern, type ShownPattern, shownTrades, type ShownTrades, smoothZoom, studyEditing, wallPickReq } from '../app/ui';
 import { drawFavs, DrawingRail, favsOnChart, toolName, TOOLS } from './DrawingRail';
 import { call, debugClient, heardAt, holdChart, lastPrice, releaseChart, send } from '../engine/client';
+import { isIdxMarket, unsupportedIdxStudies } from '../engine/idx-guard';
 import type { BacktestResult, ChartEvent, ChartStatus, DrawingPoint, FootprintDetail, HeatmapMatrix, Legend, LiveStatus, PointerKind, ReplayState, StrategyRun, StudyMeta, TpoHover } from '../engine/protocol';
 import { FlowHistoryFeed } from '../lib/flow-history-feed';
 import type { BacktestState } from '../lib/backtest-state';
@@ -37,7 +37,7 @@ import type { LastPrice } from '../lib/last-price';
 import { Icon, type IconName } from '../lib/icons';
 import { readPref, writePref } from '../lib/prefs';
 import { candleStyles } from '../lib/theme';
-import { ExchangeLogo, exchangeOfVenue, VenueTag } from '../lib/exchanges';
+import { ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
 import { WatchlistToggle } from '../components/WatchlistToggle';
 import { liquidationVenues } from '../lib/liquidation-venues';
 import { formatAlertTime, formatClock, formatDateTime, formatFileTime, timeZone, zoneLabel } from '../lib/timezone';
@@ -49,8 +49,8 @@ import { toast } from '../lib/toasts';
 import { TIMEFRAMES, tfLabel, tfMs, tfName } from '../lib/timeframes';
 import { tabsOf, TPO_SPLITS, tpoFits, type ChartPanelState } from '../workspace/model';
 import { canSplit, mergeLeft, mergeRight, splitProfile, toggleExpanded } from '../lib/tpo-edits';
-import { behindMaximized, doc, marketOf, maximized, patchPanel, setPanelMarket, setPanelTimeframe, setThemeValue, timeframeOf, toggleFavoriteTimeframe, toggleMaximized } from '../workspace/store';
-import { isPanelInOpenWorkspaces, onPanelClosed } from '../workspace/workspaces';
+import { behindMaximized, doc, focusPanel, marketOf, maximized, patchPanel, setPanelMarket, setPanelTimeframe, setThemeValue, timeframeOf, toggleFavoriteTimeframe, toggleMaximized } from '../workspace/store';
+import { activeWorkspace, isPanelInOpenWorkspaces, onPanelClosed, workspaceTabs } from '../workspace/workspaces';
 import { tl, tlf } from '../lib/i18n';
 
 // Drawing settings load when a drawing is first selected: nobody needs them to see a chart.
@@ -283,6 +283,14 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   const [alertStyling, setAlertStyling] = createSignal<number | null>(null);
   const [alertDraft, setAlertDraft] = createSignal<{ id: number; style: AlertStyle } | null>(null);
   const [tfMenu, setTfMenu] = createSignal<number | null>(null);
+  const [chartMenu, setChartMenu] = createSignal<{ left: number } | null>(null);
+  const layoutCharts = createMemo(() => (props.training ? [] : Object.values(doc.panels).filter((p): p is ChartPanelState => p.type === 'chart')));
+  const panelCount = () => Object.keys(doc.panels).length;
+  const chartIndex = () => layoutCharts().findIndex((c) => c.id === id);
+  const chartLabel = (c: ChartPanelState) => {
+    const label = `${symbolOf(marketOf(c))} ${tfLabel(timeframeOf(c))}`;
+    return c.tpo ? `TPO · ${label}` : label;
+  };
   /**
    * Under its button, or moved back inside the panel where it would run past the right edge — a phone's bar
    * scrolls. One taller than the panel has below its button (a short TPO panel's quick settings) is held to
@@ -310,6 +318,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   useDismiss(menu, () => setMenu(null));
   useDismiss(alertMenu, () => setAlertMenu(null));
   useDismiss(tfMenu, () => setTfMenu(null));
+  useDismiss(chartMenu, () => setChartMenu(null));
 
   let box!: HTMLDivElement;
   let tpoButton!: HTMLButtonElement;
@@ -386,7 +395,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   });
   // The Big traders study's trades, taken in this browser while the study is on:
   // the market's live fills as they come, the feed's big trades before.
-  const bigTradersOn = createMemo(() => !props.training && !isRatio(market()) && splitList(props.panel.studies).some((s) => s.split(':')[0] === 'bigtraders'));
+  const bigTradersOn = createMemo(() => !props.training && !isRatio(market()) && !isIdxMarket(market()) && splitList(props.panel.studies).some((s) => s.split(':')[0] === 'bigtraders'));
   /** How far back the study reads (History). */
   const bigTradersSpan = createMemo(() => {
     const spec = splitList(props.panel.studies).find((s) => s.split(':')[0] === 'bigtraders');
@@ -1162,7 +1171,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   };
   /** Live order book feed for the liquidity heatmap's right-edge profile (Auto or Live book). */
   const bookLiveWanted = createMemo(() => {
-    if (props.training || isRatio(market())) return false;
+    if (props.training || isRatio(market()) || isIdxMarket(market())) return false;
     const spec = activeHeatmapSpec();
     if (!spec || spec.kind !== 'bookheat') return false;
     const at = (i: number, d: number) => (Number.isFinite(spec.params[i]) ? spec.params[i]! : d);
@@ -2174,6 +2183,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   const paneGroups = createMemo(() => [...paneTops().keys()], [], { equals: (a, b) => a.join() === b.join() });
   /** The studies listed under the symbol: the price pane's, and those whose pane is not drawn. A pane's own are listed at its top. */
   const topStudies = () => studies().filter((s) => !paneTops().has(s.group));
+  const idxUnavailableStudies = createMemo(() => (isIdxMarket(market()) ? unsupportedIdxStudies(props.panel.studies) : []));
   const paneStudies = (group: string) => studies().filter((s) => s.group === group);
   /** RSI and Stoch RSI both shown: only then do they share a pane, or part. */
   const kindShown = (kind: string) => studies().some((s) => !s.hidden && s.id.split(':')[0] === kind);
@@ -2217,7 +2227,35 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   /** The timeframe menu, under the button that asked for it. */
   /** A phone's drawing tools, open in a sheet from the bottom. */
   const [drawSheet, setDrawSheet] = createSignal(false);
-  const openTfMenu = (b: HTMLElement) => setTfMenu((v) => (v === null ? b.offsetLeft - (b.parentElement?.scrollLeft ?? 0) : null));
+  const openTfMenu = (b: HTMLElement) => {
+    setChartMenu(null);
+    setTfMenu((v) => (v === null ? b.offsetLeft - (b.closest('.toolbar, .rangebar')?.scrollLeft ?? 0) : null));
+  };
+  const openChartMenu = (b: HTMLElement) => {
+    setTfMenu(null);
+    setChartMenu((v) => (v === null ? { left: Math.max(4, b.offsetLeft - (b.closest('.rangebar')?.scrollLeft ?? 0)) } : null));
+  };
+  let mbarSwipe: { id: number; x: number; y: number } | null = null;
+  const onMbarDown = (e: PointerEvent) => {
+    if (!mobile() || props.training || e.pointerType !== 'touch') return;
+    const el = e.currentTarget as HTMLElement;
+    if (layoutCharts().length <= 1 || el.scrollWidth > el.clientWidth) return;
+    mbarSwipe = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  };
+  const onMbarUp = (e: PointerEvent) => {
+    if (!mbarSwipe || mbarSwipe.id !== e.pointerId) return;
+    const dx = e.clientX - mbarSwipe.x;
+    const dy = e.clientY - mbarSwipe.y;
+    mbarSwipe = null;
+    if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    const list = layoutCharts();
+    const cur = list.findIndex((c) => c.id === id);
+    if (list.length <= 1 || cur < 0) return;
+    const next = list[(cur + (dx < 0 ? 1 : -1) + list.length) % list.length]!;
+    setChartMenu(null);
+    setTfMenu(null);
+    focusPanel(next.id);
+  };
 
   /**
    * The toolbar folds as far as it has to and no further, however wide its
@@ -2244,7 +2282,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   // What it holds changed, with the width it had.
   createEffect(
     on(
-      [() => doc.timeframes.length, timeframe, market, footprintOn, tpoShown, studyCount, () => status().live, () => status().relayed, () => price() !== null, () => !!derivs(), replaying],
+      [() => doc.timeframes.length, timeframe, market, footprintOn, tpoShown, studyCount, () => status().live, () => status().relayed, () => price() !== null, () => !!derivs(), replaying, mobile],
       () => queueMicrotask(fitToolbar),
       { defer: true },
     ),
@@ -2306,6 +2344,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     </>
   );
   const isMaximized = () => tabsOf(doc.root, id)?.panels.includes(maximized() ?? '') === true;
+  const currentWorkspaceName = () => workspaceTabs().find((t) => t.id === activeWorkspace())?.name ?? doc.name;
 
   return (
     <div class="panelcol chartcol" style={{ position: 'relative' }}>
@@ -2322,12 +2361,12 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           <button class="iconbtn burger" aria-label={tl('Menu')} onClick={() => setMobileMenu(true)}>
             <Icon name="menu" size={17} />
           </button>
-          <Show when={!props.training}>
-            <Brand />
-          </Show>
+          <button class="mws-chip" aria-label={tlf('Workspace: {0}', currentWorkspaceName())} title={currentWorkspaceName()} onClick={() => setMobileMenu(true)}>
+            <span class="mws-chip-name">{currentWorkspaceName()}</span>
+          </button>
         </Show>
-        {/* A phone keeps the market and its timeframe in the bottom bar, under the thumb. */}
-        <Show when={!props.training && !mobile()} fallback={props.training?.toolbar}>
+        {/* Desktop and phone share the same mx-* symbol pill and live quote; timeframe moves to the bottom bar on phones. */}
+        <Show when={!props.training} fallback={props.training?.toolbar}>
         <button class="mx-sym-pill" data-tip="Change symbol — or just start typing" onClick={() => setOverlay({ kind: 'symbol', panelId: id, initial: '' })}>
           <ExchangeLogo exchange={exchangeOfVenue(parseMarket(market())?.venue ?? 'binance')} size={18} />
           <span class="mx-sym-meta">
@@ -2337,16 +2376,19 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                 const m = parseMarket(market());
                 if (!m) return '';
                 if (m.venue === 'index') return 'Index';
+                if (m.venue === 'idx') return 'IDX · BEI';
                 return `${exchangeOfVenue(m.venue).name} · ${m.venue.endsWith('perp') ? 'Perpetual' : 'Spot'}`;
               })()}
             </span>
             <span class="mx-sym-name">{symbolOf(market())}</span>
           </span>
         </button>
-        <button class="tb" data-tip="Compare or add ratio symbol" aria-label="Compare symbol" onClick={() => setOverlay({ kind: 'symbol', panelId: id, initial: '' })}>
-          <Icon name="plus" size={12} />
-        </button>
-        <WatchlistToggle market={market()} />
+        <Show when={!mobile()}>
+          <button class="tb" data-tip="Compare or add ratio symbol" aria-label="Compare symbol" onClick={() => setOverlay({ kind: 'symbol', panelId: id, initial: '' })}>
+            <Icon name="plus" size={12} />
+          </button>
+          <WatchlistToggle market={market()} />
+        </Show>
         <Show when={price() !== null || derivs()}>
           {(() => {
             const val = price()?.price ?? derivs()!.lastPrice;
@@ -2364,28 +2406,36 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
             );
           })()}
         </Show>
-        <div class="mx-tf-group">
-          <For each={doc.timeframes}>
-            {(tf) => (
-              <button class="mx-tf-btn num tf-fav" classList={{ on: timeframe() === tf }} data-tip={tfName(tf)} onClick={() => setPanelTimeframe(id, tf)}>
-                {tfLabel(tf)}
+        <Show when={mobile()}>
+          <WatchlistToggle market={market()} />
+          <button class="tb" data-tip="Compare or add ratio symbol" aria-label="Compare symbol" onClick={() => setOverlay({ kind: 'symbol', panelId: id, initial: '' })}>
+            <Icon name="plus" size={12} />
+          </button>
+        </Show>
+        <Show when={!mobile()}>
+          <div class="mx-tf-group">
+            <For each={doc.timeframes}>
+              {(tf) => (
+                <button class="mx-tf-btn num tf-fav" classList={{ on: timeframe() === tf }} data-tip={tfName(tf)} onClick={() => setPanelTimeframe(id, tf)}>
+                  {tfLabel(tf)}
+                </button>
+              )}
+            </For>
+            <Show when={!doc.timeframes.includes(timeframe())}>
+              <button class="mx-tf-btn num on tf-fav" data-tip={tfName(timeframe())}>
+                {tfLabel(timeframe())}
               </button>
-            )}
-          </For>
-          <Show when={!doc.timeframes.includes(timeframe())}>
-            <button class="mx-tf-btn num on tf-fav" data-tip={tfName(timeframe())}>
+            </Show>
+            {/* A narrow chart folds the buttons into the timeframe shown, which opens them all (styles.css). */}
+            <button class="mx-tf-btn num on tf-now" data-tip={tlf('{0} — every timeframe', tfName(timeframe()))} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => openTfMenu(e.currentTarget)}>
               {tfLabel(timeframe())}
+              <Icon name="chevron" size={10} />
             </button>
-          </Show>
-          {/* A narrow chart folds the buttons into the timeframe shown, which opens them all (styles.css). */}
-          <button class="mx-tf-btn num on tf-now" data-tip={tlf('{0} — every timeframe', tfName(timeframe()))} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => openTfMenu(e.currentTarget)}>
-            {tfLabel(timeframe())}
-            <Icon name="chevron" size={10} />
-          </button>
-          <button class="mx-tf-btn mx-tf-more tf-more" data-tip="Every timeframe — star one to keep it here" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => openTfMenu(e.currentTarget)}>
-            <Icon name="chevron" size={10} />
-          </button>
-        </div>
+            <button class="mx-tf-btn mx-tf-more tf-more" data-tip="Every timeframe — star one to keep it here" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => openTfMenu(e.currentTarget)}>
+              <Icon name="chevron" size={10} />
+            </button>
+          </div>
+        </Show>
         </Show>
         <Show when={!props.training}>
         <button
@@ -2452,7 +2502,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         </Show>
         <button
           class="tb"
-          data-tip="Copy a 4K picture of this chart · alt K — hold shift to save the file"
+          data-tip="Save a 4K PNG of this chart (also copied when allowed) · alt K — hold shift to skip the copy"
           aria-label={tl('Copy a picture of this chart')}
           onClick={(e) => capture(e.shiftKey)}
         >
@@ -2581,7 +2631,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
 
       <Show when={tfMenu()} keyed>
         {(left) => (
-          <div class="menu tf-menu" classList={{ up: mobile() }} ref={fitMenu} style={mobile() ? { left: `${left}px`, bottom: '40px' } : { left: `${left}px`, top: 'var(--bar-chart)' }} onPointerDown={(e) => e.stopPropagation()}>
+          <div class="menu tf-menu" classList={{ up: mobile() }} ref={fitMenu} style={mobile() ? { left: `${left}px`, bottom: 'var(--bar-bottom)' } : { left: `${left}px`, top: 'var(--bar-chart)' }} onPointerDown={(e) => e.stopPropagation()}>
             <For each={[0, 1, 2, 3, 4]}>
               {(group) => (
                 <div class="group">
@@ -2617,6 +2667,39 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                     }}
                   </For>
                 </div>
+              )}
+            </For>
+          </div>
+        )}
+      </Show>
+
+      <Show when={mobile() && layoutCharts().length > 1 ? chartMenu() : null} keyed>
+        {(pos) => (
+          <div
+            class="menu type-menu mchart-menu"
+            role="menu"
+            aria-label={tl('Charts')}
+            ref={fitMenu}
+            style={{ left: `${pos.left}px`, bottom: 'var(--bar-bottom)' }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <For each={layoutCharts()}>
+              {(c) => (
+                <button
+                  role="menuitemradio"
+                  aria-checked={c.id === id}
+                  classList={{ cur: c.id === id }}
+                  onClick={() => {
+                    setChartMenu(null);
+                    if (c.id !== id) focusPanel(c.id);
+                  }}
+                >
+                  <Icon name={c.tpo ? 'tpo' : 'candles'} size={14} />
+                  <span class="mchart-label">{chartLabel(c)}</span>
+                  <Show when={c.id === id}>
+                    <Icon name="check" size={13} stroke={2.2} />
+                  </Show>
+                </button>
               )}
             </For>
           </div>
@@ -3152,6 +3235,9 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
               <For each={layers()}>{(layer) => <LayerRow label={layerLabel(layer.id, layer.label)} off={hidden().has(layer.id)} onToggle={() => toggleLayer(layer.id)} onRemove={() => removeLayer(layer.id)} onSettings={() => editStudy(layer.id)} />}</For>
             </Show>
             <For each={props.panel.legendShut ? [] : topStudies()}>{(s) => studyRow(s)}</For>
+            <For each={props.panel.legendShut ? [] : idxUnavailableStudies()}>
+              {(u) => <LayerRow label={`${u.label} · not available for IDX`} off={true} onToggle={() => {}} onRemove={() => removeStudy(u.id)} />}
+            </For>
             {/* The list's own handle, under it: folded, the count is all that
                 says what is down there. */}
             <Show when={folded() > 0}>
@@ -3394,37 +3480,64 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       <Show when={drawSheet()}>
         <DrawingSheet target={() => (controllersChanged(), chartControllers.get(id))} onClose={() => setDrawSheet(false)} />
       </Show>
-      <div class="rangebar" classList={{ mbar: mobile() }}>
+      <div
+        class="rangebar"
+        classList={{ mbar: mobile(), 'has-charts': mobile() && layoutCharts().length > 1, 'has-layout': mobile() && !props.training && panelCount() > 1 }}
+        onPointerDown={onMbarDown}
+        onPointerUp={onMbarUp}
+        onPointerCancel={() => {
+          mbarSwipe = null;
+        }}
+      >
         <Show
           when={!mobile()}
           fallback={
             <>
               <Show when={!props.training}>
-                {/* One button, the exchange's mark in it: a held finger opens the search, never selects the name. */}
-                <button class="symbol sym-btn" aria-label={tl('Change symbol')} onClick={() => setOverlay({ kind: 'symbol', panelId: id, initial: '' })}>
-                  <VenueTag market={market()} />
-                  <span>{symbolOf(market())}</span>
+                <div class="mx-tf-group">
+                  <button
+                    class="mx-tf-btn num on tf-now"
+                    aria-label={tlf('{0} — every timeframe', tfName(timeframe()))}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => openTfMenu(e.currentTarget)}
+                  >
+                    <span>{tfLabel(timeframe())}</span>
+                    <Icon name="chevron" size={10} />
+                  </button>
+                </div>
+              </Show>
+              <Show when={!props.training && layoutCharts().length > 1}>
+                <div class="mx-tf-group mbar-charts">
+                  <button
+                    class="mx-tf-btn num mbar-chart-btn"
+                    classList={{ on: chartMenu() !== null }}
+                    aria-haspopup="menu"
+                    aria-expanded={chartMenu() !== null}
+                    aria-label={tl('Charts')}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => openChartMenu(e.currentTarget)}
+                  >
+                    <Icon name="candles" size={12} />
+                    <span>{`${Math.max(1, chartIndex() + 1)}/${layoutCharts().length}`}</span>
+                    <Icon name="chevron" size={9} />
+                  </button>
+                </div>
+              </Show>
+              <div class="mx-tf-group mbar-draw">
+                <button class="mx-tf-btn draw-btn" aria-label={tl('Drawing tools')} onClick={() => setDrawSheet(true)}>
+                  <Icon name="tools" size={15} stroke={1.6} />
                   <Icon name="chevron" size={10} />
                 </button>
-                <WatchlistToggle market={market()} />
-                <button class="tb num on tf-now" aria-label={tlf('{0} — every timeframe', tfName(timeframe()))} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => openTfMenu(e.currentTarget)}>
-                  <span>{tfLabel(timeframe())}</span>
-                  <Icon name="chevron" size={10} />
-                </button>
-              </Show>
-              <button class="tb draw-btn" aria-label={tl('Drawing tools')} onClick={() => setDrawSheet(true)}>
-                <Icon name="tools" size={18} stroke={1.6} />
-                <Icon name="chevron" size={10} />
-              </button>
-              <Show when={favsOnChart()}>
-                <For each={drawFavs()}>
-                  {(k) => (
-                    <button class="tb draw-fav" classList={{ on: armedTool() === k }} aria-label={tl(toolName(k))} onClick={() => setArmedTool(armedTool() === k ? '' : k)}>
-                      <Icon name={TOOLS.find((t) => t.kind === k)!.icon} size={16} />
-                    </button>
-                  )}
-                </For>
-              </Show>
+                <Show when={favsOnChart() && drawFavs().length > 0}>
+                  <For each={drawFavs()}>
+                    {(k) => (
+                      <button class="mx-tf-btn draw-fav" classList={{ on: armedTool() === k }} aria-label={tl(toolName(k))} onClick={() => setArmedTool(armedTool() === k ? '' : k)}>
+                        <Icon name={TOOLS.find((t) => t.kind === k)!.icon} size={15} />
+                      </button>
+                    )}
+                  </For>
+                </Show>
+              </div>
             </>
           }
         >
@@ -3456,23 +3569,37 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           </button>
         </Show>
         <span class="sep" />
-        <button
-          class="tb"
-          classList={{ on: autoScale() }}
-          data-tip="Auto scale — the price axis follows the bars on screen. Dragging the chart up or down, or dragging the price axis, turns it off; click to turn it back on."
-          onClick={() => send({ t: 'autoScale', id: sid })}
-        >
-          <span>AUTO</span>
-        </button>
-        <button class="tb" classList={{ on: !props.panel.log }} data-tip="Linear price axis" onClick={() => patchPanel(id, { log: false })}>
-          <span>LIN</span>
-        </button>
-        <button class="tb" classList={{ on: props.panel.log }} data-tip="Logarithmic price axis — equal percentage moves take equal space" onClick={() => patchPanel(id, { log: true })}>
-          <span>LOG</span>
-        </button>
-        <button class="tb" data-tip="Reset view — the last bars, every axis autoscaling" onClick={() => send({ t: 'resetView', id: sid })}>
-          <Icon name="reset" size={11} />
-        </button>
+        <div class="mbar-scale">
+          <button
+            classList={{ 'mx-tf-btn': mobile(), tb: !mobile(), on: autoScale() }}
+            data-tip="Auto scale — the price axis follows the bars on screen. Dragging the chart up or down, or dragging the price axis, turns it off; click to turn it back on."
+            onClick={() => send({ t: 'autoScale', id: sid })}
+          >
+            <span>AUTO</span>
+          </button>
+          <button classList={{ 'mx-tf-btn': mobile(), tb: !mobile(), on: !props.panel.log }} data-tip="Linear price axis" onClick={() => patchPanel(id, { log: false })}>
+            <span>LIN</span>
+          </button>
+          <button classList={{ 'mx-tf-btn': mobile(), tb: !mobile(), on: props.panel.log }} data-tip="Logarithmic price axis — equal percentage moves take equal space" onClick={() => patchPanel(id, { log: true })}>
+            <span>LOG</span>
+          </button>
+          <button classList={{ 'mx-tf-btn': mobile(), 'mbar-reset': mobile(), tb: !mobile() }} data-tip="Reset view — the last bars, every axis autoscaling" onClick={() => send({ t: 'resetView', id: sid })}>
+            <Icon name="reset" size={11} />
+          </button>
+        </div>
+        <Show when={mobile() && !props.training && panelCount() > 1}>
+          <button
+            class="mlayout-toggle mbar-layout-btn"
+            aria-label={tl('Show whole layout')}
+            title={tl('Show whole layout')}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => setMobileView('layout')}
+          >
+            <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 4l-6 6M14 5v5h5M4 20l6-6M5 14h5v5" />
+            </svg>
+          </button>
+        </Show>
       </div>
       <Show when={tester()?.open && !testerBeside()}>{testerView()}</Show>
     </div>

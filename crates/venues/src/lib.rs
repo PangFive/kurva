@@ -19,6 +19,7 @@ pub mod deribit;
 pub mod gate;
 pub mod htx;
 pub mod hyperliquid;
+pub mod idx;
 pub mod kline;
 pub mod kraken;
 pub mod lighter;

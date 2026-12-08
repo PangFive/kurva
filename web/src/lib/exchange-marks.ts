@@ -115,6 +115,14 @@ export const MARKS: Record<ExchangeId, ExchangeMark> = {
     box: 32,
     paths: [DISC, { fill: '#FFF', d: 'M8.5 19h3.5v5.5H8.5zM14.25 13.5h3.5v11h-3.5zM20 8h3.5v16.5H20z' }],
   },
+  // Indonesia Stock Exchange: red-and-white Indonesian flag disc.
+  idx: {
+    box: 32,
+    paths: [
+      { fill: '#CE1126', d: 'M0 16a16 16 0 0 1 32 0Z' },
+      { fill: '#FFF', d: 'M0 16a16 16 0 0 0 32 0Z' },
+    ],
+  },
   lighter: {
     box: 32,
     paths: [DISC, { t: [10.6, 5.9, 0.78], fill: '#FFF', d: 'M5.989 20.388 0 25.498V5.888L5.989.502v19.886Zm7.811.012-5.989 5.098V17.85l5.989-5.37v7.92Z' }],

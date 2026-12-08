@@ -65,7 +65,7 @@ const SECTIONS: { id: string; title: string; rows: Row[]; trading?: boolean }[] 
       { what: 'Finish a path', keys: k('Enter') },
       { what: 'Finish a path', mouse: 'double-click' },
       { what: 'A drawing’s settings: style, text, coordinates, visibility', mouse: 'double-click it' },
-      { what: 'Copy a 4K picture of the chart (with Shift: save the file)', keys: k('Alt K') },
+      { what: 'Save a 4K PNG of the chart, also copied when allowed (with Shift: file only)', keys: k('Alt K') },
     ],
   },
   {

@@ -33,7 +33,7 @@ const POLL_MS = 10_000;
 
 function normalizePair(market: string): { pair: string; isPerp: boolean } | null {
   const ref = parseMarket(market);
-  if (!ref || ref.venue === 'index') return null;
+  if (!ref || ref.venue === 'index' || ref.venue === 'idx') return null;
   const raw = ref.symbol.toUpperCase().replace(/\.P$/, '').replace(/[-_](USDT|USDC|FDUSD|USD|PERP)$/i, '$1');
   const m = /^([A-Z0-9]+?)(USDT|USDC|FDUSD|BUSD|USD)?$/.exec(raw);
   const base = m ? m[1]! : raw;

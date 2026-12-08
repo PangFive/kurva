@@ -64,7 +64,7 @@ const cache = new Map<string, SymbolBuffer>();
 
 function symbolInfo(market: string): { pair: string; base: string; isPerp: boolean } | null {
   const ref = parseMarket(market);
-  if (!ref || ref.venue === 'index') return null;
+  if (!ref || ref.venue === 'index' || ref.venue === 'idx') return null;
   const raw = ref.symbol.toUpperCase();
   const isPerp = ref.venue.endsWith('perp');
   const clean = raw.replace(/\.P$/, '').replace(/[-_](USDT|USDC|FDUSD|USD|PERP)$/i, '$1');

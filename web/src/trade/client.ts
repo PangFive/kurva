@@ -265,7 +265,7 @@ export function follow(owner: string, what: { place: Place; coins: string[]; tic
  */
 export function coinOfMarket(market: string, known: Map<string, MarketInfo> | undefined): string | null {
   const m = parseMarket(market);
-  if (!m || m.venue === 'index' || !known) return null;
+  if (!m || m.venue === 'index' || m.venue === 'idx' || !known) return null;
   const base = m.symbol.replace(/[-_]?(PERP|SWAP)$/, '').replace(/(USDT|USDC|USD|BUSD|FDUSD)$/, '');
   if (known.has(base)) return base;
   const k = base.startsWith('1000') ? `k${base.slice(4)}` : null;

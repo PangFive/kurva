@@ -271,8 +271,12 @@ export function loadMoreSockets(): Promise<void> {
 export class OrderFlowHub {
   private readonly connections = new Map<string, Connection>();
 
-  /** `symbol` is the exchange's own name (lib/native). Nothing for an index. */
+  /** `symbol` is the exchange's own name (lib/native). Nothing for an index or IDX. */
   subscribe(venue: Venue, kind: FlowKind, symbol: string, listener: StreamListener): () => void {
+    if (venue === 'index' || venue === 'idx') {
+      listener.state('stalled', false);
+      return () => {};
+    }
     const socket = socketFor(venue, kind);
     const make = SOCKETS[socket];
     if (!make) return this.later(socket, listener, () => this.subscribe(venue, kind, symbol, listener));

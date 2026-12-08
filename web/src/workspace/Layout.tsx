@@ -5,17 +5,22 @@
  */
 import { createEffect, createSignal, For, Match, on, onCleanup, Show, Switch, type JSX } from 'solid-js';
 import { lazy } from '../lib/lazy';
-import { chartControllers, controllersChanged, covered, dragging, mobileMenu, setDragging, setJournalOpen, setMobile, setMobileMenu, setOverlay, setSharedRail, setTrainingOpen } from '../app/ui';
+import { chartControllers, controllersChanged, covered, dragging, mobile, mobileMenu, mobileView, setDragging, setJournalOpen, setMobile, setMobileMenu, setMobileView, setOverlay, setSharedRail, setTrainingOpen } from '../app/ui';
 import { DrawingRail } from '../panels/DrawingRail';
 import { useDismiss } from '../lib/dismiss';
 import { unread } from '../lib/alerts';
-import { Icon } from '../lib/icons';
+import { Icon, type IconName } from '../lib/icons';
+import { Brand } from '../components/Brand';
 import { symbolOf } from '../lib/markets';
 import { tfLabel } from '../lib/timeframes';
 import { ChartPanel } from '../panels/ChartPanel';
 import { activate, addPanel, bareChart, LINK_COLORS, movePanel, newPanel, PANEL_TITLE, PANEL_TYPES, removePanel, setSizes, tabsOf, type DropZone, type LayoutNode, type Panel, type PanelType, type SplitNode, type TabsNode } from './model';
 import { doc, focusedPanelId, focusPanel, marketOf, maximized, setMaximized, setPanelLink, targetChart, timeframeOf, update } from './store';
+import { activeWorkspace, switchWorkspace, workspaceTabs } from './workspaces';
 import { tl, tlf } from '../lib/i18n';
+import { WorkspaceMenu } from '../components/Workspaces';
+
+const LayoutsMenu = lazy(() => import('../components/LayoutsMenu').then((m) => ({ default: m.LayoutsMenu })));
 
 // Side panels, fetched when a layout shows one: the chart and watchlist come first.
 const EconPanel = lazy(() => import('../panels/EconPanel').then((m) => ({ default: m.EconPanel })));
@@ -33,6 +38,25 @@ const FootprintPanel = lazy(() => import('../panels/FootprintPanel').then((m) =>
 
 /** Smallest a cell may be dragged to, in pixels. */
 const MIN_CELL = 90;
+
+/** Matches desktop's right rail (`mx-right-rail` in App.tsx) and panel affordances. */
+const PANEL_ICON: Record<PanelType, IconName> = {
+  chart: 'candles',
+  tpo: 'tpo',
+  watchlist: 'list',
+  values: 'indicators',
+  footprint: 'footprint',
+  dom: 'levels',
+  tape: 'realTime',
+  gex: 'gamma',
+  trade: 'long',
+  positions: 'layers',
+  liquidations: 'alarm',
+  flow: 'vprofile',
+  signals: 'forecast',
+  alerts: 'alarm',
+  econ: 'daterange',
+};
 
 export function panelTitle(p: Panel): string {
   if (p.type === 'watchlist') return 'Watchlist';
@@ -71,6 +95,10 @@ export function Layout() {
   const narrow = useMedia(MOBILE_QUERY);
   createEffect(() => setMobile(narrow()));
   onCleanup(() => setMobile(false));
+  createEffect(() => {
+    if (!narrow() && mobileView() !== 'single') setMobileView('single');
+  });
+  onCleanup(() => setMobileView('single'));
   // Several charts share one rail at the left, acting on the chart in use.
   const shared = () => !narrow() && shownCharts(doc.root) > 1;
   createEffect(() => setSharedRail(shared()));
@@ -113,19 +141,44 @@ export function Layout() {
  */
 function MobileShell() {
   const [sheet, setSheet] = createSignal<string | null>(null);
+  const [layoutsOpen, setLayoutsOpen] = createSignal(false);
+  const [newWsOpen, setNewWsOpen] = createSignal(false);
   const charts = (): Panel[] => Object.values(doc.panels).filter((p) => p.type === 'chart');
+  const panelCount = () => Object.keys(doc.panels).length;
   const chart = (): Panel | null => targetChart() ?? charts()[0] ?? null;
   const open = () => {
     const id = sheet();
     return id ? doc.panels[id] : undefined;
   };
+  const currentWorkspaceName = () => workspaceTabs().find((t) => t.id === activeWorkspace())?.name ?? doc.name;
 
   // Choosing a market in the watchlist is what the sheet was opened for, so it
   // closes itself rather than leaving the chart behind it unseen.
   createEffect(on(() => { const c = chart(); return c && marketOf(c); }, () => setSheet(null), { defer: true }));
+  // Switching workspaces closes any sheet belonging to the previous one and returns to single view.
+  createEffect(on(activeWorkspace, () => { setSheet(null); setLayoutsOpen(false); setNewWsOpen(false); setMobileView('single'); }, { defer: true }));
+  // Entering layout view closes any sheet so no panel is ever mounted in both the split tree and a sheet.
+  createEffect(on(mobileView, (v) => { if (v === 'layout') { setSheet(null); setLayoutsOpen(false); setNewWsOpen(false); } }, { defer: true }));
+  // A 1-panel workspace never shows layout view.
+  createEffect(() => {
+    if (panelCount() <= 1 && mobileView() === 'layout') setMobileView('single');
+  });
+  // Keep the active chart highlighted when entering layout view before any panel in this layout was tapped.
+  createEffect(() => {
+    if (mobileView() === 'layout') {
+      const f = focusedPanelId();
+      if (!f || !(f in doc.panels)) {
+        const c = chart();
+        if (c) focusPanel(c.id);
+      }
+    }
+  });
 
   const show = (type: PanelType) => {
     setMobileMenu(false);
+    setLayoutsOpen(false);
+    setNewWsOpen(false);
+    setMobileView('single');
     const held = Object.values(doc.panels).find((p) => p.type === type);
     if (held) {
       setSheet(held.id);
@@ -135,6 +188,28 @@ function MobileShell() {
     const panel = newPanel(type, from ? { link: from.link, market: marketOf(from), timeframe: timeframeOf(from) } : undefined);
     update((d) => addPanel(d, panel, from ? (tabsOf(d.root, from.id)?.id ?? null) : null, 'center'));
     setSheet(panel.id);
+  };
+
+  const selectWorkspace = (id: string) => {
+    setSheet(null);
+    setLayoutsOpen(false);
+    setNewWsOpen(false);
+    setMobileMenu(false);
+    switchWorkspace(id);
+  };
+
+  const openNewWorkspace = () => {
+    setSheet(null);
+    setLayoutsOpen(false);
+    setMobileMenu(false);
+    setNewWsOpen(true);
+  };
+
+  const openLayouts = () => {
+    setSheet(null);
+    setNewWsOpen(false);
+    setMobileMenu(false);
+    setLayoutsOpen(true);
   };
 
   // A workspace with no chart has nowhere to put the menu button, which the
@@ -147,35 +222,73 @@ function MobileShell() {
 
   const overlay = (kind: 'palette' | 'settings' | 'help') => () => {
     setMobileMenu(false);
+    setLayoutsOpen(false);
+    setNewWsOpen(false);
     setOverlay({ kind });
   };
 
   return (
     <>
-      {/* Keyed by id: a chart chosen from the menu is that chart, mounted afresh;
-          the one left keeps its bars and lets go of its pictures (engine/worker). */}
       <Show
-        when={chart()?.id}
-        keyed
+        when={mobileView() === 'layout' && panelCount() > 1}
         fallback={
-          <div class="mempty">
-            <p>{tl('This workspace has no chart.')}</p>
-            <button class="tb" onClick={addChart}>{tl('Open one')}</button>
-          </div>
+          /* Keyed by id: a chart chosen from the menu is that chart, mounted afresh;
+             the one left keeps its bars and lets go of its pictures (engine/worker). */
+          <Show
+            when={chart()?.id}
+            keyed
+            fallback={
+              <div class="mempty">
+                <p>{tl('This workspace has no chart.')}</p>
+                <button class="tb" onClick={addChart}>{tl('Open one')}</button>
+              </div>
+            }
+          >
+            {(id) => (
+              <div class="panelbody" onPointerDown={() => focusPanel(id)}>
+                <PanelView panel={doc.panels[id]!} />
+              </div>
+            )}
+          </Show>
         }
       >
-        {(id) => (
-          <div class="panelbody" onPointerDown={() => focusPanel(id)}>
-            <PanelView panel={doc.panels[id]!} />
+        <div class="mlayout-shell">
+          <div class="wsroot mlayout-root">
+            <NodeView node={doc.root} />
           </div>
-        )}
+          <div class="mlayout-bar">
+            <button class="iconbtn burger" aria-label={tl('Menu')} onClick={() => setMobileMenu(true)}>
+              <Icon name="menu" size={16} />
+            </button>
+            <span class="mlayout-hint">
+              {(() => {
+                const c = chart();
+                return c ? `${symbolOf(marketOf(c))} ${tfLabel(timeframeOf(c))} · ${tl('Tap a chart to select')}` : tl('Tap a chart to select');
+              })()}
+            </span>
+            <button
+              class="mlayout-toggle"
+              aria-label={tl('Open selected chart full screen')}
+              title={tl('Open selected chart full screen')}
+              onClick={() => setMobileView('single')}
+            >
+              <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 10l6-6M15 4h5v5M10 14l-6 6M4 15v5h5" />
+              </svg>
+            </button>
+          </div>
+        </div>
       </Show>
 
       <Show when={open()}>
         {(panel) => (
           <section class="msheet">
             <header class="mhead">
-              <span class="grow">{panelTitle(panel())}</span>
+              <span class="mhead-tab">
+                <Icon name={PANEL_ICON[panel().type]} size={14} />
+                <span class="mhead-title">{panelTitle(panel())}</span>
+              </span>
+              <span class="spacer" />
               <button class="iconbtn" aria-label={tl('Close')} onClick={() => setSheet(null)}>
                 <Icon name="close" size={15} />
               </button>
@@ -187,60 +300,159 @@ function MobileShell() {
         )}
       </Show>
 
+      <Show when={newWsOpen()}>
+        <section class="msheet">
+          <header class="mhead">
+            <span class="mhead-tab">
+              <Icon name="plus" size={14} />
+              <span class="mhead-title">{tl('New workspace')}</span>
+            </span>
+            <span class="spacer" />
+            <button class="iconbtn" aria-label={tl('Close')} onClick={() => setNewWsOpen(false)}>
+              <Icon name="close" size={15} />
+            </button>
+          </header>
+          <div class="msheet-body">
+            <WorkspaceMenu
+              inSheet
+              onClose={() => {
+                setNewWsOpen(false);
+                setMobileMenu(false);
+              }}
+            />
+          </div>
+        </section>
+      </Show>
+
+      <Show when={layoutsOpen()}>
+        <section class="msheet">
+          <header class="mhead">
+            <span class="mhead-tab">
+              <Icon name="layout" size={14} />
+              <span class="mhead-title">{tl('Layouts')}</span>
+            </span>
+            <span class="spacer" />
+            <button class="iconbtn" aria-label={tl('Close')} onClick={() => setLayoutsOpen(false)}>
+              <Icon name="close" size={15} />
+            </button>
+          </header>
+          <div class="msheet-body">
+            <LayoutsMenu
+              inSheet
+              onClose={() => {
+                setLayoutsOpen(false);
+                setMobileMenu(false);
+              }}
+            />
+          </div>
+        </section>
+      </Show>
+
       <Show when={mobileMenu()}>
         <div class="mscrim" onClick={() => setMobileMenu(false)} />
-        <nav class="mdrawer">
-          {/* Charts have their own section below: `tpo` is one of them, and
-              asking for it here would make a new one every time. */}
-          <For each={PANEL_TYPES.filter((t) => t !== 'chart' && t !== 'tpo')}>
-            {(type) => (
-              <button onClick={() => show(type)}>
-                <span class="grow">{tl(PANEL_TITLE[type])}</span>
-                <Show when={type === 'alerts' && unread() > 0}>
-                  <span class="al-badge">{unread()}</span>
-                </Show>
-              </button>
-            )}
-          </For>
-          <Show when={charts().length > 1}>
-            <hr />
-            <div class="cap">{tl('Charts')}</div>
-            <For each={charts()}>
-              {(c) => (
-                <button
-                  classList={{ cur: c.id === chart()?.id }}
-                  onClick={() => {
-                    focusPanel(c.id);
-                    setMobileMenu(false);
-                  }}
-                >
-                  {panelTitle(c)}
+        <nav class="mdrawer" aria-label={tl('Menu')}>
+          <div class="mdrawer-head">
+            <div class="mdrawer-brand">
+              <Brand />
+              <span class="mdrawer-ws" title={currentWorkspaceName()}>{currentWorkspaceName()}</span>
+            </div>
+            <button class="iconbtn" aria-label={tl('Close')} onClick={() => setMobileMenu(false)}>
+              <Icon name="close" size={15} />
+            </button>
+          </div>
+          <div class="mdrawer-list">
+            <div class="cap">{tl('Workspaces')}</div>
+            <For each={workspaceTabs()}>
+              {(tab) => (
+                <button classList={{ cur: tab.id === activeWorkspace() }} onClick={() => selectWorkspace(tab.id)}>
+                  <Icon name="layers" size={16} />
+                  <span class="grow">{tab.name}</span>
                 </button>
               )}
             </For>
-          </Show>
-          <hr />
-          <button
-            onClick={() => {
-              setTrainingOpen(false);
-              setJournalOpen(true);
-              setMobileMenu(false);
-            }}
-          >
-            {tl('Journal')}
-          </button>
-          <button
-            onClick={() => {
-              setJournalOpen(false);
-              setTrainingOpen(true);
-              setMobileMenu(false);
-            }}
-          >
-            {tl('Training')}
-          </button>
-          <button onClick={overlay('palette')}>{tl('Commands')}</button>
-          <button onClick={overlay('settings')}>{tl('Settings')}</button>
-          <button onClick={overlay('help')}>{tl('Shortcuts')}</button>
+            <button classList={{ cur: newWsOpen() }} onClick={openNewWorkspace}>
+              <Icon name="plus" size={16} />
+              <span class="grow">{tl('New workspace')}</span>
+            </button>
+            <button classList={{ cur: layoutsOpen() }} onClick={openLayouts}>
+              <Icon name="layout" size={16} />
+              <span class="grow">{tl('Layouts')}</span>
+            </button>
+            <Show when={charts().length > 1}>
+              <hr />
+              <div class="cap">{tl('Charts')}</div>
+              <For each={charts()}>
+                {(c) => (
+                  <button
+                    classList={{ cur: c.id === chart()?.id }}
+                    onClick={() => {
+                      focusPanel(c.id);
+                      setSheet(null);
+                      setLayoutsOpen(false);
+                      setNewWsOpen(false);
+                      setMobileMenu(false);
+                      setMobileView('single');
+                    }}
+                  >
+                    <Icon name={c.type === 'chart' && c.tpo ? 'tpo' : 'candles'} size={16} />
+                    <span class="grow">{panelTitle(c)}</span>
+                  </button>
+                )}
+              </For>
+            </Show>
+            <hr />
+            <div class="cap">{tl('Panels')}</div>
+            {/* Charts have their own section above: `tpo` is one of them, and
+                asking for it here would make a new one every time. */}
+            <For each={PANEL_TYPES.filter((t) => t !== 'chart' && t !== 'tpo')}>
+              {(type) => (
+                <button classList={{ cur: open()?.type === type }} onClick={() => show(type)}>
+                  <Icon name={PANEL_ICON[type]} size={16} />
+                  <span class="grow">{tl(PANEL_TITLE[type])}</span>
+                  <Show when={type === 'alerts' && unread() > 0}>
+                    <span class="al-badge">{unread()}</span>
+                  </Show>
+                </button>
+              )}
+            </For>
+            <hr />
+            <button
+              onClick={() => {
+                setTrainingOpen(false);
+                setJournalOpen(true);
+                setLayoutsOpen(false);
+                setNewWsOpen(false);
+                setMobileMenu(false);
+              }}
+            >
+              <Icon name="pencil" size={16} />
+              <span class="grow">{tl('Journal')}</span>
+            </button>
+            <button
+              onClick={() => {
+                setJournalOpen(false);
+                setTrainingOpen(true);
+                setLayoutsOpen(false);
+                setNewWsOpen(false);
+                setMobileMenu(false);
+              }}
+            >
+              <Icon name="indicators" size={16} />
+              <span class="grow">{tl('Training')}</span>
+            </button>
+            <button onClick={overlay('palette')}>
+              <Icon name="layout" size={15} />
+              <span class="grow">{tl('Commands')}</span>
+            </button>
+            <button onClick={overlay('settings')}>
+              <Icon name="settings" size={16} />
+              <span class="grow">{tl('Settings')}</span>
+            </button>
+            <button onClick={overlay('help')}>
+              <Icon name="command" size={15} />
+              <span class="grow">{tl('Shortcuts')}</span>
+            </button>
+          </div>
         </nav>
       </Show>
     </>
@@ -264,6 +476,7 @@ function SplitView(props: { node: SplitNode }) {
   const sizes = () => live() ?? props.node.sizes;
 
   const startDrag = (index: number, e: PointerEvent) => {
+    if (mobile()) return;
     e.preventDefault();
     const gutter = e.currentTarget as HTMLElement;
     gutter.setPointerCapture(e.pointerId);
@@ -338,6 +551,7 @@ function TabsView(props: { node: TabsNode }) {
   const [zone, setZone] = createSignal<DropZone | null>(null);
   /** Over the tab strip: the place among the tabs a tab let go would take, and where to mark it. */
   const [slot, setSlot] = createSignal<{ at: number; x: number } | null>(null);
+  let tabsEl!: HTMLDivElement;
   let list!: HTMLDivElement;
   const slotAt = (e: DragEvent) => {
     const box = list.getBoundingClientRect();
@@ -350,6 +564,123 @@ function TabsView(props: { node: TabsNode }) {
   useDismiss(adding, () => setAdding(false));
   const active = () => doc.panels[props.node.active];
   const focused = () => props.node.panels.includes(focusedPanelId() ?? '');
+
+  // In phone layout view, the first tap on an unselected panel only selects it
+  // (without reaching the chart/panel underneath); taps on the selected panel act normally.
+  createEffect(() => {
+    if (!mobile() || mobileView() !== 'layout') return;
+    const swallowedPointers = new Set<number>();
+    let swallowClick = false;
+    let clickTimer: number | undefined;
+
+    const resetClick = () => {
+      swallowClick = false;
+      if (clickTimer !== undefined) {
+        clearTimeout(clickTimer);
+        clickTimer = undefined;
+      }
+    };
+
+    const stop = (e: Event) => {
+      e.stopPropagation();
+      e.preventDefault();
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      swallowedPointers.delete(e.pointerId);
+      resetClick();
+      if (focused()) return;
+      swallowedPointers.add(e.pointerId);
+      swallowClick = true;
+      focusPanel(props.node.active);
+      stop(e);
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (!swallowedPointers.has(e.pointerId)) return;
+      stop(e);
+    };
+
+    const armClickReset = () => {
+      if (clickTimer !== undefined) clearTimeout(clickTimer);
+      clickTimer = window.setTimeout(resetClick, 400);
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (!swallowedPointers.has(e.pointerId)) return;
+      swallowedPointers.delete(e.pointerId);
+      stop(e);
+      armClickReset();
+    };
+
+    const onPointerCancel = (e: PointerEvent) => {
+      if (!swallowedPointers.has(e.pointerId)) return;
+      swallowedPointers.delete(e.pointerId);
+      resetClick();
+      stop(e);
+    };
+
+    const onWindowPointerEnd = (e: PointerEvent) => {
+      if (!swallowedPointers.delete(e.pointerId)) return;
+      if (e.type === 'pointercancel') resetClick();
+      else armClickReset();
+    };
+
+    const onClick = (e: MouseEvent) => {
+      if (!swallowClick) return;
+      resetClick();
+      stop(e);
+    };
+
+    const onMouseOrTouch = (e: Event) => {
+      if (swallowedPointers.size === 0 && !swallowClick) return;
+      stop(e);
+    };
+
+    const onContextOrAux = (e: Event) => {
+      if (swallowedPointers.size === 0 && !swallowClick) return;
+      resetClick();
+      stop(e);
+    };
+
+    tabsEl.addEventListener('pointerdown', onPointerDown, true);
+    tabsEl.addEventListener('pointermove', onPointerMove, true);
+    tabsEl.addEventListener('pointerup', onPointerUp, true);
+    tabsEl.addEventListener('pointercancel', onPointerCancel, true);
+    tabsEl.addEventListener('click', onClick, true);
+    tabsEl.addEventListener('dblclick', onContextOrAux, true);
+    tabsEl.addEventListener('auxclick', onContextOrAux, true);
+    tabsEl.addEventListener('contextmenu', onContextOrAux, true);
+    tabsEl.addEventListener('mousedown', onMouseOrTouch, true);
+    tabsEl.addEventListener('mouseup', onMouseOrTouch, true);
+    tabsEl.addEventListener('touchstart', onMouseOrTouch, true);
+    tabsEl.addEventListener('touchmove', onMouseOrTouch, true);
+    tabsEl.addEventListener('touchend', onMouseOrTouch, true);
+    tabsEl.addEventListener('touchcancel', onMouseOrTouch, true);
+    window.addEventListener('pointerup', onWindowPointerEnd);
+    window.addEventListener('pointercancel', onWindowPointerEnd);
+
+    onCleanup(() => {
+      resetClick();
+      swallowedPointers.clear();
+      tabsEl.removeEventListener('pointerdown', onPointerDown, true);
+      tabsEl.removeEventListener('pointermove', onPointerMove, true);
+      tabsEl.removeEventListener('pointerup', onPointerUp, true);
+      tabsEl.removeEventListener('pointercancel', onPointerCancel, true);
+      tabsEl.removeEventListener('click', onClick, true);
+      tabsEl.removeEventListener('dblclick', onContextOrAux, true);
+      tabsEl.removeEventListener('auxclick', onContextOrAux, true);
+      tabsEl.removeEventListener('contextmenu', onContextOrAux, true);
+      tabsEl.removeEventListener('mousedown', onMouseOrTouch, true);
+      tabsEl.removeEventListener('mouseup', onMouseOrTouch, true);
+      tabsEl.removeEventListener('touchstart', onMouseOrTouch, true);
+      tabsEl.removeEventListener('touchmove', onMouseOrTouch, true);
+      tabsEl.removeEventListener('touchend', onMouseOrTouch, true);
+      tabsEl.removeEventListener('touchcancel', onMouseOrTouch, true);
+      window.removeEventListener('pointerup', onWindowPointerEnd);
+      window.removeEventListener('pointercancel', onWindowPointerEnd);
+    });
+  });
 
   const drop = (where: DropZone, at?: number) => {
     const id = dragging();
@@ -375,7 +706,7 @@ function TabsView(props: { node: TabsNode }) {
   };
 
   return (
-    <div class="tabs" classList={{ focused: focused(), maximized: props.node.panels.includes(maximized() ?? '') }} onPointerDown={() => focusPanel(props.node.active)}>
+    <div ref={tabsEl} class="tabs" classList={{ focused: focused(), maximized: props.node.panels.includes(maximized() ?? '') }} onPointerDown={() => focusPanel(props.node.active)}>
       <div
         class="tabstrip"
         onDragOver={(e) => {

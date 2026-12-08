@@ -5,7 +5,7 @@
  * array `[price, buy, sell, buyUsd, sellUsd, buyCnt, sellCnt]` for WASM
  * `set_footprint_ext`.
  */
-import { symbolOf } from './markets';
+import { parseMarket, symbolOf } from './markets';
 
 export interface FlowHistoryBar {
   t: number;
@@ -46,6 +46,8 @@ export class FlowHistoryFeed {
   /** Ensures latest page (and older pages up to `needBeforeMs` when scrolling left) is fetched. */
   async ensure(market: string, interval: string, needBeforeMs?: number): Promise<boolean> {
     this.reset(market, interval);
+    const venue = parseMarket(market)?.venue;
+    if (!venue || venue === 'index' || venue === 'idx') return false;
     const sym = symbolOf(market).toUpperCase();
     let anyAdded = false;
     const maxPages = needBeforeMs !== undefined ? 4 : 1;
