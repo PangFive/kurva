@@ -300,6 +300,7 @@ pub struct VpRow {
     pub vol: f64,
     pub buy: f64,
     pub sell: f64,
+    pub delta: f64,
     pub in_va: bool,
     pub is_poc: bool,
 }
@@ -1716,7 +1717,7 @@ fn paint_vprofile(frame: &mut Frame, d: &Placed<'_>, a: (f32, f32), b: (f32, f32
         }
 
         if matches!(vp_type, VpProfileType::DeltaVol | VpProfileType::Delta) && vp.max_abs_delta > 0.0 {
-            let delta = row.buy - row.sell;
+            let delta = row.delta;
             let max_w = if vp_type == VpProfileType::Delta { vol_max_w } else { del_max_w };
             let w = (delta.abs() / vp.max_abs_delta) as f32 * max_w;
             if w >= 0.5 {

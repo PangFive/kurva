@@ -4636,6 +4636,7 @@ impl Chart {
         let at = |price: f64| ((price / row).floor() as i64 - r0).clamp(0, n as i64 - 1) as usize;
         let mut buy_bins = vec![0.0f64; n];
         let mut sell_bins = vec![0.0f64; n];
+        let mut flow_delta = vec![0.0f64; n];
 
         let bar_taker_buy = |k: &Candle| -> f64 {
             let v = k.volume.max(0.0);
@@ -4685,6 +4686,7 @@ impl Chart {
                         let r = at((p_lo + p_hi) * 0.5);
                         buy_bins[r] += buy;
                         sell_bins[r] += sell;
+                        flow_delta[r] += buy - sell;
                     } else {
                         let (r_lo, r_hi) = (at(p_lo), at(p_hi));
                         let span = (p_hi - p_lo).max(1e-9);
@@ -4695,6 +4697,7 @@ impl Chart {
                                 let w = overlap / span;
                                 buy_bins[r] += buy * w;
                                 sell_bins[r] += sell * w;
+                                flow_delta[r] += (buy - sell) * w;
                             }
                         }
                     }
@@ -4725,8 +4728,11 @@ impl Chart {
                     for &(price, fb, fs) in &self.footprint[fi].levels {
                         if fb + fs > 0.0 && price.is_finite() {
                             let r = at(price);
-                            buy_bins[r] += fb.max(0.0);
-                            sell_bins[r] += fs.max(0.0);
+                            let fb = fb.max(0.0);
+                            let fs = fs.max(0.0);
+                            buy_bins[r] += fb;
+                            sell_bins[r] += fs;
+                            flow_delta[r] += fb - fs;
                         }
                     }
                     continue;
@@ -4776,7 +4782,7 @@ impl Chart {
                 max_vol = tot(k);
                 poc = k;
             }
-            max_abs_delta = max_abs_delta.max((buy_bins[r] - sell_bins[r]).abs());
+            max_abs_delta = max_abs_delta.max(flow_delta[r].abs());
         }
         if total_vol <= 0.0 || max_vol <= 0.0 {
             return None;
@@ -4813,6 +4819,7 @@ impl Chart {
                 vol: buy_bins[r] + sell_bins[r],
                 buy: buy_bins[r],
                 sell: sell_bins[r],
+                delta: flow_delta[r],
                 in_va: r >= va_lo_r && r <= va_hi_r,
                 is_poc: r == poc_r,
             })
@@ -8577,6 +8584,29 @@ mod tests {
         c.set_drawings(vec![d]);
         let coarse = c.place(&c.drawings[0], false).unwrap().vprofile.unwrap();
         assert!(coarse.rows.len() * 4 < prof.rows.len(), "vpTicks=100 ({}) must be much coarser than vpTicks=10 ({})", coarse.rows.len(), prof.rows.len());
+    }
+
+    #[test]
+    fn frvp_delta_rows_come_only_from_per_price_flow() {
+        let mut c = chart();
+        let t0 = 1_700_000_000_000i64;
+        let candles: Vec<Candle> = (0..60)
+            .map(|i| {
+                let p = 60_000.0 - i as f64 * 5.0;
+                Candle { open_time: t0 + i * 300_000, open: p, high: p + 4.5, low: p - 7.5, close: p - 5.0, volume: 10.0, quote_volume: None, taker_buy: Some(4.0) }
+            })
+            .collect();
+        c.set_candles(candles);
+        c.render(0);
+        let a = Anchor { time: (t0 + 5 * 300_000) as f64, price: 60_000.0 };
+        let b = Anchor { time: (t0 + 45 * 300_000) as f64, price: 59_800.0 };
+        c.set_drawings(vec![DrawingShape::new(Some(1), DrawingKind::VolumeProfile, vec![a, b])]);
+        let bare = c.place(&c.drawings[0], false).unwrap().vprofile.unwrap();
+        assert!(bare.total_vol > 0.0 && bare.net_delta < 0.0, "totals keep the candles' split");
+        assert_eq!(bare.max_abs_delta, 0.0, "a candle does not say which price was bought");
+        c.set_frvp_feed(vec![], vec![], vec![FrvpFlowBar { time: t0 + 25 * 300_000, dur_ms: 300_000, levels: vec![(59_875.0, 59_875.0, 100.0, 20.0)] }]);
+        let fed = c.place(&c.drawings[0], false).unwrap().vprofile.unwrap();
+        assert!((fed.max_abs_delta - 80.0).abs() < 1e-9, "{}", fed.max_abs_delta);
     }
 
     #[test]
