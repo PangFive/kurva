@@ -194,7 +194,7 @@ async function fetchExchange(url: string): Promise<Response> {
       clearTimeout(timer);
       // Begun: the body has what is left of the whole answer's time.
       setTimeout(() => abort.abort(), WHOLE_MS - (Date.now() - started));
-      reached(host);
+      if (!res.url.includes('/proxy/http')) reached(host);
       return res;
     } catch (e) {
       clearTimeout(timer);

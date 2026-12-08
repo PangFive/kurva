@@ -198,6 +198,7 @@ export class StudyFeeds {
 
   /** One page of the heatmap, merged into what is held and the whole handed to the engine. */
   private async bookPage(book: BookPages, end?: number, signal?: AbortSignal, overrideUrl?: string): Promise<void> {
+    let delivered = false;
     try {
       const target = overrideUrl ?? (end === undefined ? book.url : `${book.url}&end=${Math.floor(end)}`);
       const r = await fetch(target, { signal });
@@ -220,8 +221,14 @@ export class StudyFeeds {
       // An older page with nothing older in it: the feed holds no more.
       if (end !== undefined && !(book.oldest < before)) book.done = true;
       this.pushBook(book);
+      delivered = book.cols.size > 0;
     } catch {
       // A refresh will come.
+    } finally {
+      if (!delivered && this.book === book && book.cols.size === 0 && this.bookPending) {
+        this.bookPending = false;
+        this.onData?.();
+      }
     }
   }
 

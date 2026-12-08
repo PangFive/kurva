@@ -64,11 +64,12 @@ export function HeatmapSettings(props: {
     if (!isBook()) return false;
     const s = stats();
     if (!s) return false;
-    return Boolean(s.pending) || (s.unit !== undefined && s.unit !== wantUnit()) || (s.mode !== undefined && s.mode !== wantMode());
+    return (s.unit !== undefined && s.unit !== wantUnit()) || (s.mode !== undefined && s.mode !== wantMode());
   };
+  const isLoading = () => isBook() && Boolean(stats()?.pending);
   createEffect(() => {
     const s = stats();
-    const needsWait = isBook() ? (!s || s.max <= 0 || unitMismatch()) : (!s || s.max <= 0);
+    const needsWait = isBook() ? (!s || s.max <= 0 || isLoading() || unitMismatch()) : (!s || s.max <= 0);
     if (!needsWait) return;
     const timer = window.setTimeout(() => setPollTick((n) => n + 1), 220);
     onCleanup(() => window.clearTimeout(timer));
@@ -82,8 +83,8 @@ export function HeatmapSettings(props: {
 
   const isUsd = () => wantUnit() === 'usd';
   const dataMax = () => {
-    if (unitMismatch()) return 0;
-    const m = stats()?.max ?? 0;
+    if (isLoading()) return 0;
+    const m = unitMismatch() ? 0 : (stats()?.max ?? 0);
     return m > 0 ? m : isUsd() ? 63_700_000 : 1080;
   };
   const fmtMetric = (v: number) => {
@@ -100,11 +101,11 @@ export function HeatmapSettings(props: {
   const ceilPct = () => Math.min(100, Math.max(thrPct() + 0.01, val(ceilingIdx(), isBook() ? 20 : 70)));
   const thrAbs = () => Math.round((dataMax() * thrPct()) / 100);
   const ceilAbs = () => Math.round((dataMax() * ceilPct()) / 100);
-  const thrText = () => (unitMismatch() ? '…' : fmtMetric(thrAbs()));
-  const ceilText = () => (unitMismatch() ? '…' : fmtMetric(ceilAbs()));
-  const maxText = () => (unitMismatch() ? '…' : fmtMetric(dataMax()));
+  const thrText = () => (isLoading() ? 'Loading…' : fmtMetric(thrAbs()));
+  const ceilText = () => (isLoading() ? 'Loading…' : fmtMetric(ceilAbs()));
+  const maxText = () => (isLoading() ? 'Loading…' : fmtMetric(dataMax()));
   const setAbsThreshold = (raw: string) => {
-    if (unitMismatch()) return;
+    if (isLoading()) return;
     const v = Number(raw);
     if (Number.isFinite(v) && dataMax() > 0) {
       const pct = Math.round(Math.max(0, Math.min(89.99, ceilPct() - 0.01, (v / dataMax()) * 100)) * 100) / 100;
@@ -112,7 +113,7 @@ export function HeatmapSettings(props: {
     }
   };
   const setAbsCeiling = (raw: string) => {
-    if (unitMismatch()) return;
+    if (isLoading()) return;
     const v = Number(raw);
     if (Number.isFinite(v) && dataMax() > 0) {
       const pct = Math.round(Math.max(1, thrPct() + 0.01, Math.min(100, (v / dataMax()) * 100)) * 100) / 100;
@@ -344,9 +345,9 @@ export function HeatmapSettings(props: {
             <span>Threshold</span>
             <input
               type="number"
-              value={unitMismatch() ? '' : thrAbs()}
-              placeholder={unitMismatch() ? '…' : undefined}
-              disabled={unitMismatch()}
+              value={isLoading() ? '' : thrAbs()}
+              placeholder={isLoading() ? 'Loading…' : undefined}
+              disabled={isLoading()}
               onInput={(e) => setAbsThreshold(e.currentTarget.value)}
               onChange={(e) => setAbsThreshold(e.currentTarget.value)}
             />
@@ -355,9 +356,9 @@ export function HeatmapSettings(props: {
             <span>Ceiling</span>
             <input
               type="number"
-              value={unitMismatch() ? '' : ceilAbs()}
-              placeholder={unitMismatch() ? '…' : undefined}
-              disabled={unitMismatch()}
+              value={isLoading() ? '' : ceilAbs()}
+              placeholder={isLoading() ? 'Loading…' : undefined}
+              disabled={isLoading()}
               onInput={(e) => setAbsCeiling(e.currentTarget.value)}
               onChange={(e) => setAbsCeiling(e.currentTarget.value)}
             />
@@ -402,7 +403,7 @@ export function HeatmapSettings(props: {
           </div>
           <div class="hm-row">
             <span class="hm-lbl">Source</span>
-            <div class="hm-seg three" style={{ width: 'auto', 'min-width': '186px' }}>
+            <div class="hm-seg three hm-src-seg">
               <button type="button" classList={{ active: wantProfileSrc() === 0 }} onClick={() => set(16, 0)}>Auto</button>
               <button type="button" classList={{ active: wantProfileSrc() === 1 }} onClick={() => set(16, 1)}>Live book</button>
               <button type="button" classList={{ active: wantProfileSrc() === 2 }} onClick={() => set(16, 2)}>Heatmap</button>

@@ -323,9 +323,12 @@ interface BuiltIn {
   heatScale?: number;
   legendShut?: boolean;
   footprint?: boolean;
+  footprintMode?: string;
+  footprintSignals?: boolean;
+  footprintNakedPoc?: boolean;
   volume?: boolean;
   /** Optional custom panel arrangement instead of the default watchlist+flow+liquidations sidebar. */
-  sidebar?: 'dom-watchlist' | 'why-compare';
+  sidebar?: 'dom-watchlist' | 'why-compare' | 'scalping';
   look: Look;
 }
 
@@ -364,6 +367,25 @@ const BUILT_IN: readonly BuiltIn[] = [
     sidebar: 'why-compare',
     look: { heat: ['book'], bubbles: true, profile: true, subs: ['line'] },
   },
+  {
+    id: 'scalping',
+    name: 'Scalping',
+    shows: ['Footprint (Bid × Ask)', 'Liquidity Heatmap', 'Big traders', 'Volume Bubble Delta', 'VPVR', 'CVD', '5m context chart', 'DOM', 'Tape', 'Liquidations'],
+    studies: 'bookheat:0:100:7:1:1:3:21:0:0:0:0:0:1:1:1:0,bigtraders:0:25:0:0:0:0:2.5:0.2:2:10:40:1:1:0:0:0:2:40:10:0:0:3:2:0:6:0,volbubbles:1:25:20:0.35:0.5:2:20:1:0:0,vpvr:200:70:14:0,cvd:0:0:0',
+    hidden: 'ribbon,ema200,volume,liquidations',
+    removed: 'ribbon,volume,liquidations',
+    studyStyles: { 'cvd:0:0:0/cvd': '#ff9800,,' },
+    paneWeights: 'price:3.2,cvd:0.8',
+    timeframe: '1m',
+    heatScale: 5,
+    legendShut: true,
+    footprint: true,
+    footprintMode: 'ba',
+    footprintSignals: true,
+    footprintNakedPoc: true,
+    sidebar: 'scalping',
+    look: { heat: ['book'], bubbles: true, profile: true, subs: ['line'] },
+  },
   { id: 'order_flow', name: 'Order flow', shows: ['Liquidity Heatmap', 'Footprint', 'Volume', 'CVD', 'Taker Buy/Sell Volume (USD)'], studies: 'bookheat,cvd,taker', footprint: true, volume: true, look: { heat: ['book'], volume: true, subs: ['line', 'hist'] } },
   { id: 'liquidation', name: 'Liquidation hunt', shows: ['Liquidation Heatmap', 'Pair Liquidations', 'Open Interest', 'Funding Rate'], studies: 'liqheat,liq,oi,funding', look: { heat: ['liq'], subs: ['hist', 'area', 'line'] } },
   { id: 'sentiment', name: 'Derivatives sentiment', shows: ['Open Interest', 'Funding Rate', 'Aggregated Long/Short Ratio', 'Fear & Greed'], studies: 'oi,funding,ls,fng', look: { subs: ['area', 'hist', 'line', 'line'] } },
@@ -386,6 +408,9 @@ function builtinLayout(id: string): Layout {
     .map((s) => (s === 'oi' && venue ? `oi:${venue}` : s))
     .join(',');
   if (b.footprint) chart.footprint = true;
+  if (b.footprintMode !== undefined) chart.footprintMode = b.footprintMode;
+  if (b.footprintSignals !== undefined) chart.footprintSignals = b.footprintSignals;
+  if (b.footprintNakedPoc !== undefined) chart.footprintNakedPoc = b.footprintNakedPoc;
   if (b.hidden !== undefined) chart.hidden = b.hidden;
   if (b.removed !== undefined) chart.removed = b.removed;
   if (b.studyStyles) chart.studyStyles = { ...b.studyStyles };
@@ -432,6 +457,29 @@ function builtinLayout(id: string): Layout {
       panels: Object.fromEntries([chart, watchlist, dom, compareChart].map((p) => [p.id, p])),
       links,
       sync: { symbol: false, interval: false, crosshair: false, time: false },
+    };
+  }
+  if (b.sidebar === 'scalping') {
+    const at = { link: 'green' as const, market: chart.market, timeframe: chart.timeframe };
+    const contextChart: ChartPanelState = {
+      ...(newPanel('chart', { link: null, market: chart.market, timeframe: '5m' }) as ChartPanelState),
+      studies: 'vpvr:200:70:14:0',
+      hidden: 'ribbon,ema200,liquidations',
+      removed: 'ribbon,volume,liquidations',
+      legendShut: true,
+    };
+    const dom = { ...newPanel('dom', at), unit: 'usd' as const };
+    const tape = newPanel('tape', at);
+    const liquidations = newPanel('liquidations', at);
+    const watchlist = newPanel('watchlist', at);
+    const links = Object.fromEntries(LINK_COLORS.map((c) => [c, c === 'green' ? { market: at.market, timeframe: at.timeframe } : { market: DEFAULT_MARKET, timeframe: DEFAULT_TIMEFRAME }])) as Record<LinkColor, LinkState>;
+    const leftCol: LayoutNode = { kind: 'split', id: uid('split'), dir: 'column', sizes: [0.72, 0.28], children: [tabsFor(chart), tabsFor(contextChart)] };
+    const rightCol: LayoutNode = { kind: 'split', id: uid('split'), dir: 'column', sizes: [0.62, 0.38], children: [tabsFor(tape), tabsFor(liquidations, watchlist)] };
+    return {
+      root: { kind: 'split', id: uid('split'), dir: 'row', sizes: [0.62, 0.18, 0.2], children: [leftCol, tabsFor(dom), rightCol] },
+      panels: Object.fromEntries([chart, contextChart, dom, tape, liquidations, watchlist].map((p) => [p.id, p])),
+      links,
+      sync: { symbol: true, interval: false, crosshair: true, time: true },
     };
   }
   return chartWorkspace(chart);

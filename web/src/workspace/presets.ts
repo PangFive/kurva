@@ -89,6 +89,49 @@ export const LAYOUTS: readonly LayoutPreset[] = [
     },
   },
   {
+    id: 'scalping',
+    name: 'Scalping',
+    note: 'BTC 1m scalping: Bid × Ask footprint with signals and naked POCs, Liquidity Heatmap, Big traders, Volume Bubble Delta, VPVR and CVD; a 5m context chart, DOM, Tape and Liquidations',
+    build: () => {
+      const green = { market: 'binance-perp:BTCUSDT', timeframe: '1m' };
+      const at = { link: 'green' as const, ...green };
+      const chart: ChartPanelState = {
+        ...bareChart(at),
+        footprint: true,
+        footprintMode: 'ba',
+        footprintSignals: true,
+        footprintNakedPoc: true,
+        studies: 'bookheat:0:100:7:1:1:3:21:0:0:0:0:0:1:1:1:0,bigtraders:0:25:0:0:0:0:2.5:0.2:2:10:40:1:1:0:0:0:2:40:10:0:0:3:2:0:6:0,volbubbles:1:25:20:0.35:0.5:2:20:1:0:0,vpvr:200:70:14:0,cvd:0:0:0',
+        hidden: 'ribbon,ema200,volume,liquidations',
+        removed: 'ribbon,volume,liquidations',
+        studyStyles: { 'cvd:0:0:0/cvd': '#ff9800,,' },
+        paneWeights: 'price:3.2,cvd:0.8',
+        legendShut: true,
+        heatScale: 5,
+      };
+      const contextChart: ChartPanelState = {
+        ...bareChart({ link: null, market: green.market, timeframe: '5m' }),
+        studies: 'vpvr:200:70:14:0',
+        hidden: 'ribbon,ema200,liquidations',
+        legendShut: true,
+      };
+      const dom = { ...newPanel('dom', at), unit: 'usd' as const };
+      const tape = newPanel('tape', at);
+      const liquidations = newPanel('liquidations', at);
+      const watchlist = newPanel('watchlist', at);
+      return {
+        root: split('row', [0.62, 0.18, 0.2], [
+          split('column', [0.72, 0.28], [tabsFor(chart), tabsFor(contextChart)]),
+          tabsFor(dom),
+          split('column', [0.62, 0.38], [tabsFor(tape), tabsFor(liquidations, watchlist)]),
+        ]),
+        panels: byId(chart, contextChart, dom, tape, liquidations, watchlist),
+        links: links(green),
+        sync: { symbol: true, interval: false, crosshair: true, time: true },
+      };
+    },
+  },
+  {
     id: 'blank',
     name: 'Blank',
     note: 'Clean chart with Visible Range Volume Profile (VPVR) beside Watchlist, DOM and Liquidations',

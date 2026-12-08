@@ -2683,6 +2683,7 @@ body { background: var(--border); font-feature-settings: 'tnum' 1; }
 .hm-seg { display: grid; grid-template-columns: repeat(2, 1fr); gap: 3px; background: var(--lg-surface); border: 1px solid var(--lg-line); border-radius: 6px; padding: 2px; min-width: 165px; }
 .hm-seg.three { grid-template-columns: repeat(3, 1fr); width: 100%; }
 .hm-seg.four { grid-template-columns: repeat(4, 1fr); width: 100%; }
+.hm-seg.hm-src-seg { width: auto; min-width: 186px; }
 .hm-seg button { background: transparent; border: 1px solid transparent; border-radius: 4px; color: var(--text-2); padding: 4px 8px; font-size: 11.5px; cursor: pointer; font-weight: 500; }
 .hm-seg button.active { background: var(--lg-elevated); color: #fff; border-color: #ffffff44; font-weight: 600; }
 .hm-seg button:disabled { opacity: 0.4; cursor: not-allowed; }
@@ -2723,6 +2724,23 @@ body { background: var(--border); font-feature-settings: 'tnum' 1; }
 .hm-select { min-width: 148px; height: 30px; line-height: 1.2; background: var(--lg-surface); border: 1px solid var(--lg-line); border-radius: 6px; padding: 0 8px; color: #fff; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; }
 .hm-select option { background: #14171f; color: #e8eaef; }
 .hm-meta { font-size: 11px; font-weight: 500; color: var(--text-3); font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+  .hm-set { min-width: 0; max-width: 100%; }
+  .hm-row { flex-direction: column; align-items: stretch; gap: 6px; }
+  .hm-sec-head { flex-wrap: wrap; gap: 4px 8px; }
+  .hm-seg, .hm-seg.hm-src-seg { width: 100%; min-width: 0; box-sizing: border-box; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hm-seg.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .hm-seg.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .hm-seg button { min-width: 0; padding: 4px; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hm-pal-box { width: 100%; min-width: 0; }
+  .hm-pal-menu { left: 0; right: 0; width: 100%; box-sizing: border-box; }
+  .hm-select { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
+  .hm-num { width: 100%; box-sizing: border-box; }
+  .hm-grid2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hm-field { min-width: 0; }
+  .hm-field input { min-width: 0; }
+  .hm-toggle-row > div { min-width: 0; flex: 1; }
+}
 
 /* ---- DOM Book | Walls | Wall events Tabs ---- */
 .dom-tabs { display: grid; grid-template-columns: repeat(3, 1fr); border-bottom: 1px solid var(--lg-line); background: var(--lg-surface); flex: none; }

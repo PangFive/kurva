@@ -5,6 +5,7 @@
  * nothing here touches the DOM.
  */
 import type { Venue } from '../lib/markets';
+import { resolveWsRoute } from '../lib/net-proxy';
 import { block, isBlocked as known, onWake, reached } from './reach';
 
 export type SocketState = 'connecting' | 'live' | 'stalled' | 'retrying';
@@ -415,9 +416,11 @@ export class Connection {
   private hear(): void {
     this.heard = true;
     this.attempt = 0;
-    // It answers after all, whatever it did before.
-    reached(this.url);
-    reached(hostOf(this.url));
+    // It answers after all, whatever it did before — unless routed through the local proxy.
+    if (!this.ws?.url?.includes('/proxy/ws')) {
+      reached(this.url);
+      reached(hostOf(this.url));
+    }
     this.setState('live', true);
   }
 
@@ -456,18 +459,19 @@ export class Connection {
   private setState(state: SocketState, always = false): void {
     if (state === this.current && !always) return;
     this.current = state;
-    const relayed = isRelayed(this.url);
+    const relayed = isRelayed(this.url) || Boolean(this.ws?.url?.includes('/proxy/ws'));
     for (const set of this.topics.values()) for (const listener of set) listener.state(state, relayed);
   }
 
   private connect(): void {
     this.retryTimer = undefined;
     this.url = nextUrl(this.proto.urls, this.urlIndex);
+    const { proxied } = resolveWsRoute(this.url);
     const ws = new WebSocket(this.url);
     this.ws = ws;
     this.heard = false;
     this.lastHeard = Date.now();
-    const relayed = isRelayed(this.url);
+    const relayed = isRelayed(this.url) || proxied || Boolean(ws.url?.includes('/proxy/ws'));
     this.openTimer = setTimeout(() => {
       if (ws.readyState !== WebSocket.CONNECTING) return;
       // Neither open nor refused: the network is swallowing this host, so

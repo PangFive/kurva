@@ -71,3 +71,17 @@ Deno.test('dom & tape puts the book and every trade beside a one-minute chart, a
   assert([...of('chart'), ...of('dom'), ...of('tape')].every((p) => p.link === 'green'), 'one link: a new ticker moves all three');
   assertEquals(doc.links.green.timeframe, '1m');
 });
+
+Deno.test('scalping pairs a 1m Bid x Ask footprint chart and 5m context chart with DOM and tape', () => {
+  const doc = defaultWorkspace();
+  applyLayout(doc, preset('scalping'));
+  const shown = placed(doc.root).map((id) => doc.panels[id]!);
+  const of = (type: string) => shown.filter((p) => p.type === type);
+  assertEquals([of('chart').length, of('dom').length, of('tape').length, of('liquidations').length, of('watchlist').length], [2, 1, 1, 1, 1]);
+  const [main, context] = of('chart');
+  if (main?.type !== 'chart' || context?.type !== 'chart') throw new Error('not a chart');
+  assert(main.footprint && main.footprintMode === 'ba' && main.footprintSignals && main.footprintNakedPoc);
+  assertEquals(main.timeframe, '1m');
+  assertEquals(context.timeframe, '5m');
+  assert([main, ...of('dom'), ...of('tape'), ...of('liquidations'), ...of('watchlist')].every((p) => p.link === 'green'));
+});

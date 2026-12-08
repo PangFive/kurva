@@ -370,7 +370,7 @@ async function rest(url: string): Promise<unknown> {
   if (!isBlocked(host)) {
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(7_000) });
-      reached(host);
+      if (!res.url.includes('/proxy/http')) reached(host);
       if (!res.ok) throw new Error(`${host} answered ${res.status}`);
       return await res.json();
     } catch (e) {
