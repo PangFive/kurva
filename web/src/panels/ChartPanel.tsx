@@ -274,7 +274,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   /** The drawing whose settings dialog is open. */
   const [editing, setEditing] = createSignal<number | null>(null);
   /** The chart's menu, the TPO profile it was opened on, if any, and the bar with no footprint it may fill. */
-  const [menu, setMenu] = createSignal<{ x: number; y: number; tpo?: TpoHover; fill?: number } | null>(null);
+  /** `pin`: with the liquidity heatmap on, the time (ms) of the bar under the pointer to pin the book to; 0 where it is pinned already, to offer to unpin. */
+  const [menu, setMenu] = createSignal<{ x: number; y: number; tpo?: TpoHover; fill?: number; pin?: number } | null>(null);
   /** The profile menu's prices, folded out. */
   const [tpoPrices, setTpoPrices] = createSignal(false);
   /** The alert a right-click landed on, and where its menu opens. */
@@ -2831,7 +2832,10 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
             // On a TPO profile: MMT's menu for that profile, over the chart's own.
             const profile = tpoShown() ? (legend()?.tpo ?? undefined) : undefined;
             const fill = fillable();
-            setMenu({ x: Math.max(0, Math.min(p.x, box.clientWidth - 220)), y: Math.max(0, Math.min(p.y, box.clientHeight - (profile ? 300 : fill === undefined ? 120 : 150))), tpo: profile, fill });
+            // The liquidity heatmap's edge profile may be pinned to the book of the bar under the pointer, or let go.
+            const at = legend();
+            const pin = activeHeatmapSpec()?.kind !== 'bookheat' ? undefined : status().bookPin ? 0 : at && at.barX !== null ? at.time : undefined;
+            setMenu({ x: Math.max(0, Math.min(p.x, box.clientWidth - 220)), y: Math.max(0, Math.min(p.y, box.clientHeight - (profile ? 300 : fill === undefined ? 120 : 150) - (pin === undefined ? 0 : 30))), tpo: profile, fill, pin });
           }}
         >
           {/* A hairline over the chart while the footprint is fetched or filled: how far, or that something is under way. */}
@@ -3374,6 +3378,18 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                     }}
                   >
                     {tl('Fill footprint')}<span class="dim">{formatClock(m().fill!).slice(0, 5)}</span>
+                  </button>
+                  <hr />
+                </Show>
+                <Show when={m().pin !== undefined}>
+                  <button
+                    onClick={() => {
+                      send({ t: 'pinBook', id: sid, time: m().pin! });
+                      setMenu(null);
+                    }}
+                  >
+                    {m().pin ? tl('Pin book here') : tl('Unpin book')}
+                    <span class="dim">{formatDateTime(m().pin || status().bookPin || 0).slice(0, 16)}</span>
                   </button>
                   <hr />
                 </Show>

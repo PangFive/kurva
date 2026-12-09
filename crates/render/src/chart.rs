@@ -594,6 +594,10 @@ pub struct Chart {
     live_book_reach: f64,
     live_book_gen: u64,
     book_profile_kept: std::cell::RefCell<((u64, bool, bool, u64), crate::heatmap::Profile)>,
+    /// A past time the edge profile is pinned to; it reads the heatmap column at or before it.
+    book_pin: Option<i64>,
+    /// The pinned profile, kept for its grid generation, column time and row height.
+    book_pin_kept: std::cell::RefCell<((u64, i64, u64), crate::heatmap::Profile)>,
     /// The wall walk over the book's settled columns, kept between frames.
     walls_kept: std::cell::RefCell<crate::walls::Kept>,
     /// The footprint side panel's report, kept while what it was read from stays.
@@ -739,6 +743,8 @@ impl Chart {
             live_book_reach: 0.0,
             live_book_gen: 0,
             book_profile_kept: Default::default(),
+            book_pin: None,
+            book_pin_kept: Default::default(),
             walls_kept: Default::default(),
             footprint_report_kept: Default::default(),
             gex_raw: Vec::new(),
@@ -902,6 +908,7 @@ impl Chart {
             self.view_ready = false;
             // Another market on its way: the last one's footprint is not its.
             self.footprint.clear();
+            self.book_pin = None;
         }
         if let Some((from, to)) = self.span {
             self.frame_span(from, to);
@@ -1797,8 +1804,62 @@ impl Chart {
     pub fn set_wall_symbol(&mut self, symbol: &str) {
         if self.wall_symbol != symbol {
             self.wall_symbol = symbol.to_string();
+            // Another market: its book is not the one the pin was set on.
+            self.book_pin = None;
             self.touch();
         }
+    }
+
+    /// The heatmap column the pin stands on: the latest at or before the pinned time.
+    fn book_pin_column(&self) -> Option<usize> {
+        self.heatmaps[1].column_at_or_before(self.book_pin?)
+    }
+
+    /// Pins the edge profile to the book as the column at or before `time` (ms) held it;
+    /// a time of 0 or less, or the column already pinned, unpins.
+    pub fn pin_book(&mut self, time: f64) {
+        if !(time.is_finite() && time > 0.0) {
+            if self.book_pin.take().is_some() {
+                self.touch();
+            }
+            return;
+        }
+        let time = time as i64;
+        let next = self.heatmaps[1].column_at_or_before(time);
+        // No column at or before it (a bar older than the history held): nothing to pin to, and a pin
+        // stored anyway would switch itself on later, when older pages load.
+        if next.is_none() {
+            return;
+        }
+        let same = self.book_pin == Some(time) || (next.is_some() && next == self.book_pin_column());
+        self.book_pin = if same { None } else { Some(time) };
+        self.touch();
+    }
+
+    /// The pinned column's time in ms; 0 while unpinned or where no column is at or before the pin.
+    pub fn book_pinned(&self) -> f64 {
+        self.book_pin_column().and_then(|c| self.heatmaps[1].times.get(c)).map_or(0.0, |t| *t as f64)
+    }
+
+    /// The edge profile as the pinned column held it, with that column's time.
+    fn book_profile_pinned(&self, spec: &StudySpec) -> Option<(crate::heatmap::Profile, i64)> {
+        let col = self.book_pin_column()?;
+        let grid = &self.heatmaps[1];
+        let time = *grid.times.get(col)?;
+        let step = match self.book_profile_choice(spec) {
+            Some(choice) if choice.step > grid.step * (1.0 + 1e-9) => choice.step,
+            _ => grid.step,
+        };
+        if !(step > 0.0 && step.is_finite()) {
+            return None;
+        }
+        let key = (self.heat_generation[1], time, step.to_bits());
+        let mut kept = self.book_pin_kept.borrow_mut();
+        if kept.0 != key {
+            kept.0 = key;
+            kept.1 = grid.profile_at(col, step);
+        }
+        Some((kept.1.clone(), time))
     }
 
     /// The price at a time: the close of the bar that time falls in, including the live forming bar.
@@ -3342,14 +3403,17 @@ impl Chart {
             for (layer, kind) in [(0usize, StudyKind::LiqHeat), (1, StudyKind::BookHeat)] {
                 let Some(spec) = self.shown_spec(kind) else { continue };
                 let grid = &self.heatmaps[layer];
-                let custom_profile = (kind == StudyKind::BookHeat).then(|| self.book_profile(spec)).flatten();
+                // Pinned to a past column, the edge profile reads that column's book; the walls stay on the live one.
+                let pinned = (kind == StudyKind::BookHeat).then(|| self.book_profile_pinned(spec)).flatten();
+                let custom_profile = if pinned.is_some() { None } else { (kind == StudyKind::BookHeat).then(|| self.book_profile(spec)).flatten() };
                 if grid.is_empty() && custom_profile.is_none() {
                     continue;
                 }
                 let x_of = |t: i64| time_to_logical(&self.times, t as f64).map(|l| self.time.x(l) as f32);
                 let y = |p: f64| price.scale.y(p) as f32;
                 // The book's edge profile splits at the price: bids below, asks above.
-                let sides = (kind == StudyKind::BookHeat).then(|| self.close_at(i64::MAX).map(|p| (p, crate::walls::BID, crate::walls::ASK))).flatten();
+                let split_at = pinned.as_ref().map_or(i64::MAX, |(_, time)| *time);
+                let sides = (kind == StudyKind::BookHeat).then(|| self.close_at(split_at).map(|p| (p, crate::walls::BID, crate::walls::ASK))).flatten();
                 let decimals = self.precision();
                 let fmt = |p: f64| format_price(p, Some(decimals));
                 let unit = if kind == StudyKind::BookHeat && spec.params.get(9).copied().unwrap_or(0.0).round() as i64 == 1 {
@@ -3367,8 +3431,16 @@ impl Chart {
                     format: &fmt,
                 });
                 let close_at = |time: i64| self.close_at(time);
-                let view = crate::heatmap::View { plot: price.plot, x_of: &x_of, y: &y, bar_spacing: self.time.bar_spacing as f32, sides, background: t.background, close_at: Some(&close_at), hover, profile: custom_profile.as_ref() };
+                let view = crate::heatmap::View { plot: price.plot, x_of: &x_of, y: &y, bar_spacing: self.time.bar_spacing as f32, sides, background: t.background, close_at: Some(&close_at), hover, profile: pinned.as_ref().map(|(p, _)| p).or(custom_profile.as_ref()) };
                 crate::heatmap::paint(f, &view, grid, Self::heatmap_settings(spec), &mut self.heat_rasters[layer].borrow_mut(), self.heat_generation[layer]);
+                if let Some((_, time)) = &pinned {
+                    let s = Self::heatmap_settings(spec);
+                    if s.profile && s.show != 1 {
+                        let interval = self.timeframe.source().interval;
+                        let when = ticks::crosshair_label(self.shown_time(*time), interval.ms(), interval == Interval::Mo1);
+                        crate::heatmap::paint_pin(f, price.plot, x_of(*time), &format!("Book at {when}"), (t.font_px - 0.5).max(10.0));
+                    }
+                }
             }
         }
         // Session TPO profiles lie behind the candles, over the heatmaps: blocks to the right of each session's
@@ -8625,5 +8697,119 @@ mod tests {
         assert_eq!(c.close_at(closed_open), Some(closed_close));
         assert_eq!(c.close_at(live_open), Some(live_price));
         assert_eq!(c.close_at(i64::MAX), Some(live_price));
+    }
+
+    /// A chart with the liquidity heatmap on three columns, each of five levels holding 1 000, 2 000 and 3 000: their times.
+    fn pin_chart() -> (Chart, [i64; 3]) {
+        let mut c = chart();
+        // The feed's own rows, with the profile asked for rows twice as tall: the pinned profile has to follow it.
+        c.set_price_tick(1.0);
+        c.set_studies("bookheat:0:100:0:1:1:3:20:0:0:0:0:0:0:0:0:0:2:10");
+        let n = c.candles.len();
+        let mid = c.candles[n - 30].close;
+        let times = [c.candles[n - 40].open_time, c.candles[n - 30].open_time, c.candles[n - 20].open_time];
+        let cols: Vec<(i64, Vec<(f64, f64)>)> = times
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (*t, (-2..=2).map(|k| (mid + f64::from(k) * 5.0, 1_000.0 * (i as f64 + 1.0))).collect()))
+            .collect();
+        c.set_heatmap(1, crate::heatmap::Grid::from_columns(&cols, 5.0));
+        (c, times)
+    }
+
+    fn profile_total(p: &crate::heatmap::Profile) -> f32 {
+        p.rows.iter().sum()
+    }
+
+    #[test]
+    fn pinned_book_profile_reads_the_column_at_or_before_the_pin() {
+        let (mut c, times) = pin_chart();
+        let spec = c.shown_spec(StudyKind::BookHeat).unwrap().clone();
+        // Between the second and third columns: the second's book, not the newest.
+        c.pin_book((times[1] + 60_000) as f64);
+        assert_eq!(c.book_pinned(), times[1] as f64);
+        let (pinned, at) = c.book_profile_pinned(&spec).expect("a pinned profile");
+        assert_eq!(at, times[1]);
+        assert!((profile_total(&pinned) - 10_000.0).abs() < 1.0, "second column's five levels of 2 000: {}", profile_total(&pinned));
+        // Moving the pin on to the first column reads that one (the kept profile does not serve the old pin).
+        c.pin_book(times[0] as f64);
+        let (first, at) = c.book_profile_pinned(&spec).expect("a pinned profile");
+        assert_eq!(at, times[0]);
+        assert!((profile_total(&first) - 5_000.0).abs() < 1.0, "{}", profile_total(&first));
+        // The profile is on the choice's row height, which is the coarser one asked for.
+        let choice = c.book_profile_choice(&spec).unwrap();
+        assert!(choice.step > 5.0 && (first.step - choice.step).abs() < 1e-9, "{} vs {}", first.step, choice.step);
+        // Drawn, it still renders without a panic and carries the marker label.
+        c.render(1_800_000_000_000);
+    }
+
+    #[test]
+    fn unpinned_book_profile_is_the_newest_column_as_before() {
+        let (mut c, times) = pin_chart();
+        let spec = c.shown_spec(StudyKind::BookHeat).unwrap().clone();
+        let before = c.book_profile(&spec).expect("the feed's newest column on coarser rows");
+        assert!((profile_total(&before) - 15_000.0).abs() < 1.0, "newest column: five levels of 3 000: {}", profile_total(&before));
+        assert_eq!(c.book_pinned(), 0.0);
+        assert!(c.book_profile_pinned(&spec).is_none(), "nothing pinned: no pinned profile");
+        // Pinned, the walls' profile is still the live one; unpinned again, the same as before.
+        c.pin_book(times[0] as f64);
+        assert_eq!(c.book_profile(&spec), Some(before.clone()));
+        c.pin_book(0.0);
+        assert_eq!(c.book_profile(&spec), Some(before));
+    }
+
+    #[test]
+    fn pinning_the_same_column_twice_unpins() {
+        let (mut c, times) = pin_chart();
+        c.pin_book(times[1] as f64);
+        assert_eq!(c.book_pinned(), times[1] as f64);
+        // Another time inside the same column is the same pin.
+        c.pin_book((times[1] + 120_000) as f64);
+        assert_eq!(c.book_pinned(), 0.0, "the second pin on the column took it off");
+        c.pin_book(times[1] as f64);
+        c.pin_book(times[2] as f64);
+        assert_eq!(c.book_pinned(), times[2] as f64, "another column moves the pin");
+        c.pin_book(0.0);
+        assert_eq!(c.book_pinned(), 0.0);
+        c.pin_book(f64::NAN);
+        assert_eq!(c.book_pinned(), 0.0);
+    }
+
+    #[test]
+    fn a_pin_older_than_the_grid_stores_nothing() {
+        let (mut c, times) = pin_chart();
+        let spec = c.shown_spec(StudyKind::BookHeat).unwrap().clone();
+        c.pin_book((times[0] - 3_600_000) as f64);
+        assert_eq!(c.book_pinned(), 0.0, "no column at or before it");
+        assert!(c.book_pin.is_none(), "nothing stored for a time no column answers");
+        assert!(c.book_profile_pinned(&spec).is_none());
+        c.render(1_800_000_000_000);
+        // Older columns arriving later do not switch a pin on that was never made.
+        let n = c.candles.len();
+        let early = c.candles[n - 60].open_time;
+        let cols: Vec<(i64, Vec<(f64, f64)>)> = [early, times[0], times[1], times[2]].iter().map(|t| (*t, vec![(c.candles[n - 30].close, 500.0)])).collect();
+        c.set_heatmap(1, crate::heatmap::Grid::from_columns(&cols, 5.0));
+        assert_eq!(c.book_pinned(), 0.0, "the early column does not pin itself");
+        // A pin on a column that is there still works.
+        c.pin_book(early as f64);
+        assert_eq!(c.book_pinned(), early as f64);
+        // A later time with no column does not move or drop a pin that stands.
+        c.pin_book((early - 3_600_000) as f64);
+        assert_eq!(c.book_pinned(), early as f64);
+    }
+
+    #[test]
+    fn a_market_change_clears_the_pin() {
+        let (mut c, times) = pin_chart();
+        c.set_wall_symbol("BTCUSDT");
+        c.pin_book(times[1] as f64);
+        assert_eq!(c.book_pinned(), times[1] as f64);
+        c.set_wall_symbol("BTCUSDT");
+        assert_eq!(c.book_pinned(), times[1] as f64, "the same market keeps it");
+        c.set_wall_symbol("ETHUSDT");
+        assert_eq!(c.book_pinned(), 0.0, "another market drops it");
+        c.pin_book(times[1] as f64);
+        c.set_candles(Vec::new());
+        assert_eq!(c.book_pinned(), 0.0, "so do emptied candles on the way to another market");
     }
 }

@@ -809,6 +809,8 @@ class Slot {
     this.detach();
     const gen = this.gen;
     this.reached = 0;
+    // The pinned book belongs to the market it was set on; a timeframe or bar-count change keeps it.
+    if (market !== this.market) this.engine.pin_book(0);
     this.market = market;
     this.timeframe = timeframe;
     // Re-apply studies when switching between crypto and IDX so order-flow-only studies
@@ -1416,6 +1418,7 @@ class Slot {
           this.feeds.visibleFrom(visTime);
         }
       }
+      this.setStatus({ bookPin: this.engine.book_pinned() || undefined });
       this.flushEvents();
     }
     if (this.metaDirty) {
@@ -1917,6 +1920,10 @@ function handle(msg: ToWorker): void {
       break;
     case 'resetView':
       slot.engine.reset_view();
+      break;
+    case 'pinBook':
+      slot.engine.pin_book(msg.time);
+      slot.frame(performance.now());
       break;
     case 'autoScale':
       slot.engine.set_auto_scale();

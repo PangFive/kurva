@@ -481,6 +481,30 @@ impl Profile {
     }
 }
 
+impl Grid {
+    /// The latest column starting at or before `time`; none where `time` is older than the grid's first.
+    pub fn column_at_or_before(&self, time: i64) -> Option<usize> {
+        self.times.partition_point(|t| *t <= time).checked_sub(1)
+    }
+
+    /// One column's book put onto rows `step` tall, as the edge profile draws it.
+    pub fn profile_at(&self, col: usize, step: f64) -> Profile {
+        let levels: Vec<(f64, f64)> = self.column(col).iter().filter_map(|&(_, r, v)| self.prices.get(r as usize).map(|&p| (p, f64::from(v)))).collect();
+        Profile::from_levels(&levels, step)
+    }
+}
+
+/// The marker of a book profile pinned to a past column: a dashed amber rule
+/// down the plot at the column's `x` (when it is on the plot) and the pinned
+/// time's label at the top of the profile's side.
+pub fn paint_pin(f: &mut Frame, plot: Rect, x: Option<f32>, label: &str, font: f32) {
+    let amber = Color::hex(0xe8c818);
+    if let Some(x) = x.filter(|x| *x >= plot.x && *x <= plot.right()) {
+        f.dashed_line(x, plot.y, x, plot.bottom(), 1.0, amber.with_alpha(200), 4.0, 3.0);
+    }
+    f.text(plot.right() - 8.0, plot.y + font * 0.5 + 6.0, label, amber, Align::Right, Baseline::Middle, font, Some(Color::hex(0x0e1015).with_alpha(210)), Some(plot));
+}
+
 /// Which book the right-edge profile reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProfileSource {
@@ -1050,6 +1074,35 @@ mod tests {
     /// How many pixels of the picture are painted.
     fn painted(f: &Frame) -> usize {
         f.images.first().map_or(0, |img| img.pixels.iter().filter(|p| p.to_le_bytes()[3] > 0).count())
+    }
+
+    #[test]
+    fn a_column_is_found_at_or_before_a_time_and_read_onto_coarser_rows() {
+        let g = Grid::from_columns(&[(1_000, vec![(10.0, 1.0), (15.0, 2.0)]), (2_000, vec![(10.0, 4.0), (15.0, 8.0), (20.0, 16.0)])], 5.0);
+        assert_eq!(g.column_at_or_before(999), None);
+        assert_eq!(g.column_at_or_before(1_000), Some(0));
+        assert_eq!(g.column_at_or_before(1_999), Some(0));
+        assert_eq!(g.column_at_or_before(i64::MAX), Some(1));
+        let first = g.profile_at(0, 5.0);
+        assert_eq!(first.rows.iter().sum::<f32>(), 3.0);
+        let second = g.profile_at(1, 10.0);
+        assert_eq!(second.step, 10.0);
+        assert_eq!(second.rows.iter().sum::<f32>(), 28.0, "the three levels put onto rows twice as tall");
+        assert!(g.profile_at(9, 5.0).is_empty(), "no such column");
+    }
+
+    #[test]
+    fn the_pin_marker_is_a_dashed_rule_and_a_label() {
+        let mut f = Frame::default();
+        f.begin(400.0, 300.0, 1.0, Color::hex(0x000000));
+        let plot = Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 };
+        paint_pin(&mut f, plot, Some(120.0), "Book at x", 11.0);
+        let mut g = Frame::default();
+        g.begin(400.0, 300.0, 1.0, Color::hex(0x000000));
+        paint_pin(&mut g, plot, Some(900.0), "Book at x", 11.0);
+        assert!(f.positions.len() > g.positions.len(), "the rule is drawn only where its x is on the plot");
+        assert_eq!(f.texts.len(), 1);
+        assert_eq!(g.texts.len(), 1, "the label stays either way");
     }
 
     #[test]

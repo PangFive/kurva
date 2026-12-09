@@ -824,6 +824,16 @@ impl ChartEngine {
         self.chart.select_wall(price, side);
     }
 
+    /// Pins the liquidity heatmap's edge profile to the column at or before `time` (ms); 0, or the same column again, unpins.
+    pub fn pin_book(&mut self, time: f64) {
+        self.chart.pin_book(time);
+    }
+
+    /// The pinned column's time in ms, 0 while unpinned.
+    pub fn book_pinned(&self) -> f64 {
+        self.chart.book_pinned()
+    }
+
     /// Pass 1m klines, 5m klines, and CoinGlass 5m order-flow buckets into the
     /// Fixed Range Volume Profile engine (`vprofile`).
     #[allow(clippy::too_many_arguments)]

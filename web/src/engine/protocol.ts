@@ -137,6 +137,8 @@ export interface ChartStatus {
   timeframe?: string;
   /** Open timestamp (ms) of the leftmost visible bar on screen. */
   visibleFromMs?: number;
+  /** The heatmap column (ms) the liquidity edge profile is pinned to; absent while unpinned. */
+  bookPin?: number;
 }
 
 export interface ProfileLevels {
@@ -515,6 +517,8 @@ export type ToWorker =
   | { t: 'replayAt'; id: string; at: number | null; keepView?: boolean }
   | { t: 'selected'; id: string; value: number | null }
   | { t: 'resetView'; id: string }
+  /** Pins the liquidity edge profile to the book at `time` (ms); 0, or the pinned column again, unpins. */
+  | { t: 'pinBook'; id: string; time: number }
   | { t: 'autoScale'; id: string }
   | { t: 'range'; id: string; days: number | null }
   /** The bars from `from` to `to` (ms) fill the plot. */
