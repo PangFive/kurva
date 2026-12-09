@@ -1,16 +1,19 @@
 //! Bid and ask walls on the resting-liquidity heatmap: the levels that stand
 //! well above the book around them, tagged at the right edge with their size.
 //!
-//! The tracker is Muara's, ported from its order-book kernel. Per column, the
-//! threshold is `max(base, min(6 × median within 1 %, max(4th largest within
-//! the range, 1.5 × median))) × mult`. A level must hold above it (or above
-//! 60 % of it once tracked) for `need` columns in a row to show, and is dropped
-//! after `need` columns below it or once it leaves the range.
+//! Backed by `crate::wall_tracker::WallTracker` (the 1:1 port of the reference
+//! kernel): per column, the threshold is `max(base, min(6 × upper_median within
+//! ±1 %, max(4th largest within the range, 1.5 × upper_median)))`, using cell
+//! centre USD and index-based windows. A level must hold above it (or above
+//! 60 % of it once tracked) for `need` cumulative hits (2 on history columns,
+//! 3 on live columns) to show, and is dropped after `need` misses or on the
+//! first miss once its foot leaves the range.
 
 use crate::color::Color;
 use crate::heatmap::{Grid, Profile};
 use crate::paint::{Align, Baseline, Frame, Rect};
-use std::collections::{HashMap, HashSet};
+use crate::wall_tracker::{BookColumn, WallTracker};
+use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Side {
@@ -38,150 +41,200 @@ const BOX: Color = Color { r: 0x11, g: 0x13, b: 0x19, a: 0xeb };
 const BOX_SELECTED: Color = Color { r: 0x1b, g: 0x1f, b: 0x2a, a: 0xf5 };
 /// At most this many tags, and never two closer than this, in px.
 const MOST_TAGS: usize = 7;
-const TAG_GAP: f32 = 21.0;
+const TAG_GAP: f32 = 17.0;
 const TAG_HEIGHT: f32 = 18.0;
 const TAG_RADIUS: f32 = 5.0;
 const TAG_TEXT: f32 = 10.5;
 
-/// The floor under the threshold, in USD, for a market's coin.
+/// The floor under the threshold, in USD, for a market's coin (exact match
+/// after stripping quote suffix `USDT`, `USDC`, `USD`, `BUSD`, or `FDUSD`).
 pub fn base_usd(symbol: &str) -> f64 {
-    let coin = symbol.trim().to_uppercase();
-    for (prefix, usd) in [("BTC", 1.5e6), ("ETH", 8e5), ("SOL", 3e5), ("XRP", 3e5), ("BNB", 3e5), ("DOGE", 3e5), ("HYPE", 3e5)] {
-        if coin.starts_with(prefix) {
-            return usd;
-        }
-    }
-    1e5
-}
-
-#[derive(Clone, Debug)]
-struct Tracked {
-    side: Side,
-    price: f64,
-    first: i64,
-    seen: u32,
-    missed: u32,
-    usd: f64,
-    shown: bool,
-}
-
-fn median(mut values: Vec<f64>) -> f64 {
-    values.retain(|v| v.is_finite() && *v > 0.0);
-    if values.is_empty() {
-        return f64::INFINITY;
-    }
-    values.sort_by(f64::total_cmp);
-    let n = values.len();
-    if n % 2 == 1 {
-        values[n / 2]
-    } else {
-        0.5 * (values[n / 2 - 1] + values[n / 2])
+    let up = symbol.trim().to_uppercase();
+    let coin = ["FDUSD", "USDT", "USDC", "BUSD", "USD"].iter().find_map(|q| up.strip_suffix(q)).unwrap_or(&up);
+    match coin {
+        "BTC" => 1.5e6,
+        "ETH" => 8e5,
+        "SOL" | "XRP" | "BNB" | "DOGE" | "HYPE" => 3e5,
+        _ => 1e5,
     }
 }
 
 /// The walls standing at the grid's last column, biggest first. `mid_at` gives
 /// the price at a column's time; a column without one is passed over. `range`
 /// is a share of the price (0.03 for ±3 %).
-pub fn scan(grid: &Grid, mid_at: &dyn Fn(i64) -> Option<f64>, base: f64, range: f64, mult: f64, need: u32) -> Vec<Wall> {
-    scan_kept(&mut Kept::default(), 0, i64::MIN, grid, mid_at, base, range, mult, need)
+pub fn scan(grid: &Grid, mid_at: &dyn Fn(i64) -> Option<f64>, base: f64, range: f64, _mult: f64, _need: u32) -> Vec<Wall> {
+    scan_kept(&mut Kept::default(), 0, i64::MIN, grid, mid_at, base, range, 1.0, 2)
 }
 
 /// What the walk had found by the columns that will not change, kept from one
 /// frame to the next: only the newest columns, whose price still moves, are
 /// walked again.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Kept {
     key: u64,
-    tracked: HashMap<(Side, usize), Tracked>,
+    tracker: WallTracker,
+}
+
+/// Cached unpinned wall state: keeps the post-history tracker keyed on
+/// `(history generation, live_start, base, range, unit_usd)` and advances a
+/// live tracker incrementally per pushed live column.
+#[derive(Clone, Debug, Default)]
+pub struct LiveCache {
+    hist_key: u64,
+    hist_tracker: WallTracker,
+    live_tracker: WallTracker,
+    last_live_t: Option<i64>,
+    walls: Vec<Wall>,
+    valid: bool,
+}
+
+impl LiveCache {
+    pub fn invalidate(&mut self) {
+        self.valid = false;
+        self.last_live_t = None;
+        self.walls.clear();
+    }
+
+    /// Advance incrementally when a new live column arrives and the cache is
+    /// already valid for the current history key.
+    pub fn push_live_if_valid(&mut self, hist_key: u64, col: &BookColumn, base: f64, range: f64) {
+        if self.valid && self.hist_key == hist_key && self.last_live_t.is_none_or(|t| col.t > t) {
+            self.live_tracker.scan(col, base, range);
+            self.last_live_t = Some(col.t);
+            self.walls = self.live_tracker.current();
+        }
+    }
+
+    /// Return the current unpinned walls: history columns with `t < live_start`
+    /// (or all history columns when `live_cols` is empty) followed by every
+    /// stored live column.
+    #[allow(clippy::too_many_arguments)]
+    pub fn scan(
+        &mut self,
+        hist_kept: &mut Kept,
+        hist_key: u64,
+        hist_generation: u64,
+        settled: i64,
+        grid: &Grid,
+        mid_at: &dyn Fn(i64) -> Option<f64>,
+        live_cols: &VecDeque<BookColumn>,
+        base: f64,
+        range: f64,
+        unit_usd: bool,
+    ) -> Vec<Wall> {
+        let latest_live_t = live_cols.back().map(|c| c.t);
+        if self.valid && self.hist_key == hist_key && self.last_live_t == latest_live_t {
+            return self.walls.clone();
+        }
+        if !self.valid || self.hist_key != hist_key {
+            let end = match live_cols.front() {
+                Some(first) => grid.times.partition_point(|t| *t < first.t),
+                None => grid.times.len(),
+            };
+            self.hist_tracker = tracker_to(hist_kept, hist_generation, settled, end, grid, mid_at, base, range, unit_usd);
+            self.live_tracker = self.hist_tracker.clone();
+            for col in live_cols {
+                self.live_tracker.scan(col, base, range);
+            }
+            self.hist_key = hist_key;
+            self.last_live_t = latest_live_t;
+            self.walls = self.live_tracker.current();
+            self.valid = true;
+        } else {
+            let prev_t = self.last_live_t.unwrap_or(i64::MIN);
+            for col in live_cols {
+                if col.t > prev_t {
+                    self.live_tracker.scan(col, base, range);
+                }
+            }
+            self.last_live_t = latest_live_t;
+            self.walls = self.live_tracker.current();
+        }
+        self.walls.clone()
+    }
 }
 
 /// `scan`, walking again only the columns from `settled` on (their price is the
 /// live bar's) and those whose `generation` (the data, the bars) is new.
 #[allow(clippy::too_many_arguments)]
-pub fn scan_kept(kept: &mut Kept, generation: u64, settled: i64, grid: &Grid, mid_at: &dyn Fn(i64) -> Option<f64>, base: f64, range: f64, mult: f64, need: u32) -> Vec<Wall> {
+pub fn scan_kept(kept: &mut Kept, generation: u64, settled: i64, grid: &Grid, mid_at: &dyn Fn(i64) -> Option<f64>, base: f64, range: f64, _mult: f64, _need: u32) -> Vec<Wall> {
+    tracker_to(kept, generation, settled, grid.times.len(), grid, mid_at, base, range, true).current()
+}
+
+/// The walls as they stood at column `until`: the walk stops there, so what came
+/// after it (a wall raised or pulled later) does not show. Kept like `scan_kept`,
+/// so a pin keeps its own walk apart from the live one.
+#[allow(clippy::too_many_arguments)]
+pub fn scan_until(kept: &mut Kept, generation: u64, settled: i64, until: usize, grid: &Grid, mid_at: &dyn Fn(i64) -> Option<f64>, base: f64, range: f64, _mult: f64, _need: u32) -> Vec<Wall> {
+    scan_until_unit(kept, generation, settled, until, grid, mid_at, base, range, true)
+}
+
+/// Like `scan_until`, parameterized by whether the history grid cells store
+/// USD (`foot * coins`) or raw coins.
+#[allow(clippy::too_many_arguments)]
+pub fn scan_until_unit(kept: &mut Kept, generation: u64, settled: i64, until: usize, grid: &Grid, mid_at: &dyn Fn(i64) -> Option<f64>, base: f64, range: f64, unit_usd: bool) -> Vec<Wall> {
+    tracker_to(kept, generation, settled, until.saturating_add(1).min(grid.times.len()), grid, mid_at, base, range, unit_usd).current()
+}
+
+/// Walks history columns `0..end` into a `WallTracker`, keeping the settled
+/// prefix `0..split` in `kept`.
+#[allow(clippy::too_many_arguments)]
+fn tracker_to(kept: &mut Kept, generation: u64, settled: i64, end: usize, grid: &Grid, mid_at: &dyn Fn(i64) -> Option<f64>, base: f64, range: f64, unit_usd: bool) -> WallTracker {
     let g = grid.step;
-    if !(g > 0.0) || grid.times.is_empty() {
-        return Vec::new();
+    if !(g > 0.0) || grid.times.is_empty() || end == 0 {
+        return WallTracker::new();
     }
-    let need = need.max(1);
-    let split = grid.times.partition_point(|t| *t < settled);
+    let end = end.min(grid.times.len());
+    let split = grid.times.partition_point(|t| *t < settled).min(end);
     let key = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        (generation, split, grid.times.len(), grid.cells.len(), base.to_bits(), range.to_bits(), mult.to_bits(), need).hash(&mut h);
+        (generation, split, grid.cells.len(), base.to_bits(), range.to_bits(), unit_usd).hash(&mut h);
         h.finish()
     };
     if kept.key != key || generation == 0 {
         kept.key = key;
-        kept.tracked.clear();
+        kept.tracker.reset();
         for col in 0..split {
-            walk(&mut kept.tracked, grid, col, mid_at, range, base, mult, need);
+            scan_history_column(&mut kept.tracker, grid, col, mid_at, base, range, unit_usd);
         }
     }
-    let mut tracked = kept.tracked.clone();
-    for col in split..grid.times.len() {
-        walk(&mut tracked, grid, col, mid_at, range, base, mult, need);
+    let mut tracker = kept.tracker.clone();
+    for col in split..end {
+        scan_history_column(&mut tracker, grid, col, mid_at, base, range, unit_usd);
     }
-    let mut walls: Vec<Wall> = tracked.into_values().filter(|w| w.shown).map(|w| Wall { side: w.side, price: w.price, usd: w.usd, since: w.first }).collect();
-    walls.sort_by(|a, b| b.usd.total_cmp(&a.usd));
-    walls
+    tracker
 }
 
-/// One column: its cells within `range` of the price, the threshold from them,
-/// and the walls it shows, keeps or lets go.
-#[allow(clippy::too_many_arguments)]
-fn walk(tracked: &mut HashMap<(Side, usize), Tracked>, grid: &Grid, col: usize, mid_at: &dyn Fn(i64) -> Option<f64>, range: f64, base: f64, mult: f64, need: u32) {
+/// Convert one history column of `grid` into a `BookColumn` (converting USD
+/// cells to coins via `value / foot` when `unit_usd` is true) and scan it.
+fn scan_history_column(tracker: &mut WallTracker, grid: &Grid, col: usize, mid_at: &dyn Fn(i64) -> Option<f64>, base: f64, range: f64, unit_usd: bool) {
     let time = grid.times[col];
     let Some(mid) = mid_at(time).filter(|m| m.is_finite() && *m > 0.0) else { return };
-    let (lo, hi) = (mid * (1.0 - range), mid * (1.0 + range));
-    // The rows whose foot lies in [lo, hi], found by halving: the feet rise.
-    let (from, to) = (grid.prices.partition_point(|p| *p < lo), grid.prices.partition_point(|p| *p <= hi));
-    let cells = grid.column_rows(col, from, to);
-    let in_range = || cells.iter().map(|&(_, row, value)| (row as usize, grid.prices[row as usize], f64::from(value)));
-    let mut near = Vec::new();
-    let mut top = [0.0_f64; 4];
-    for (_, price, usd) in in_range() {
-        if (price / mid - 1.0).abs() <= 0.01 {
-            near.push(usd);
-        }
-        if usd > top[3] {
-            let mut i = 3;
-            while i > 0 && usd > top[i - 1] {
-                top[i] = top[i - 1];
-                i -= 1;
-            }
-            top[i] = usd;
+    let step = grid.step;
+    if !(step > 0.0 && step.is_finite() && range > 0.0 && range.is_finite()) {
+        return;
+    }
+    let k_lo = (((1.0 - range) * mid) / step).floor() as i64;
+    let k_hi = (((1.0 + range) * mid) / step).ceil() as i64;
+    if !(3..=30_000).contains(&(k_hi - k_lo + 1)) {
+        return;
+    }
+    let lo_foot = (k_lo - 1) as f64 * step;
+    let hi_foot = (k_hi + 1) as f64 * step;
+    let from = grid.prices.partition_point(|p| *p < lo_foot);
+    let to = grid.prices.partition_point(|p| *p <= hi_foot);
+    let rows = grid.column_rows(col, from, to);
+    let mut cells: Vec<(f64, f64)> = Vec::with_capacity(rows.len());
+    for &(_, row, value) in rows {
+        let foot = grid.prices[row as usize];
+        if foot > 0.0 && value > 0.0 {
+            let coins = if unit_usd { f64::from(value) / foot } else { f64::from(value) };
+            cells.push((foot, coins));
         }
     }
-    let med = median(near);
-    let threshold = base.max((med * 6.0).min(top[3].max(1.5 * med))) * mult;
-    let mut seen: HashSet<(Side, usize)> = HashSet::new();
-    for (row, price, usd) in in_range() {
-        let side = if price < mid { Side::Bid } else { Side::Ask };
-        let key = (side, row);
-        let exists = tracked.contains_key(&key);
-        if !(usd >= threshold || (exists && usd >= 0.6 * threshold)) {
-            continue;
-        }
-        seen.insert(key);
-        let wall = tracked.entry(key).or_insert(Tracked { side, price, first: time, seen: 0, missed: 0, usd: 0.0, shown: false });
-        wall.seen += 1;
-        wall.missed = 0;
-        wall.usd = usd;
-        if wall.seen >= need {
-            wall.shown = true;
-        }
-    }
-    tracked.retain(|key, wall| {
-        if seen.contains(key) {
-            return true;
-        }
-        if wall.price < lo || wall.price > hi {
-            return false;
-        }
-        wall.missed += 1;
-        wall.missed < need
-    });
+    let column = BookColumn::from_cells(time, false, mid, step, &cells);
+    tracker.scan(&column, base, range);
 }
 
 /// A size as Muara writes it: 17.23M, 845K, 1.2K.
@@ -237,14 +290,18 @@ const SELECTED_DARK: Color = Color { r: 0x11, g: 0x13, b: 0x19, a: 0xff };
 
 fn age_label(since_ms: i64, now_ms: i64) -> String {
     let secs = ((now_ms - since_ms) / 1000).max(1);
-    if secs >= 86_400 {
-        format!("up {:.1}d", secs as f64 / 86_400.0)
-    } else if secs >= 3_600 {
+    if secs < 60 {
+        format!("up {secs}s")
+    } else if secs < 3_600 {
+        let mins = ((secs as f64 / 60.0) + 0.5).floor() as i64;
+        format!("up {mins}m")
+    } else if secs < 36_000 {
         format!("up {:.1}h", secs as f64 / 3_600.0)
-    } else if secs >= 60 {
-        format!("up {}m", secs / 60)
+    } else if secs < 86_400 {
+        let hrs = ((secs as f64 / 3_600.0) + 0.5).floor() as i64;
+        format!("up {hrs}h")
     } else {
-        format!("up {}s", secs)
+        format!("up {:.1}d", secs as f64 / 86_400.0)
     }
 }
 
@@ -286,7 +343,7 @@ pub fn band_for(price: f64, grid_step: f64, profile: Option<&Profile>) -> (f64, 
 }
 
 /// The tags, at the plot's right edge at each wall's own price: biggest first,
-/// at most seven, none within 21 px of one already placed. Returns drawn `(rect, price, side)`.
+/// at most seven, none within 17 px of one already placed. Returns drawn `(rect, price, side)`.
 #[allow(clippy::too_many_arguments)]
 pub fn paint(
     f: &mut Frame,
@@ -384,10 +441,12 @@ mod tests {
         let bid = with(book(), 99_000.0, 4_000_000.0);
         // One column only: not yet.
         assert!(scan(&grid(&[bid.clone()]), &mid, 1.5e6, 0.03, 1.0, 2).is_empty());
-        // Two in a row: a bid wall below the price, sized as it now stands.
+        // Two in a row: a bid wall below the price, sized at cell centre `(foot + step/2)`.
         let walls = scan(&grid(&[bid.clone(), with(book(), 99_000.0, 3_000_000.0)]), &mid, 1.5e6, 0.03, 1.0, 2);
         assert_eq!(walls.len(), 1, "{walls:?}");
-        assert_eq!((walls[0].side, walls[0].price, walls[0].usd, walls[0].since), (Side::Bid, 99_000.0, 3_000_000.0, 0));
+        let expected_usd = f64::from((3_000_000.0 / 99_000.0) as f32) * 99_005.0;
+        assert_eq!((walls[0].side, walls[0].price, walls[0].since), (Side::Bid, 99_000.0, 0));
+        assert!((walls[0].usd - expected_usd).abs() < 1e-3, "got {}, expected {expected_usd}", walls[0].usd);
     }
 
     #[test]
@@ -400,7 +459,7 @@ mod tests {
         let ask = with(book(), 101_000.0, 5_000_000.0);
         let walls = scan(&grid(&[ask.clone(), ask]), &mid, 1.5e6, 0.03, 1.0, 2);
         assert_eq!(walls.iter().map(|w| w.side).collect::<Vec<_>>(), vec![Side::Ask]);
-        // At ±1 % range, 101,000 is outside.
+        // At ±1 % range, 101,500 is outside.
         let ask = with(book(), 101_500.0, 5_000_000.0);
         assert!(scan(&grid(&[ask.clone(), ask]), &mid, 1.5e6, 0.01, 1.0, 2).is_empty());
     }
@@ -409,13 +468,51 @@ mod tests {
     fn a_wall_that_was_pulled_for_two_columns_is_gone_and_one_that_dips_to_sixty_percent_stays() {
         let mid = |_: i64| Some(100_000.0);
         let wall = with(book(), 99_000.0, 4_000_000.0);
-        // Dips to 2.5M, over 60 % of the 1.5M floor-led threshold: still tracked and shown.
+        // Dips to 1M, over 60 % of the 1.5M floor-led threshold: still tracked and shown.
         let dipped = with(book(), 99_000.0, 1_000_000.0);
         let stays = scan(&grid(&[wall.clone(), wall.clone(), dipped]), &mid, 1.5e6, 0.03, 1.0, 2);
         assert_eq!(stays.len(), 1, "1M is over 60 % of 1.5M: {stays:?}");
         // Gone for two columns: dropped.
         let gone = scan(&grid(&[wall.clone(), wall, book(), book()]), &mid, 1.5e6, 0.03, 1.0, 2);
         assert!(gone.is_empty(), "{gone:?}");
+    }
+
+    #[test]
+    fn the_pinned_scan_shows_the_walls_standing_at_its_column_not_the_newest() {
+        let mid = |_: i64| Some(100_000.0);
+        let wall = with(book(), 99_000.0, 4_000_000.0);
+        // A wall up for columns 0-2, pulled for 3-5.
+        let g = grid(&[wall.clone(), wall.clone(), wall.clone(), book(), book(), book()]);
+        let mut kept = Kept::default();
+        let at_two = scan_until(&mut kept, 1, i64::MIN, 2, &g, &mid, 1.5e6, 0.03, 1.0, 2);
+        assert_eq!(at_two.len(), 1, "{at_two:?}");
+        assert_eq!((at_two[0].side, at_two[0].price, at_two[0].since), (Side::Bid, 99_000.0, 0));
+        assert!(scan(&g, &mid, 1.5e6, 0.03, 1.0, 2).is_empty(), "the newest column has no wall");
+        // And one raised late: absent at column 1, standing at the last.
+        let g = grid(&[book(), book(), wall.clone(), wall.clone()]);
+        let mut kept = Kept::default();
+        assert!(scan_until(&mut kept, 1, i64::MIN, 1, &g, &mid, 1.5e6, 0.03, 1.0, 2).is_empty());
+        let late = scan_until(&mut kept, 1, i64::MIN, 3, &g, &mid, 1.5e6, 0.03, 1.0, 2);
+        assert_eq!(late.len(), 1, "{late:?}");
+        assert_eq!(late[0].since, 2 * 60_000);
+        // A column past the end clamps to the last; the full walk is the same as `scan`.
+        let clamped = scan_until(&mut Kept::default(), 1, i64::MIN, 99, &g, &mid, 1.5e6, 0.03, 1.0, 2);
+        assert_eq!(clamped, scan(&g, &mid, 1.5e6, 0.03, 1.0, 2));
+    }
+
+    #[test]
+    fn the_kept_walk_does_not_mix_a_pin_with_the_live_walk() {
+        let mid = |_: i64| Some(100_000.0);
+        let wall = with(book(), 99_000.0, 4_000_000.0);
+        let g = grid(&[wall.clone(), wall.clone(), book(), book()]);
+        let mut live = Kept::default();
+        let mut pin = Kept::default();
+        for _ in 0..2 {
+            assert!(scan_kept(&mut live, 1, 2 * 60_000, &g, &mid, 1.5e6, 0.03, 1.0, 2).is_empty());
+            assert_eq!(scan_until(&mut pin, 1, 2 * 60_000, 1, &g, &mid, 1.5e6, 0.03, 1.0, 2).len(), 1);
+        }
+        // The same kept cache asked for a different column re-walks, not reuses.
+        assert!(scan_until(&mut pin, 1, 2 * 60_000, 3, &g, &mid, 1.5e6, 0.03, 1.0, 2).is_empty());
     }
 
     #[test]
@@ -489,7 +586,17 @@ mod tests {
         assert_eq!(amount(845_000.0), "845K");
         assert_eq!(amount(12_340.0), "12.3K");
         assert_eq!(base_usd("BTCUSDT"), 1.5e6);
+        assert_eq!(base_usd("BTCFDUSD"), 1.5e6);
+        assert_eq!(base_usd("BTCDOMUSDT"), 1e5);
+        assert_eq!(base_usd("BTCDOM"), 1e5);
         assert_eq!(base_usd("ethusdt"), 8e5);
+        assert_eq!(base_usd("HYPEUSDT"), 3e5);
         assert_eq!(base_usd("PEPEUSDT"), 1e5);
+        assert_eq!(age_label(0, 500), "up 1s");
+        assert_eq!(age_label(0, 59_000), "up 59s");
+        assert_eq!(age_label(0, 90_000), "up 2m");
+        assert_eq!(age_label(0, 5_400_000), "up 1.5h");
+        assert_eq!(age_label(0, 43_200_000), "up 12h");
+        assert_eq!(age_label(0, 129_600_000), "up 1.5d");
     }
 }

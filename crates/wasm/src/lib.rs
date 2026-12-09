@@ -99,6 +99,7 @@ impl ChartEngine {
     /// cannot be counted on to hold them. `mark`: the muara mark in it, as a
     /// picture passed on carries; a page of muara's own showing it leaves it out.
     pub fn draw_into(&mut self, shapes: web_sys::OffscreenCanvas, labels: web_sys::OffscreenCanvas, scale: f32, now: f64, mark: bool) -> Result<(), JsValue> {
+        self.chart.set_wall_clock(js_sys::Date::now() as i64);
         let (width, height, dpr) = self.size;
         let mut surface = gl::Surface::Flat(gl::Flat::new(shapes)?);
         let mut text = text::TextLayer::new(labels)?;
@@ -421,6 +422,7 @@ impl ChartEngine {
     /// Draw what changed since the last frame: the chart, the liquidation feed
     /// over it, or both. Returns whether the chart was drawn.
     pub fn draw(&mut self, now: f64) -> bool {
+        self.chart.set_wall_clock(js_sys::Date::now() as i64);
         let now = now as i64;
         let chart = self.chart.needs_render(now);
         if chart {
@@ -804,6 +806,36 @@ impl ChartEngine {
         self.chart.set_live_book(tick, reach, levels);
     }
 
+    /// Push one live full-book depth snapshot for wall tracking: flat `[p0, q0, p1, q1, ...]` in coins.
+    pub fn push_live_depth(&mut self, t_ms: f64, bids: &[f64], asks: &[f64]) {
+        self.chart.set_wall_clock(js_sys::Date::now() as i64);
+        if !t_ms.is_finite() || !(t_ms > 0.0) {
+            return;
+        }
+        let unpack = |flat: &[f64]| -> Vec<(f64, f64)> {
+            flat.chunks_exact(2)
+                .filter(|c| c[0].is_finite() && c[0] > 0.0 && c[1].is_finite() && c[1] > 0.0)
+                .map(|c| (c[0], c[1]))
+                .collect()
+        };
+        self.chart.push_live_depth(t_ms as i64, unpack(bids), unpack(asks));
+    }
+
+    /// Clear all stored live depth columns for wall tracking.
+    pub fn clear_live_depth(&mut self) {
+        self.chart.clear_live_depth();
+    }
+
+    /// Replace per-column book mids for history heatmap columns: flat `[t0, mid0, t1, mid1, ...]`; empty clears.
+    pub fn set_book_heatmap_mids(&mut self, flat: &[f64]) {
+        let mids: Vec<(i64, f64)> = flat
+            .chunks_exact(2)
+            .filter(|c| c[0].is_finite() && c[0] > 0.0 && c[1].is_finite() && c[1] > 0.0)
+            .map(|c| (c[0] as i64, c[1]))
+            .collect();
+        self.chart.set_book_heatmap_mids(mids);
+    }
+
     pub fn set_gex(&mut self, raw: &str) {
         self.chart.set_gex(raw);
     }
@@ -816,7 +848,8 @@ impl ChartEngine {
         self.chart.heatmap_stats(layer, screen_only)
     }
 
-    pub fn book_walls(&self) -> String {
+    pub fn book_walls(&mut self) -> String {
+        self.chart.set_wall_clock(js_sys::Date::now() as i64);
         self.chart.book_walls()
     }
 

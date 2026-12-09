@@ -14,6 +14,7 @@
 import { createEffect, createRoot, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { exchangeOfVenue } from '../lib/exchanges';
 import { useDismiss } from '../lib/dismiss';
+import { digitsFor } from '../lib/alerts';
 import { formatPrice } from '../lib/format';
 import { Icon } from '../lib/icons';
 import { bestAsk, bestBid, holdFlow, releaseFlow, Tally, type Flow, type FlowState, type Where } from '../lib/orderflow';
@@ -28,7 +29,7 @@ import type { DomTrade } from './DomTrade';
 import { message } from './TapePanel';
 import { tl } from '../lib/i18n';
 import { tradeOn } from '../trade/present';
-import { setWallPickReq, wallFeed } from '../app/ui';
+import { setWallPickReq, wallFeedFor } from '../app/ui';
 
 const ROW = 16;
 const HEAD = 18;
@@ -599,100 +600,99 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
     usd: number;
   }
   const [domTab, setDomTab] = createSignal<DomTab>('book');
-  const [wallRows, setWallRows] = createSignal<WallRow[]>([]);
   const [wallEvents, setWallEvents] = createSignal<WallEvent[]>([]);
-  const [wallThreshold, setWallThreshold] = createSignal(1_500_000);
-  const seenWalls = new Map<string, { since: number; side: 'bid' | 'ask'; price: number; usd: number }>();
+  const [wallNow, setWallNow] = createSignal(Date.now());
+  let seenMarket = '';
+  let seenInit = false;
+  const seenWalls = new Map<string, { side: 'bid' | 'ask'; price: number; usd: number }>();
 
-  const wallBaseUsd = (sym: string) => {
-    const s = sym.toUpperCase();
-    if (s.startsWith('BTC')) return 1_500_000;
-    if (s.startsWith('ETH')) return 400_000;
-    if (s.startsWith('SOL')) return 100_000;
-    return 50_000;
-  };
   const fmtAge = (sinceMs: number, nowMs = Date.now()) => {
     const s = Math.max(1, Math.floor((nowMs - sinceMs) / 1000));
     if (s >= 86400) return `${(s / 86400).toFixed(1)}d`;
+    if (s >= 36000) return `${Math.round(s / 3600)}h`;
     if (s >= 3600) return `${(s / 3600).toFixed(1)}h`;
-    if (s >= 60) return `${Math.floor(s / 60)}m`;
+    if (s >= 60) return `${Math.round(s / 60)}m`;
     return `${s}s`;
   };
   const fmtWallUsd = (v: number) => (v >= 1e9 ? `${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `${(v / 1e6).toFixed(2)}M` : v >= 1e3 ? `${(v / 1e3).toFixed(0)}K` : v.toFixed(0));
   const activeWalls = () => {
-    const wf = wallFeed();
-    if (wf && wf.walls.length > 0) {
-      const mid = wf.mid > 0 ? wf.mid : 1;
-      const nowMs = wf.now > 0 ? wf.now : Date.now();
+    const wf = wallFeedFor(symbolOf(market()));
+    if (!wf) {
       return {
-        threshold: wf.threshold,
-        nowMs,
-        selected: wf.selected,
-        rows: wf.walls.map((w) => ({
-          price: w.price,
-          side: w.side,
-          usd: w.usd,
-          pct: ((w.price - mid) / mid) * 100,
-          since: w.since,
-        })),
+        hasFeed: false,
+        threshold: 0,
+        step: 0,
+        nowMs: wallNow(),
+        selected: null as { price: number; side: 'bid' | 'ask' } | null,
+        rows: [] as WallRow[],
       };
     }
+    const mid = wf.mid > 0 ? wf.mid : 1;
+    const nowMs = Math.max(wf.now > 0 ? wf.now : 0, wallNow());
     return {
-      threshold: wallThreshold(),
-      nowMs: Date.now(),
-      selected: null as { price: number; side: 'bid' | 'ask' } | null,
-      rows: wallRows(),
+      hasFeed: true,
+      threshold: wf.threshold,
+      step: wf.step ?? 0,
+      nowMs,
+      selected: wf.selected,
+      rows: wf.walls.slice(0, 40).map((w) => ({
+        price: w.price,
+        side: w.side,
+        usd: w.usd,
+        pct: ((w.price - mid) / mid) * 100,
+        since: w.since,
+      })),
     };
   };
   const isWallSelected = (w: { price: number; side: 'bid' | 'ask' }) => {
-    const sel = activeWalls().selected;
-    return sel !== null && sel.side === w.side && Math.abs(sel.price - w.price) < 1;
+    const aw = activeWalls();
+    const sel = aw.selected;
+    return sel !== null && sel.side === w.side && Math.abs(sel.price - w.price) <= Math.max(aw.step, 1e-6) * 0.6;
   };
+
+  createEffect(() => {
+    const sym = symbolOf(market());
+    const wf = wallFeedFor(sym);
+    if (sym !== seenMarket) {
+      seenMarket = sym;
+      seenInit = false;
+      seenWalls.clear();
+      setWallEvents([]);
+    }
+    if (!wf) {
+      seenInit = false;
+      seenWalls.clear();
+      return;
+    }
+    const now = wf.now > 0 ? wf.now : Date.now();
+    const activeKeys = new Set<string>();
+    const events: WallEvent[] = [];
+    for (const w of wf.walls) {
+      const key = `${w.side}:${w.price}`;
+      activeKeys.add(key);
+      const prev = seenWalls.get(key);
+      if (!prev) {
+        seenWalls.set(key, { side: w.side, price: w.price, usd: w.usd });
+        if (seenInit) events.push({ at: now, kind: 'Placed', side: w.side, price: w.price, usd: w.usd });
+      } else {
+        prev.usd = w.usd;
+      }
+    }
+    for (const [k, old] of [...seenWalls.entries()]) {
+      if (!activeKeys.has(k)) {
+        seenWalls.delete(k);
+        if (seenInit) events.push({ at: now, kind: 'Pulled', side: old.side, price: old.price, usd: old.usd });
+      }
+    }
+    seenInit = true;
+    if (events.length > 0) {
+      setWallEvents((prev) => [...events, ...prev].slice(0, 60));
+    }
+  });
 
   onMount(() => {
     const timer = setInterval(() => {
-      const f = flow();
-      if (!f || !f.book.synced) return;
-      const bb = bestBid(f.book.bids);
-      const ba = bestAsk(f.book.asks);
-      const mid = Number.isFinite(f.prints.last) ? f.prints.last : (bb + ba) / 2;
-      if (!(mid > 0)) return;
-      const thr = wallBaseUsd(symbolOf(market()));
-      setWallThreshold(thr);
-      const lo = mid * 0.97;
-      const hi = mid * 1.03;
-      const now = Date.now();
-      const next: WallRow[] = [];
-      const activeKeys = new Set<string>();
-      const scanSide = (levels: Iterable<[number, number]>, side: 'bid' | 'ask') => {
-        for (const [p, q] of levels) {
-          if (p < lo || p > hi) continue;
-          const usd = p * q;
-          if (usd < thr) continue;
-          const rp = Math.round(p);
-          const key = `${side}:${rp}`;
-          activeKeys.add(key);
-          let entry = seenWalls.get(key);
-          if (!entry) {
-            entry = { since: now, side, price: rp, usd };
-            seenWalls.set(key, entry);
-            setWallEvents((ev) => [{ at: now, kind: 'Placed' as const, side, price: rp, usd }, ...ev].slice(0, 60));
-          } else {
-            entry.usd = usd;
-          }
-          next.push({ price: rp, side, usd, pct: ((rp - mid) / mid) * 100, since: entry.since });
-        }
-      };
-      scanSide(f.book.bids, 'bid');
-      scanSide(f.book.asks, 'ask');
-      for (const [k, old] of [...seenWalls.entries()]) {
-        if (!activeKeys.has(k)) {
-          seenWalls.delete(k);
-          setWallEvents((ev) => [{ at: now, kind: 'Pulled' as const, side: old.side, price: old.price, usd: old.usd }, ...ev].slice(0, 60));
-        }
-      }
-      next.sort((a, b) => b.usd - a.usd);
-      setWallRows(next.slice(0, 30));
+      if (domTab() === 'walls') setWallNow(Date.now());
     }, 1000);
     onCleanup(() => clearInterval(timer));
   });
@@ -707,7 +707,7 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
       <Show when={domTab() === 'walls'}>
         <div class="dom-walls-wrap">
           <div class="dom-walls-summary">
-            {activeWalls().rows.length} walls within ±3% of the price: {activeWalls().rows.filter((r) => r.side === 'bid').length} bid, {activeWalls().rows.filter((r) => r.side === 'ask').length} ask. Threshold {fmtWallUsd(activeWalls().threshold)}
+            {activeWalls().rows.length} walls within ±3% of the price: {activeWalls().rows.filter((r) => r.side === 'bid').length} bid, {activeWalls().rows.filter((r) => r.side === 'ask').length} ask.{activeWalls().hasFeed ? ` Threshold ${fmtWallUsd(activeWalls().threshold)}` : ''}
           </div>
           <div class="dom-walls-head">
             <span>Price</span>
@@ -717,15 +717,15 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
             <span class="r">Up for</span>
           </div>
           <div class="dom-walls-body">
-            <For each={activeWalls().rows} fallback={<div class="dom-walls-empty">Scanning order book walls…</div>}>
+            <For each={activeWalls().rows} fallback={<div class="dom-walls-empty">{activeWalls().hasFeed ? 'No walls within ±3% of the price.' : 'Open Liquidity Heatmap on a chart for this symbol to view walls.'}</div>}>
               {(w) => (
                 <div
                   class="dom-walls-row"
                   classList={{ sel: isWallSelected(w) }}
-                  onClick={() => setWallPickReq({ price: w.price, side: w.side, seq: Date.now() })}
+                  onClick={() => setWallPickReq({ price: w.price, side: w.side, seq: Date.now(), market: market() })}
                   style={{ cursor: 'pointer' }}
                 >
-                  <span class="num">{w.price.toLocaleString()}</span>
+                  <span class="num">{formatPrice(w.price, digitsFor(market(), w.price))}</span>
                   <span>
                     <em class={`wall-pill ${w.side}`}>{w.side === 'bid' ? 'Bid wall' : 'Ask wall'}</em>
                   </span>
@@ -754,7 +754,7 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
                   <span class="num dim">{new Date(ev.at).toTimeString().slice(0, 8)}</span>
                   <span>{ev.kind}</span>
                   <span><em class={`wall-pill ${ev.side}`}>{ev.side === 'bid' ? 'Bid wall' : 'Ask wall'}</em></span>
-                  <span class="r num">{ev.price.toLocaleString()}</span>
+                  <span class="r num">{formatPrice(ev.price, digitsFor(market(), ev.price))}</span>
                   <span class="r num">{fmtWallUsd(ev.usd)}</span>
                 </div>
               )}

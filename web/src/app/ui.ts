@@ -3,6 +3,7 @@ import { createSignal } from 'solid-js';
 import type { DrawingPoint, MagnetMode } from '../engine/protocol';
 import type { ChartKind, Drawing } from '../lib/api';
 import type { Style } from '../lib/drawing-style';
+import { symbolOf } from '../lib/markets';
 import { readPref, writePref } from '../lib/prefs';
 
 export type Overlay =
@@ -23,14 +24,34 @@ export const [studyEditing, setStudyEditing] = createSignal<{ panelId: string; i
 
 export interface WallFeedState {
   panelId: string;
+  /** The market the chart that wrote this reads, so another market's DOM does not show it. */
+  market: string;
   threshold: number;
   mid: number;
+  step?: number;
   now: number;
   walls: { price: number; side: 'bid' | 'ask'; usd: number; since: number }[];
   selected: { price: number; side: 'bid' | 'ask' } | null;
 }
-export const [wallFeed, setWallFeed] = createSignal<WallFeedState | null>(null);
-export const [wallPickReq, setWallPickReq] = createSignal<{ price: number; side: 'bid' | 'ask'; seq: number } | null>(null);
+/** One feed per symbol, so two charts on different markets never overwrite each other's list. */
+const [wallFeeds, setWallFeeds] = createSignal<Record<string, WallFeedState>>({});
+export const setWallFeed = (s: WallFeedState): void => {
+  const key = symbolOf(s.market);
+  setWallFeeds((prev) => ({ ...prev, [key]: s }));
+};
+export const clearWallFeed = (panelId: string): void => {
+  setWallFeeds((prev) => {
+    let changed = false;
+    const next: Record<string, WallFeedState> = {};
+    for (const [k, v] of Object.entries(prev)) {
+      if (v.panelId === panelId) changed = true;
+      else next[k] = v;
+    }
+    return changed ? next : prev;
+  });
+};
+export const wallFeedFor = (symbol: string): WallFeedState | undefined => wallFeeds()[symbol];
+export const [wallPickReq, setWallPickReq] = createSignal<{ price: number; side: 'bid' | 'ask'; seq: number; market: string } | null>(null);
 
 /** What the keyboard and the command palette can ask of a mounted chart. */
 export interface ChartController {

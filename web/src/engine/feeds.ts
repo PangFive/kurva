@@ -13,6 +13,7 @@ export interface EngineTargets {
   set_liq_heatmap(times: Float64Array, prices: Float64Array, step: number, cells: Float64Array): void;
   /** `symbol` is the market, whose coin sets the floor under its walls. */
   set_book_heatmap(step: number, cols: Float64Array, symbol: string): void;
+  set_book_heatmap_mids(flat: Float64Array): void;
   set_gex(raw: string): void;
 }
 
@@ -90,6 +91,7 @@ interface BookPages {
   mode: 'single' | 'agg';
   step: number;
   cols: Map<number, Float64Array>;
+  mids: Map<number, number>;
   oldest: number;
   interval: number;
   loading: boolean;
@@ -147,6 +149,7 @@ export class StudyFeeds {
       this.stop();
       const engine = this.getEngine();
       if (engine) {
+        engine.set_book_heatmap_mids(new Float64Array(0));
         engine.set_book_heatmap(0, new Float64Array(0), '');
         engine.set_liq_heatmap(new Float64Array(0), new Float64Array(0), 1, new Float64Array(0));
         engine.set_gex('');
@@ -209,14 +212,17 @@ export class StudyFeeds {
       if ((all[0] ?? 0) > 0) book.step = all[0]!;
       const before = book.oldest;
       let i = 1;
-      while (i + 1 < all.length) {
+      while (i + 2 < all.length) {
         const t = all[i]!;
         const n = Math.max(0, all[i + 1]!);
+        const mid = all[i + 2]!;
         if (t > 0 && n > 0) {
-          book.cols.set(t, all.slice(i + 2, i + 2 + n * 2));
+          book.cols.set(t, all.slice(i + 3, i + 3 + n * 2));
+          if (Number.isFinite(mid) && mid > 0) book.mids.set(t, mid);
+          else book.mids.delete(t);
           if (t < book.oldest) book.oldest = t;
         }
-        i += 2 + n * 2;
+        i += 3 + n * 2;
       }
       // An older page with nothing older in it: the feed holds no more.
       if (end !== undefined && !(book.oldest < before)) book.done = true;
@@ -251,6 +257,12 @@ export class StudyFeeds {
       flat.set(levels, p);
       p += levels.length;
     }
+    const midsList: number[] = [];
+    for (const t of times) {
+      const m = book.mids.get(t);
+      if (m !== undefined) midsList.push(t, m);
+    }
+    engine.set_book_heatmap_mids(Float64Array.from(midsList));
     engine.set_book_heatmap(book.step, flat, book.sym);
     this.bookLoaded = { unit: book.unit, mode: book.mode };
     this.bookPending = false;
@@ -331,11 +343,11 @@ export class StudyFeeds {
         const unit: 'usd' | 'coin' = Math.round(s.params[9] ?? 0) === 0 ? 'usd' : 'coin';
         // As raw float64s, a page of 300 columns: the newest again each refresh,
         // older pages as the chart is scrolled back (visibleFrom).
-        const url = `/api/feeds/liquidity-heatmap?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(timeframe)}&limit=${BOOK_PAGE}&unit=${unit}&mode=${mode}&format=bin`;
-        const tailUrl = `/api/feeds/liquidity-heatmap?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(timeframe)}&limit=${BOOK_TAIL_LIMIT}&unit=${unit}&mode=${mode}&format=bin`;
+        const url = `/api/feeds/liquidity-heatmap?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(timeframe)}&limit=${BOOK_PAGE}&unit=${unit}&mode=${mode}&format=bin&mids=1`;
+        const tailUrl = `/api/feeds/liquidity-heatmap?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(timeframe)}&limit=${BOOK_TAIL_LIMIT}&unit=${unit}&mode=${mode}&format=bin&mids=1`;
         const fresh = !this.book || this.book.key !== sig || this.book.url !== url;
         if (fresh) {
-          this.book = { key: sig, sym, url, tailUrl, unit, mode, step: 0, cols: new Map(), oldest: Infinity, interval: 0, loading: false, done: false };
+          this.book = { key: sig, sym, url, tailUrl, unit, mode, step: 0, cols: new Map(), mids: new Map(), oldest: Infinity, interval: 0, loading: false, done: false };
           this.bookPending = true;
         }
         jobs.push(this.bookPage(this.book!, undefined, ac.signal, fresh || this.book!.cols.size === 0 ? undefined : tailUrl));

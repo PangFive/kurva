@@ -24,6 +24,7 @@ mod ticks;
 pub mod tpo;
 pub mod visible_profile;
 pub mod volume_bubbles;
+pub mod wall_tracker;
 pub mod walls;
 
 pub use chart::{Chart, Cursor, Event, Legend, Magnet, StudyMeta};

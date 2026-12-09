@@ -5,7 +5,7 @@
  */
 import { batch, createEffect, createMemo, createSignal, For, type JSX, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { lazy } from '../lib/lazy';
-import { barJump, pricePick, armedTool, chartControllers, controllersChanged, covered, drawingsChanged, layersOpen, liveShapes, setLiveShapes, magnet, mobile, setArmedTool, setControllersChanged, setDrawingsChanged, setLayersOpen, setMobileMenu, setMobileView, setOverlay, setShownPattern, setShownTrades, setStudyEditing, setWallFeed, sharedRail, shownPattern, type ShownPattern, shownTrades, type ShownTrades, smoothZoom, studyEditing, wallPickReq } from '../app/ui';
+import { barJump, pricePick, armedTool, chartControllers, clearWallFeed, controllersChanged, covered, drawingsChanged, layersOpen, liveShapes, setLiveShapes, magnet, mobile, setArmedTool, setControllersChanged, setDrawingsChanged, setLayersOpen, setMobileMenu, setMobileView, setOverlay, setShownPattern, setShownTrades, setStudyEditing, setWallFeed, sharedRail, shownPattern, type ShownPattern, shownTrades, type ShownTrades, smoothZoom, studyEditing, wallPickReq } from '../app/ui';
 import { drawFavs, DrawingRail, favsOnChart, toolName, TOOLS } from './DrawingRail';
 import { call, debugClient, heardAt, holdChart, lastPrice, releaseChart, send } from '../engine/client';
 import { isIdxMarket, unsupportedIdxStudies } from '../engine/idx-guard';
@@ -1262,21 +1262,46 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   };
   onMount(() => window.addEventListener('keydown', onAltD));
   onCleanup(() => window.removeEventListener('keydown', onAltD));
+  const hasBookWalls = () => {
+    if (props.training || isRatio(market()) || isIdxMarket(market())) return false;
+    const hidden = new Set(splitList(props.panel.hidden));
+    return splitList(props.panel.studies).some((s) => {
+      if (hidden.has(s)) return false;
+      const [kind, ...rest] = s.split(':');
+      if (kind !== 'bookheat' && kind !== 'cgbookheat') return false;
+      const w = Number(rest[4]);
+      return !Number.isFinite(w) || Math.round(w) !== 0;
+    });
+  };
   const syncWalls = () => {
-    if (!hasHeatmap()) return;
+    if (!hasBookWalls()) {
+      clearWallFeed(sid);
+      return;
+    }
+    const m = market();
     void call('bookWalls', { id: sid })
       .then((res) => {
-        if (res && res.walls.length > 0) setWallFeed({ panelId: sid, ...res });
+        if (res && m === market() && hasBookWalls()) setWallFeed({ panelId: sid, market: m, ...res });
       })
       .catch(() => {});
   };
+  createEffect(() => {
+    market();
+    if (hasBookWalls()) syncWalls();
+    else clearWallFeed(sid);
+  });
   onMount(() => {
-    const t = setInterval(syncWalls, 2000);
-    onCleanup(() => clearInterval(t));
+    const t = setInterval(syncWalls, 1000);
+    onCleanup(() => {
+      clearInterval(t);
+      clearWallFeed(sid);
+    });
   });
   createEffect(() => {
     const req = wallPickReq();
-    if (!req || !hasHeatmap()) return;
+    if (!req || !hasBookWalls()) return;
+    // A wall row picked on another market's DOM is not this chart's to select.
+    if (symbolOf(req.market) !== symbolOf(market())) return;
     void call('selectWall', { id: sid, price: req.price, side: req.side })
       .then(() => syncWalls())
       .catch(() => {});

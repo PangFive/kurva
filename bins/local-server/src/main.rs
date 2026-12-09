@@ -608,9 +608,10 @@ async fn feed_liquidity_heatmap(
     Query(q): Query<FeedObHeatQuery>,
 ) -> Response {
     let binary = q.format.as_deref() == Some("bin");
+    let include_mids = q.mids.as_deref().is_some_and(|m| matches!(m, "1" | "true"));
     let v = state.feeds.liquidity_heatmap(q).await;
     if binary {
-        let body = crate::feeds::heatmap_bytes(&v);
+        let body = crate::feeds::heatmap_bytes(&v, include_mids);
         return ([(header::CONTENT_TYPE, "application/octet-stream"), (header::CACHE_CONTROL, "no-store")], body).into_response();
     }
     Json(v).into_response()

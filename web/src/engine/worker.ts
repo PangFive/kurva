@@ -28,6 +28,7 @@ import { LevelFeed } from './vwap-levels';
 import { describeFormula, formulaModule, formulaReady, runFormula, type FormulaBars } from './formula';
 import { labelOf, othersOf } from './formula-meta';
 import { OtherMarkets } from './others';
+import { holdDepth } from '../lib/book-depth-stream';
 
 /** Closed bars a chart opens with: enough for EMA 200 to settle, with room to scroll. */
 const CHART_BARS = 1_500;
@@ -381,6 +382,8 @@ class Slot {
   /** Gone with the chart: freeing the engine loses its context, and a loss heard then would reach a freed engine. */
   private gpuListening = new AbortController();
   private lastVisibleFromMs: number | undefined;
+  private depthOff: (() => void) | null = null;
+  private depthKey = '';
 
   constructor(
     readonly id: string,
@@ -487,6 +490,7 @@ class Slot {
     this.syncOpenInterest();
     this.reach();
     this.syncLevels();
+    this.syncBookDepth();
   }
 
   /** RSI and Stoch RSI in one pane or two: the studies' panes, and so the page's legends, change with it. */
@@ -505,6 +509,7 @@ class Slot {
     this.engine.set_hidden(value);
     this.hiddenLayers = new Set(value.split(','));
     this.runFormulas();
+    this.syncBookDepth();
   }
 
   /** The formulas worth running: those shown, and a hidden one the engine has nothing of yet. */
@@ -669,6 +674,38 @@ class Slot {
     if (need > this.reached) void series.ensure((this.reached = need)).catch(() => undefined);
   }
 
+  private syncBookDepth(): void {
+    let sym = '';
+    if (!this.freed && this.market && !isIdxMarket(this.market) && !ratioLegs(this.market) && this.replayAt === null) {
+      const raw = filterIdxStudies(this.studies);
+      for (const tok of raw.split(',')) {
+        const t = tok.trim();
+        if (!t || this.hiddenLayers.has(t)) continue;
+        const [kind, ...rest] = t.split(':');
+        if (kind !== 'bookheat' && kind !== 'cgbookheat') continue;
+        const params = rest.map(Number);
+        const wallsOn = !Number.isFinite(params[4]) || Math.round(params[4]!) !== 0;
+        const singleMode = !Number.isFinite(params[8]) || Math.round(params[8]!) === 0;
+        if (wallsOn && singleMode) {
+          const ref = parseMarket(this.market);
+          sym = (ref?.symbol ?? this.market.slice(this.market.indexOf(':') + 1)).toUpperCase();
+        }
+        break;
+      }
+    }
+    if (sym === this.depthKey) return;
+    this.depthOff?.();
+    this.depthOff = null;
+    this.depthKey = '';
+    this.engine.clear_live_depth();
+    if (!sym) return;
+    this.depthKey = sym;
+    this.depthOff = holdDepth(sym, (push) => {
+      if (this.freed || this.depthKey !== sym || this.replayAt !== null) return;
+      this.engine.push_live_depth(push.ts, push.bids, push.asks);
+    });
+  }
+
   /** Open interest follows the chart's market, bars and the study's venues. */
   private syncOpenInterest(): void {
     const ref = parseMarket(this.market);
@@ -704,6 +741,9 @@ class Slot {
     this.openInterest.stop();
     this.feeds.stop();
     this.levels?.stop();
+    this.depthOff?.();
+    this.depthOff = null;
+    this.depthKey = '';
     this.detach();
     this.engine.free();
   }
@@ -820,7 +860,9 @@ class Slot {
       this.openInterest.stop();
       this.feeds.stop();
       this.engine.set_open_interest(EMPTY, EMPTY, EMPTY, EMPTY, EMPTY);
+      this.engine.set_book_heatmap_mids(EMPTY);
       this.engine.set_book_heatmap(0, EMPTY, '');
+      this.engine.clear_live_depth();
       this.engine.set_liq_heatmap(EMPTY, EMPTY, 1, EMPTY);
       this.engine.set_gex('');
       this.engine.set_big_trades(EMPTY);
@@ -838,6 +880,7 @@ class Slot {
     this.engine.clear_live();
     this.engine.set_days(EMPTY, EMPTY, EMPTY, EMPTY, EMPTY);
     this.syncLevels();
+    this.syncBookDepth();
     // What is drawn stays, dimmed, rather than blanking the chart for the
     // third of a second the next market's candles take to arrive.
     this.fresh = true;
@@ -1261,6 +1304,7 @@ class Slot {
     if (keepView && anchor !== null) this.engine.pin_view(this.newestAt(anchor));
     this.replayAt = at;
     this.engine.set_replay(at !== null);
+    this.syncBookDepth();
     if (at === null) {
       this.engine.clear_live();
       this.liveBar = null;

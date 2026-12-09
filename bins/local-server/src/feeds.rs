@@ -562,23 +562,42 @@ pub struct FeedObHeatQuery {
     pub mode: Option<String>,
     /// `bin`: the columns as little-endian float64s, see `heatmap_bytes`.
     pub format: Option<String>,
+    /// `1` (or `true`): include each column's book mid in `format=bin` right after its level count.
+    pub mids: Option<String>,
     /// Where the page ends, in ms or seconds: an older page than the newest.
     pub end: Option<i64>,
 }
 
 /// The liquidity heatmap as the chart engine takes it, with nothing to parse:
 /// little-endian float64s, the row step first, then each column as its time
-/// (ms), its count of levels, and that many price, value pairs.
-pub fn heatmap_bytes(v: &Value) -> Vec<u8> {
+/// (ms), its count of levels, optionally its book mid (`NaN` when unknown,
+/// enabled by `include_mids`), and that many price, value pairs.
+pub fn heatmap_bytes(v: &Value, include_mids: bool) -> Vec<u8> {
     let cols = v.get("cols").and_then(Value::as_array);
-    let levels: usize = cols.map_or(0, |c| c.iter().map(|col| col.get("levels").and_then(Value::as_array).map_or(0, Vec::len)).sum());
-    let mut out = Vec::with_capacity(8 * (1 + 2 * cols.map_or(0, Vec::len) + 2 * levels));
+    let levels: usize = cols.map_or(0, |c| {
+        c.iter()
+            .map(|col| col.get("levels").and_then(Value::as_array).map_or(0, Vec::len))
+            .sum()
+    });
+    let header_per_col = if include_mids { 3 } else { 2 };
+    let mut out = Vec::with_capacity(8 * (1 + header_per_col * cols.map_or(0, Vec::len) + 2 * levels));
     let mut put = |x: f64| out.extend_from_slice(&x.to_le_bytes());
     put(num_val(&v["step"]));
     for col in cols.into_iter().flatten() {
         let lv = col.get("levels").and_then(Value::as_array);
         put(num_val(&col["t"]));
         put(lv.map_or(0, Vec::len) as f64);
+        if include_mids {
+            let mid = col
+                .get("mid")
+                .and_then(|m| {
+                    m.as_f64()
+                        .or_else(|| m.as_str().and_then(|s| s.parse::<f64>().ok()))
+                })
+                .filter(|m| m.is_finite())
+                .unwrap_or(f64::NAN);
+            put(mid);
+        }
         for pair in lv.into_iter().flatten() {
             put(num_val(&pair[0]));
             put(num_val(&pair[1]));
@@ -1077,7 +1096,8 @@ impl FeedClient {
         let mut step = 0.0_f64;
         let mut max_v = 0.0_f64;
         let mut min_v = f64::INFINITY;
-        let mut cols_by_t: std::collections::BTreeMap<i64, Value> = std::collections::BTreeMap::new();
+        let mut cols_by_t: std::collections::BTreeMap<i64, (Vec<Value>, Option<f64>, Option<f64>)> =
+            std::collections::BTreeMap::new();
         let mut cursor_end_sec = end_sec.unwrap_or(now_ms() / 1000);
         let mut remaining = limit;
 
@@ -1102,56 +1122,16 @@ impl FeedClient {
                 .await
             {
                 if let Ok(text) = resp.text().await {
-                    for line in text.lines() {
-                        let trimmed = line.trim();
-                        if trimmed.is_empty() {
-                            continue;
-                        }
-                        let Ok(obj) = serde_json::from_str::<Value>(trimmed) else {
-                            continue;
-                        };
-                        match obj.get("type").and_then(Value::as_str) {
-                            Some("meta") => {
-                                step = num_val(&obj["size"]).max(step);
-                                if unit == "usd" {
-                                    max_v = max_v.max(num_val(&obj["max"]));
-                                }
-                            }
-                            Some("batch") => {
-                                if let Some(arr) = obj.get("data").and_then(Value::as_array) {
-                                    for row in arr {
-                                        let Some(pair) = row.as_array() else { continue };
-                                        if pair.len() < 3 { continue; }
-                                        let t = norm_ts_ms(i64_val(&pair[0]));
-                                        let mut levels = Vec::new();
-                                        for side in [&pair[1], &pair[2]] {
-                                            if let Some(lvls) = side.as_array() {
-                                                for lv in lvls {
-                                                    let Some(l) = lv.as_array() else { continue };
-                                                    if l.len() >= 2 {
-                                                        let p = num_val(&l[0]);
-                                                        let sz = num_val(&l[1]);
-                                                        let val = if unit == "usd" { p * sz } else { sz };
-                                                        if p > 0.0 && val > 0.0 {
-                                                            max_v = max_v.max(val);
-                                                            min_v = min_v.min(val);
-                                                            levels.push(json!([p, val]));
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        if t > 0 && !levels.is_empty() {
-                                            batch_earliest_ms = batch_earliest_ms.min(t);
-                                            batch_count += 1;
-                                            cols_by_t.insert(t, json!({ "t": t, "levels": levels }));
-                                        }
-                                    }
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
+                    let (earliest, count) = ingest_heatmap_ndjson(
+                        &text,
+                        &unit,
+                        &mut step,
+                        &mut max_v,
+                        &mut min_v,
+                        &mut cols_by_t,
+                    );
+                    batch_earliest_ms = batch_earliest_ms.min(earliest);
+                    batch_count += count;
                 }
             }
 
@@ -1166,7 +1146,7 @@ impl FeedClient {
             remaining = remaining.saturating_sub(batch_count);
         }
 
-        let cols: Vec<Value> = cols_by_t.into_values().collect();
+        let cols = finalize_heatmap_cols(cols_by_t, step);
         let res = json!({
             "ok": !cols.is_empty(),
             "step": step,
@@ -1234,6 +1214,142 @@ impl FeedClient {
         g.insert(key, CachedPage { at: now, keep: ttl, body: body.clone() });
         body
     }
+}
+
+/// Best bid and best ask on a raw heatmap row before merging sides:
+/// lowest ask (> 0) with qty > 0, then highest bid (> 0) with qty > 0 strictly below that ask.
+fn raw_best_bid_ask(bids: Option<&[Value]>, asks: Option<&[Value]>) -> (Option<f64>, Option<f64>) {
+    let mut best_ask = f64::INFINITY;
+    if let Some(lvls) = asks {
+        for lv in lvls {
+            let Some(l) = lv.as_array() else { continue };
+            if l.len() >= 2 {
+                let p = num_val(&l[0]);
+                let q = num_val(&l[1]);
+                if q > 0.0 && p > 0.0 && p < best_ask {
+                    best_ask = p;
+                }
+            }
+        }
+    }
+    let mut best_bid = f64::NEG_INFINITY;
+    if let Some(lvls) = bids {
+        for lv in lvls {
+            let Some(l) = lv.as_array() else { continue };
+            if l.len() >= 2 {
+                let p = num_val(&l[0]);
+                let q = num_val(&l[1]);
+                if q > 0.0 && p > 0.0 && p > best_bid && p < best_ask {
+                    best_bid = p;
+                }
+            }
+        }
+    }
+    let bb = (best_bid > 0.0 && best_bid.is_finite()).then_some(best_bid);
+    let ba = best_ask.is_finite().then_some(best_ask);
+    (bb, ba)
+}
+
+/// Book mid from raw best bid/ask with single-sided step fallback:
+/// missing bid → `ask - step`; missing ask → `bid + step`; neither → `None`.
+fn book_mid_from_best(bb: Option<f64>, ba: Option<f64>, step: f64) -> Option<f64> {
+    match (bb, ba) {
+        (Some(b), Some(a)) => Some((b + a) * 0.5),
+        (None, Some(a)) if step > 0.0 => {
+            let b = a - step;
+            Some((b + a) * 0.5)
+        }
+        (Some(b), None) if step > 0.0 => {
+            let a = b + step;
+            Some((b + a) * 0.5)
+        }
+        _ => None,
+    }
+}
+
+fn ingest_heatmap_ndjson(
+    text: &str,
+    unit: &str,
+    step: &mut f64,
+    max_v: &mut f64,
+    min_v: &mut f64,
+    cols_by_t: &mut std::collections::BTreeMap<i64, (Vec<Value>, Option<f64>, Option<f64>)>,
+) -> (i64, usize) {
+    let mut batch_earliest_ms = i64::MAX;
+    let mut batch_count = 0usize;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(obj) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        match obj.get("type").and_then(Value::as_str) {
+            Some("meta") => {
+                *step = num_val(&obj["size"]).max(*step);
+                if unit == "usd" {
+                    *max_v = max_v.max(num_val(&obj["max"]));
+                }
+            }
+            Some("batch") => {
+                if let Some(arr) = obj.get("data").and_then(Value::as_array) {
+                    for row in arr {
+                        let Some(pair) = row.as_array() else { continue };
+                        if pair.len() < 3 {
+                            continue;
+                        }
+                        let t = norm_ts_ms(i64_val(&pair[0]));
+                        let (bb, ba) = raw_best_bid_ask(
+                            pair[1].as_array().map(Vec::as_slice),
+                            pair[2].as_array().map(Vec::as_slice),
+                        );
+                        let mut levels = Vec::new();
+                        for side in [&pair[1], &pair[2]] {
+                            if let Some(lvls) = side.as_array() {
+                                for lv in lvls {
+                                    let Some(l) = lv.as_array() else { continue };
+                                    if l.len() >= 2 {
+                                        let p = num_val(&l[0]);
+                                        let sz = num_val(&l[1]);
+                                        let val = if unit == "usd" { p * sz } else { sz };
+                                        if p > 0.0 && val > 0.0 {
+                                            *max_v = max_v.max(val);
+                                            *min_v = min_v.min(val);
+                                            levels.push(json!([p, val]));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if t > 0 && !levels.is_empty() {
+                            batch_earliest_ms = batch_earliest_ms.min(t);
+                            batch_count += 1;
+                            cols_by_t.insert(t, (levels, bb, ba));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    (batch_earliest_ms, batch_count)
+}
+
+fn finalize_heatmap_cols(
+    cols_by_t: std::collections::BTreeMap<i64, (Vec<Value>, Option<f64>, Option<f64>)>,
+    step: f64,
+) -> Vec<Value> {
+    cols_by_t
+        .into_iter()
+        .map(|(t, (levels, bb, ba))| {
+            if let Some(mid) = book_mid_from_best(bb, ba, step) {
+                json!({ "t": t, "levels": levels, "mid": mid })
+            } else {
+                json!({ "t": t, "levels": levels })
+            }
+        })
+        .collect()
 }
 
 fn parse_orderflow_rows(arr: &[Value]) -> Vec<Value> {
@@ -1644,13 +1760,86 @@ mod tests {
     #[test]
     fn the_heatmap_goes_as_float64s_step_first_then_each_column() {
         let v = json!({ "step": 10.0, "cols": [
-            { "t": 1_000, "levels": [[60_000.0, 5.0], [60_010.0, 7.5]] },
+            { "t": 1_000, "mid": 60_005.0, "levels": [[60_000.0, 5.0], [60_010.0, 7.5]] },
             { "t": 2_000, "levels": [] },
         ] });
-        let bytes = heatmap_bytes(&v);
+        let bytes = heatmap_bytes(&v, false);
         let floats: Vec<f64> = bytes.chunks_exact(8).map(|b| f64::from_le_bytes(b.try_into().unwrap())).collect();
         assert_eq!(floats, vec![10.0, 1_000.0, 2.0, 60_000.0, 5.0, 60_010.0, 7.5, 2_000.0, 0.0]);
-        assert_eq!(heatmap_bytes(&json!({ "ok": false })).len(), 8, "no columns: the step alone");
+        assert_eq!(heatmap_bytes(&json!({ "ok": false }), false).len(), 8, "no columns: the step alone");
+
+        let bytes_mids = heatmap_bytes(&v, true);
+        let fm: Vec<f64> = bytes_mids.chunks_exact(8).map(|b| f64::from_le_bytes(b.try_into().unwrap())).collect();
+        assert_eq!(fm.len(), 11);
+        assert_eq!(fm[0..8], [10.0, 1_000.0, 2.0, 60_005.0, 60_000.0, 5.0, 60_010.0, 7.5]);
+        assert_eq!(fm[8], 2_000.0);
+        assert_eq!(fm[9], 0.0);
+        assert!(fm[10].is_nan(), "missing mid encodes as NaN");
+    }
+
+    #[test]
+    fn heatmap_book_mid_handles_normal_crossed_and_empty_sides() {
+        let mid = |bids: Value, asks: Value, step: f64| {
+            let (bb, ba) = raw_best_bid_ask(
+                bids.as_array().map(Vec::as_slice),
+                asks.as_array().map(Vec::as_slice),
+            );
+            book_mid_from_best(bb, ba, step)
+        };
+        // Normal book with zero-qty levels ignored.
+        assert_eq!(
+            mid(
+                json!([[50_330.0, 2.0], [50_340.0, 7.5], [50_345.0, 0.0]]),
+                json!([[50_345.0, 0.0], [50_350.0, 18.0], [50_360.0, 35.0]]),
+                10.0,
+            ),
+            Some(50_345.0),
+        );
+        // Partially crossed: bid above best ask is ignored; highest bid strictly below ask wins.
+        assert_eq!(
+            mid(
+                json!([[50_360.0, 3.0], [50_350.0, 4.0], [50_330.0, 2.0]]),
+                json!([[50_350.0, 5.0]]),
+                10.0,
+            ),
+            Some(50_340.0),
+        );
+        // Fully crossed (no bid < best ask): falls back to bid = ask - step.
+        assert_eq!(
+            mid(json!([[50_360.0, 3.0], [50_350.0, 4.0]]), json!([[50_350.0, 5.0]]), 10.0),
+            Some(50_345.0),
+        );
+        // No bids at all: bid = ask - step.
+        assert_eq!(mid(json!([]), json!([[50_350.0, 5.0]]), 10.0), Some(50_345.0));
+        // No asks at all: ask = bid + step.
+        assert_eq!(mid(json!([[50_340.0, 5.0]]), json!([]), 10.0), Some(50_345.0));
+        // Neither side has qty > 0: no mid.
+        assert_eq!(mid(json!([[50_340.0, 0.0]]), json!([]), 10.0), None);
+        assert_eq!(mid(json!([]), json!([]), 10.0), None);
+        // One-sided book with step == 0 has no fallback.
+        assert_eq!(mid(json!([]), json!([[50_350.0, 5.0]]), 0.0), None);
+    }
+
+    #[test]
+    fn heatmap_ndjson_computes_single_sided_mid_even_when_meta_arrives_after_batch() {
+        let ndjson = concat!(
+            r#"{"type":"batch","data":[[1700000000,[[50000,2]],[]],[1700000060,[[50000,2]],[[50020,3]]]]}"#,
+            "\n",
+            r#"{"type":"meta","size":10,"max":100000}"#,
+            "\n"
+        );
+        let mut step = 0.0;
+        let mut max_v = 0.0;
+        let mut min_v = f64::INFINITY;
+        let mut cols_by_t = std::collections::BTreeMap::new();
+        let (earliest, count) = ingest_heatmap_ndjson(ndjson, "coin", &mut step, &mut max_v, &mut min_v, &mut cols_by_t);
+        assert_eq!(earliest, 1_700_000_000_000);
+        assert_eq!(count, 2);
+        assert_eq!(step, 10.0);
+        let cols = finalize_heatmap_cols(cols_by_t, step);
+        assert_eq!(cols.len(), 2);
+        assert_eq!(cols[0]["mid"].as_f64(), Some(50_005.0));
+        assert_eq!(cols[1]["mid"].as_f64(), Some(50_010.0));
     }
 
     #[test]

@@ -239,6 +239,7 @@ export interface HeatmapStats {
 export interface BookWallsSnapshot {
   threshold: number;
   mid: number;
+  step?: number;
   now: number;
   walls: { price: number; side: 'bid' | 'ask'; usd: number; since: number }[];
   selected: { price: number; side: 'bid' | 'ask' } | null;

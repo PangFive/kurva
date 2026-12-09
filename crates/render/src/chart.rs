@@ -600,6 +600,17 @@ pub struct Chart {
     book_pin_kept: std::cell::RefCell<((u64, i64, u64), crate::heatmap::Profile)>,
     /// The wall walk over the book's settled columns, kept between frames.
     walls_kept: std::cell::RefCell<crate::walls::Kept>,
+    /// Cached unpinned wall tracker combining history columns (`t < live_start`) and the live tail.
+    walls_live_cache: std::cell::RefCell<crate::walls::LiveCache>,
+    /// The same walk stopped at the pinned column, kept apart so a pin does not thrash the live one.
+    walls_pin_kept: std::cell::RefCell<crate::walls::Kept>,
+    /// Live full-book depth columns pushed from the feed, oldest first, capped to the last 30 min.
+    live_depth: std::collections::VecDeque<crate::wall_tracker::BookColumn>,
+    /// Per-column book mids for history heatmap columns, keyed by column timestamp (ms).
+    book_mids: std::collections::HashMap<i64, f64>,
+    book_mids_gen: u64,
+    /// Host-supplied wall clock in ms (>0), used for wall ages; 0 falls back to the last grid time.
+    wall_clock: i64,
     /// The footprint side panel's report, kept while what it was read from stays.
     footprint_report_kept: std::cell::RefCell<(String, String)>,
     /// Gamma exposure raw levels & spot price from the page.
@@ -746,6 +757,12 @@ impl Chart {
             book_pin: None,
             book_pin_kept: Default::default(),
             walls_kept: Default::default(),
+            walls_live_cache: Default::default(),
+            walls_pin_kept: Default::default(),
+            live_depth: std::collections::VecDeque::new(),
+            book_mids: std::collections::HashMap::new(),
+            book_mids_gen: 0,
+            wall_clock: 0,
             footprint_report_kept: Default::default(),
             gex_raw: Vec::new(),
             gex_spot: None,
@@ -909,6 +926,7 @@ impl Chart {
             // Another market on its way: the last one's footprint is not its.
             self.footprint.clear();
             self.book_pin = None;
+            self.clear_live_depth();
         }
         if let Some((from, to)) = self.span {
             self.frame_span(from, to);
@@ -1254,10 +1272,14 @@ impl Chart {
     pub fn set_studies(&mut self, raw: &str) {
         let specs = parse_studies(raw, 12);
         if specs != self.study_specs {
+            let old_range = self.book_wall_range();
             self.studies = self.compute_studies(&specs);
             self.study_specs = specs;
             self.tails.clear();
             self.studied_live = self.live.map(|l| l.open_time);
+            if (self.book_wall_range() - old_range).abs() > 1e-12 {
+                self.clear_live_depth();
+            }
             self.touch();
         }
     }
@@ -1713,8 +1735,12 @@ impl Chart {
     pub fn set_heatmap(&mut self, layer: usize, grid: crate::heatmap::Grid) {
         if let Some(slot) = self.heatmaps.get_mut(layer) {
             if *slot != grid {
+                let step_changed = layer == 1 && (grid.is_empty() || (slot.step > 0.0 && (slot.step - grid.step).abs() > 1e-12));
                 *slot = grid;
                 self.heat_generation[layer] += 1;
+                if step_changed {
+                    self.clear_live_depth();
+                }
                 self.touch();
             }
         }
@@ -1790,22 +1816,154 @@ impl Chart {
         (!kept.1.is_empty()).then(|| kept.1.clone())
     }
 
-    /// The book's walls, walking again only the columns of the live bar: the
-    /// ones before it have their final price, and the walk over them is kept.
-    fn book_walls_scan(&self, mid_at: &dyn Fn(i64) -> Option<f64>, base: f64, range: f64) -> Vec<crate::walls::Wall> {
-        let first = self.times.first().copied().unwrap_or(0.0);
+    fn book_wall_range(&self) -> f64 {
+        self.shown_spec(StudyKind::BookHeat)
+            .and_then(|s| s.params.get(5).copied())
+            .unwrap_or(3.0)
+            .clamp(0.2, 50.0)
+            / 100.0
+    }
+
+    fn book_unit_usd(&self) -> bool {
+        self.shown_spec(StudyKind::BookHeat)
+            .and_then(|s| s.params.get(9).copied())
+            .unwrap_or(0.0)
+            .round() as i64
+            == 0
+    }
+
+    fn book_mid_at(&self, t: i64) -> Option<f64> {
+        self.book_mids.get(&t).copied().or_else(|| self.close_at(t))
+    }
+
+    fn wall_now_ms(&self) -> i64 {
+        if self.wall_clock > 0 {
+            self.wall_clock
+        } else {
+            self.heatmaps[1].times.last().copied().unwrap_or(0)
+        }
+    }
+
+    fn book_walls_hist_generation(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.heat_generation[1].hash(&mut h);
+        self.book_mids_gen.hash(&mut h);
+        self.times.len().hash(&mut h);
+        self.times.first().copied().unwrap_or(0.0).to_bits().hash(&mut h);
+        self.candles.last().map(|c| (c.open_time, c.close.to_bits())).hash(&mut h);
+        h.finish().max(1)
+    }
+
+    fn book_walls_hist_key(&self, base: f64, range: f64, unit_usd: bool) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let grid = &self.heatmaps[1];
+        let live_start = self.live_depth.front().map(|c| c.t);
+        let end = match live_start {
+            Some(t0) => grid.times.partition_point(|t| *t < t0),
+            None => grid.times.len(),
+        };
         let settled = self.times.last().map_or(i64::MIN, |t| *t as i64);
-        // The bars count too: a bar loaded before a column gives it a price it had not.
-        let generation = self.heat_generation[1] ^ ((self.times.len() as u64) << 40) ^ first.to_bits().rotate_left(17);
-        crate::walls::scan_kept(&mut self.walls_kept.borrow_mut(), generation.max(1), settled, &self.heatmaps[1], mid_at, base, range, 1.0, 2)
+        let split = grid.times.partition_point(|t| *t < settled).min(end);
+        let live_bar_dep = if end > split && grid.times[split..end].iter().any(|t| !self.book_mids.contains_key(t)) {
+            self.live.map(|l| (l.open_time, l.close.to_bits()))
+        } else {
+            None
+        };
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (self.book_walls_hist_generation(), live_start, base.to_bits(), range.to_bits(), unit_usd, live_bar_dep).hash(&mut h);
+        h.finish()
+    }
+
+    /// Push one full-book live depth snapshot `(price, coins)` onto the live wall tail.
+    pub fn push_live_depth(&mut self, t_ms: i64, bids: Vec<(f64, f64)>, asks: Vec<(f64, f64)>) {
+        const LIVE_DEPTH_KEEP_MS: i64 = 30 * 60 * 1_000;
+        let step = self.heatmaps[1].step;
+        if self.heatmaps[1].is_empty() || !(step > 0.0) || !step.is_finite() {
+            return;
+        }
+        if self.live_depth.back().is_some_and(|last| t_ms <= last.t) {
+            return;
+        }
+        let Some(mut col) = crate::wall_tracker::BookColumn::decode(t_ms, &bids, &asks, step, true) else {
+            return;
+        };
+        let range = self.book_wall_range();
+        col.crop_to_margin(range + 0.002);
+        self.live_depth.push_back(col);
+        let cutoff = t_ms - LIVE_DEPTH_KEEP_MS;
+        while self.live_depth.front().is_some_and(|c| c.t < cutoff) {
+            self.live_depth.pop_front();
+        }
+        let base = crate::walls::base_usd(&self.wall_symbol);
+        let unit_usd = self.book_unit_usd();
+        let hist_key = self.book_walls_hist_key(base, range, unit_usd);
+        if let Some(last) = self.live_depth.back() {
+            self.walls_live_cache.borrow_mut().push_live_if_valid(hist_key, last, base, range);
+        }
+        self.touch();
+    }
+
+    /// Clear all stored live depth columns and invalidate the live wall cache.
+    pub fn clear_live_depth(&mut self) {
+        let had = !self.live_depth.is_empty();
+        self.live_depth.clear();
+        self.walls_live_cache.borrow_mut().invalidate();
+        if had {
+            self.touch();
+        }
+    }
+
+    /// Replace the per-column book mid map for history heatmap columns; empty clears it.
+    pub fn set_book_heatmap_mids(&mut self, mids: Vec<(i64, f64)>) {
+        let next: std::collections::HashMap<i64, f64> = mids.into_iter().filter(|&(t, m)| t > 0 && m.is_finite() && m > 0.0).collect();
+        if self.book_mids != next {
+            self.book_mids = next;
+            self.book_mids_gen += 1;
+            self.touch();
+        }
+    }
+
+    /// Set the host wall clock in ms (>0) used for wall ages.
+    pub fn set_wall_clock(&mut self, ms: i64) {
+        self.wall_clock = ms;
+    }
+
+    /// The book's unpinned walls: history columns before `live_start` (need 2)
+    /// followed by every stored live depth column (need 3), or all history
+    /// columns when no live columns are stored.
+    fn book_walls_scan(&self, mid_at: &dyn Fn(i64) -> Option<f64>, base: f64, range: f64, unit_usd: bool) -> Vec<crate::walls::Wall> {
+        let settled = self.times.last().map_or(i64::MIN, |t| *t as i64);
+        let generation = self.book_walls_hist_generation();
+        let hist_key = self.book_walls_hist_key(base, range, unit_usd);
+        self.walls_live_cache.borrow_mut().scan(
+            &mut self.walls_kept.borrow_mut(),
+            hist_key,
+            generation,
+            settled,
+            &self.heatmaps[1],
+            mid_at,
+            &self.live_depth,
+            base,
+            range,
+            unit_usd,
+        )
+    }
+
+    /// The book's walls as they stood at heatmap column `until` (the pin).
+    fn book_walls_scan_until(&self, until: usize, mid_at: &dyn Fn(i64) -> Option<f64>, base: f64, range: f64, unit_usd: bool) -> Vec<crate::walls::Wall> {
+        let settled = self.times.last().map_or(i64::MIN, |t| *t as i64);
+        let generation = self.book_walls_hist_generation();
+        crate::walls::scan_until_unit(&mut self.walls_pin_kept.borrow_mut(), generation, settled, until, &self.heatmaps[1], mid_at, base, range, unit_usd)
     }
 
     /// The market the liquidity heatmap belongs to, for its wall floor.
     pub fn set_wall_symbol(&mut self, symbol: &str) {
         if self.wall_symbol != symbol {
             self.wall_symbol = symbol.to_string();
-            // Another market: its book is not the one the pin was set on.
+            // Another market: its book is not the one the pin or live depth was set on.
             self.book_pin = None;
+            self.clear_live_depth();
             self.touch();
         }
     }
@@ -2097,19 +2255,21 @@ impl Chart {
     pub fn book_walls(&self) -> String {
         let grid = &self.heatmaps[1];
         if grid.is_empty() {
-            return "{\"threshold\":1500000,\"mid\":0,\"now\":0,\"walls\":[],\"selected\":null}".to_string();
+            return "{\"threshold\":1500000,\"mid\":0,\"step\":0,\"now\":0,\"walls\":[],\"selected\":null}".to_string();
         }
-        let range = self
-            .shown_spec(StudyKind::BookHeat)
-            .and_then(|s| s.params.get(5).copied())
-            .unwrap_or(3.0)
-            .clamp(0.2, 50.0)
-            / 100.0;
+        let range = self.book_wall_range();
+        let unit_usd = self.book_unit_usd();
         let base = crate::walls::base_usd(&self.wall_symbol);
-        let mid_at = |t: i64| self.close_at(t);
-        let walls = self.book_walls_scan(&mid_at, base, range);
-        let mid = self.close_at(i64::MAX).unwrap_or(0.0);
-        let now_ms = grid.times.last().copied().unwrap_or(0);
+        let mid_at = |t: i64| self.book_mid_at(t);
+        let walls = self.book_walls_scan(&mid_at, base, range, unit_usd);
+        let mid = self
+            .live_depth
+            .back()
+            .map(|c| c.mid)
+            .or_else(|| grid.times.last().and_then(|t| self.book_mids.get(t).copied()))
+            .or_else(|| self.close_at(i64::MAX))
+            .unwrap_or(0.0);
+        let now_ms = self.wall_now_ms();
         let rows: Vec<String> = walls
             .iter()
             .map(|w| {
@@ -2122,9 +2282,10 @@ impl Chart {
             None => "null".to_string(),
         };
         format!(
-            "{{\"threshold\":{:.2},\"mid\":{},\"now\":{now_ms},\"walls\":[{}],\"selected\":{sel}}}",
+            "{{\"threshold\":{:.2},\"mid\":{},\"step\":{},\"now\":{now_ms},\"walls\":[{}],\"selected\":{sel}}}",
             base,
             muara_core::format::plain(mid),
+            muara_core::format::plain(grid.step),
             rows.join(",")
         )
     }
@@ -3403,7 +3564,7 @@ impl Chart {
             for (layer, kind) in [(0usize, StudyKind::LiqHeat), (1, StudyKind::BookHeat)] {
                 let Some(spec) = self.shown_spec(kind) else { continue };
                 let grid = &self.heatmaps[layer];
-                // Pinned to a past column, the edge profile reads that column's book; the walls stay on the live one.
+                // Pinned to a past column, the edge profile and the wall tags read that column's book.
                 let pinned = (kind == StudyKind::BookHeat).then(|| self.book_profile_pinned(spec)).flatten();
                 let custom_profile = if pinned.is_some() { None } else { (kind == StudyKind::BookHeat).then(|| self.book_profile(spec)).flatten() };
                 if grid.is_empty() && custom_profile.is_none() {
@@ -3625,12 +3786,24 @@ impl Chart {
                 let grid = &self.heatmaps[1];
                 if at(4, 1.0) == 1.0 && !grid.is_empty() {
                     let s = Self::heatmap_settings(spec);
-                    let active_profile = (s.profile && s.show != 1).then(|| self.book_profile(spec)).flatten();
-                    let mid_at = |t: i64| self.close_at(t);
-                    let walls = self.book_walls_scan(&mid_at, crate::walls::base_usd(&self.wall_symbol), at(5, 3.0).clamp(0.2, 50.0) / 100.0);
+                    // Pinned: the walls and their ages as that column held them, with its profile; else the live book.
+                    let pinned = self.book_pin_column().and_then(|col| self.book_profile_pinned(spec).map(|(p, t)| (col, p, t)));
+                    let active_profile = (s.profile && s.show != 1)
+                        .then(|| match &pinned {
+                            Some((_, p, _)) => Some(p.clone()),
+                            None => self.book_profile(spec),
+                        })
+                        .flatten();
+                    let mid_at = |t: i64| self.book_mid_at(t);
+                    let unit_usd = at(9, 0.0).round() as i64 == 0;
+                    let (base, wall_range) = (crate::walls::base_usd(&self.wall_symbol), at(5, 3.0).clamp(0.2, 50.0) / 100.0);
+                    let walls = match &pinned {
+                        Some((col, _, _)) => self.book_walls_scan_until(*col, &mid_at, base, wall_range, unit_usd),
+                        None => self.book_walls_scan(&mid_at, base, wall_range, unit_usd),
+                    };
                     let x_of = |t: i64| time_to_logical(&self.times, t as f64).map(|l| self.time.x(l) as f32);
                     let y = |p: f64| price.scale.y(p) as f32;
-                    let now_ms = grid.times.last().copied().unwrap_or(0);
+                    let now_ms = pinned.as_ref().map_or_else(|| self.wall_now_ms(), |(_, _, t)| *t);
                     // A character at the tag's size, a touch wider for its weight.
                     let char_width = self.char_width * 10.5 / self.theme.font_px.max(1.0) * 1.05;
                     f.clip(Some(price.plot));
@@ -8776,6 +8949,34 @@ mod tests {
     }
 
     #[test]
+    fn the_chart_wall_tags_follow_the_pin_while_the_dom_walls_stay_live() {
+        let mut c = chart();
+        c.set_price_tick(1.0);
+        c.set_studies("bookheat:0:100:0:1:1:3:20:0:0:0:0:0:0:0:0:0:2:10");
+        let n = c.candles.len();
+        let mid = c.candles[n - 30].close;
+        // Columns inside one bar, so they share its price.
+        let times: Vec<i64> = (0..4).map(|i| c.candles[n - 30].open_time + i * 1_000).collect();
+        // A 5M bid stands in the first two columns and is pulled from the last two.
+        let cols: Vec<(i64, Vec<(f64, f64)>)> = times
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (*t, (-20..=20).map(|k| (mid + f64::from(k), if k == -2 && i < 2 { 5_000_000.0 } else { 1_000.0 })).collect()))
+            .collect();
+        c.set_heatmap(1, crate::heatmap::Grid::from_columns(&cols, 1.0));
+        c.render(1_800_000_000_000);
+        assert!(c.wall_boxes.borrow().is_empty(), "live: the wall is gone by the newest column");
+        assert_eq!(c.book_walls().matches("\"usd\"").count(), 0);
+        c.pin_book(times[1] as f64);
+        c.render(1_800_000_000_000);
+        assert_eq!(c.wall_boxes.borrow().len(), 1, "pinned at the second column: its wall is tagged");
+        assert_eq!(c.book_walls().matches("\"usd\"").count(), 0, "the DOM list stays live");
+        c.pin_book(times[1] as f64);
+        c.render(1_800_000_000_000);
+        assert!(c.wall_boxes.borrow().is_empty(), "unpinned: back to the live book");
+    }
+
+    #[test]
     fn a_pin_older_than_the_grid_stores_nothing() {
         let (mut c, times) = pin_chart();
         let spec = c.shown_spec(StudyKind::BookHeat).unwrap().clone();
@@ -8811,5 +9012,124 @@ mod tests {
         c.pin_book(times[1] as f64);
         c.set_candles(Vec::new());
         assert_eq!(c.book_pinned(), 0.0, "so do emptied candles on the way to another market");
+    }
+
+    fn live_depth_book(mid: f64, step: f64, wall_bid: Option<(f64, f64)>) -> (Vec<(f64, f64)>, Vec<(f64, f64)>) {
+        let mut bids = Vec::new();
+        let mut asks = Vec::new();
+        let base_coins = 50_000.0 / mid;
+        for k in 1..=300 {
+            let bp = mid - k as f64 * step;
+            let ap = mid + k as f64 * step;
+            if bp > 0.0 {
+                bids.push((bp, base_coins));
+            }
+            asks.push((ap, base_coins));
+        }
+        if let Some((wp, usd)) = wall_bid {
+            for b in &mut bids {
+                if (b.0 - wp).abs() < 1e-6 {
+                    b.1 = usd / (wp + step * 0.5);
+                }
+            }
+        }
+        (bids, asks)
+    }
+
+    #[test]
+    fn live_columns_show_fresh_wall_after_three_pushes_not_two() {
+        let mut c = chart();
+        c.set_wall_symbol("BTCUSDT");
+        c.set_studies("bookheat:0:100:0:1:1:3:20:0:0:0:0:0:0:0:0:0:2:10");
+        let mid = 100_000.0;
+        let step = 10.0;
+        let t0 = c.candles.last().unwrap().open_time;
+        // Seed a quiet history grid with step = 10 so live depth attaches to its step.
+        let quiet: Vec<(f64, f64)> = (0..600).map(|i| (97_000.0 + i as f64 * step, 50_000.0)).collect();
+        c.set_heatmap(1, crate::heatmap::Grid::from_columns(&[(t0, quiet)], step));
+        c.set_book_heatmap_mids(vec![(t0, mid)]);
+
+        let (bids, asks) = live_depth_book(mid, step, Some((99_000.0, 4_000_000.0)));
+        c.push_live_depth(t0 + 2_000, bids.clone(), asks.clone());
+        assert_eq!(c.book_walls().matches("\"usd\"").count(), 0, "1 live push: not shown");
+        c.push_live_depth(t0 + 4_000, bids.clone(), asks.clone());
+        assert_eq!(c.book_walls().matches("\"usd\"").count(), 0, "2 live pushes: still not shown (need 3)");
+        c.push_live_depth(t0 + 6_000, bids, asks);
+        let json = c.book_walls();
+        assert_eq!(json.matches("\"usd\"").count(), 1, "3 live pushes: shown: {json}");
+        assert!(json.contains(&format!("\"since\":{}", t0 + 2_000)), "first seen at 1st live push: {json}");
+    }
+
+    #[test]
+    fn history_wall_carries_into_live_tail_with_original_since() {
+        let mut c = chart();
+        c.set_wall_symbol("BTCUSDT");
+        c.set_studies("bookheat:0:100:0:1:1:3:20:0:0:0:0:0:0:0:0:0:2:10");
+        let mid = 100_000.0;
+        let step = 10.0;
+        let t0 = c.candles.last().unwrap().open_time - 120_000;
+        let t1 = t0 + 60_000;
+        let mut col = (0..600).map(|i| (97_000.0 + i as f64 * step, 50_000.0)).collect::<Vec<_>>();
+        for level in &mut col {
+            if (level.0 - 99_000.0).abs() < 1e-6 {
+                level.1 = 4_000_000.0;
+            }
+        }
+        c.set_heatmap(1, crate::heatmap::Grid::from_columns(&[(t0, col.clone()), (t1, col)], step));
+        c.set_book_heatmap_mids(vec![(t0, mid), (t1, mid)]);
+        let before = c.book_walls();
+        assert_eq!(before.matches("\"usd\"").count(), 1, "history wall standing: {before}");
+        assert!(before.contains(&format!("\"since\":{t0}")), "{before}");
+
+        // Push a single live column after t1 that keeps the wall at 99_000: it must carry forward with since = t0.
+        let (bids, asks) = live_depth_book(mid, step, Some((99_000.0, 4_500_000.0)));
+        c.push_live_depth(t1 + 3_000, bids, asks);
+        let after = c.book_walls();
+        assert_eq!(after.matches("\"usd\"").count(), 1, "history wall carried into live tail: {after}");
+        assert!(after.contains(&format!("\"since\":{t0}")), "original history since preserved: {after}");
+    }
+
+    #[test]
+    fn new_market_clears_live_depth_columns() {
+        let mut c = chart();
+        c.set_wall_symbol("BTCUSDT");
+        c.set_studies("bookheat:0:100:0:1:1:3:20:0:0:0:0:0:0:0:0:0:2:10");
+        let mid = 100_000.0;
+        let step = 10.0;
+        let t0 = c.candles.last().unwrap().open_time;
+        let quiet: Vec<(f64, f64)> = (0..600).map(|i| (97_000.0 + i as f64 * step, 50_000.0)).collect();
+        c.set_heatmap(1, crate::heatmap::Grid::from_columns(&[(t0, quiet)], step));
+        c.set_book_heatmap_mids(vec![(t0, mid)]);
+
+        let (bids, asks) = live_depth_book(mid, step, Some((99_000.0, 4_000_000.0)));
+        for i in 1..=3 {
+            c.push_live_depth(t0 + i * 2_000, bids.clone(), asks.clone());
+        }
+        assert_eq!(c.live_depth.len(), 3);
+        assert_eq!(c.book_walls().matches("\"usd\"").count(), 1);
+
+        // Same market keeps the live columns; a new market clears them.
+        c.set_wall_symbol("BTCUSDT");
+        assert_eq!(c.live_depth.len(), 3);
+        c.set_wall_symbol("ETHUSDT");
+        assert!(c.live_depth.is_empty(), "new market clears live depth");
+        assert_eq!(c.book_walls().matches("\"usd\"").count(), 0, "no live wall remains after market switch");
+    }
+
+    #[test]
+    fn book_walls_now_equals_wall_clock_when_set() {
+        let mut c = chart();
+        c.set_wall_symbol("BTCUSDT");
+        let t0 = c.candles.last().unwrap().open_time;
+        let quiet: Vec<(f64, f64)> = (0..600).map(|i| (97_000.0 + i as f64 * 10.0, 50_000.0)).collect();
+        c.set_heatmap(1, crate::heatmap::Grid::from_columns(&[(t0, quiet)], 10.0));
+        // Unset (0): falls back to the last grid column time.
+        let unset = c.book_walls();
+        assert!(unset.contains(&format!("\"now\":{t0}")), "unset wall clock falls back to grid time: {unset}");
+        // Set (>0): `now` equals the wall clock.
+        let clock = 1_796_829_999_123_i64;
+        c.set_wall_clock(clock);
+        let set = c.book_walls();
+        assert!(set.contains(&format!("\"now\":{clock}")), "wall clock used for now: {set}");
     }
 }
