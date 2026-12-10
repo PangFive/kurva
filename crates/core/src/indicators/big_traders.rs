@@ -101,6 +101,20 @@ impl Aggregator {
         self.closed[start..].iter().copied().chain(self.open.map(|(o, _, _)| o)).filter(|o| o.qty > floor).collect()
     }
 
+    /// The orders joined and closed since the last call, oldest first, taken out of
+    /// the aggregator; the open one stays. For a recorder that writes orders down
+    /// as they close: each comes out once. `orders` does not see them after.
+    pub fn take_closed(&mut self) -> Vec<Trade> {
+        std::mem::take(&mut self.closed)
+    }
+
+    /// The open order, closed and taken out: for a recorder shutting down, or
+    /// reading a quiet market's last order. Held to the same floor a closing order is.
+    pub fn flush_open(&mut self) -> Option<Trade> {
+        let floor = self.min_fill * self.floor_fills + 1e-12;
+        self.open.take().map(|(o, _, _)| o).filter(|o| o.qty > floor)
+    }
+
     /// The time of the first order held, if any.
     pub fn first_time(&self) -> Option<i64> {
         let start = self.closed.len().saturating_sub(self.keep);
@@ -545,6 +559,44 @@ mod tests {
         }
         assert_eq!(a.orders(0.0).iter().map(|o| o.qty).collect::<Vec<_>>(), vec![0.03, 0.9, 1.5], "two closed kept, the open one last");
         assert_eq!(a.orders(1.0).len(), 1, "and over a floor asked for");
+    }
+
+    #[test]
+    fn draining_closed_orders_gives_what_orders_lists_and_leaves_the_open_one() {
+        // Buys joining at 100/101, a sell, a buy a second later, two sells joining, a last buy left open.
+        let seq = [
+            (1_000, 100.0, 1.0, true),
+            (1_002, 101.0, 2.0, true),
+            (1_100, 99.0, 0.5, false),
+            (2_100, 102.0, 4.0, true),
+            (2_300, 98.0, 1.5, false),
+            (2_303, 97.0, 0.5, false),
+            (3_000, 100.0, 7.0, true),
+        ];
+        let mut a = Aggregator::new(1_000, 0.0);
+        let mut b = a.clone();
+        for &(t, p, q, buy) in &seq {
+            a.push(t, p, q, buy);
+            b.push(t, p, q, buy);
+        }
+        let all = a.orders(0.0);
+        assert_eq!(all.len(), 5);
+        let closed = a.take_closed();
+        assert_eq!(closed, all[..4].to_vec(), "every closed order, oldest first");
+        assert_eq!(a.orders(0.0), all[4..].to_vec(), "the open one is still there");
+        assert!(a.take_closed().is_empty(), "each comes out once");
+        assert_eq!(a.flush_open(), Some(all[4]));
+        assert_eq!(a.flush_open(), None);
+        assert!(a.orders(0.0).is_empty());
+        // The open order takes a fill still: draining closed ones did not touch it.
+        let mut c = b.clone();
+        c.take_closed();
+        c.push(3_002, 101.0, 1.0, true);
+        assert_eq!(c.flush_open().map(|o| (o.qty, o.trades)), Some((8.0, 2)));
+        // The same floor as closing: a flushed order of a few lots is let go.
+        let mut d = Aggregator::new(10, 20.0);
+        d.push(0, 100.0, 0.001, true);
+        assert_eq!(d.flush_open(), None);
     }
 
     fn bar(t: i64, open: f64, high: f64, low: f64, close: f64) -> Candle {

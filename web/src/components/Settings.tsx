@@ -2,7 +2,8 @@ import { setSettingsSection, settingsSection, setSmoothZoom, smoothZoom } from '
 import { createSignal, For, type JSX, lazy, onCleanup, Show } from 'solid-js';
 import { api, errorText, type TelegramStatus } from '../lib/api';
 import { OWNER_PATTERN, ownerId, session, switchOwner } from '../lib/owner';
-import { ALL_EXCHANGES, ExchangeLogo } from '../lib/exchanges';
+import { ALL_EXCHANGES, ExchangeLogo, type ExchangeDef } from '../lib/exchanges';
+import { STATE_LABEL, statusBoard, type RouteState, type Status } from '../lib/exchange-status';
 import { Icon, type IconName } from '../lib/icons';
 import { deviceZone, LOCAL_ZONE, offsetLabel, offsetMinutes, TIME_ZONE_KEY, timeZone } from '../lib/timezone';
 import { CANDLE_PARTS, CHART_THEME, FONT_BOLD, FONT_PX, TEXT_SCALE, UI_THEME } from '../lib/theme';
@@ -640,6 +641,83 @@ function LayoutsSection() {
   );
 }
 
+const STATE_CLASS: Record<RouteState, string> = { direct: 'bull', server: 'warn', down: 'bear', checking: 'dim', unknown: 'dim' };
+
+/** Why a route is as it is, for the tip over a row. */
+function statusTip(x: ExchangeDef, s: Status): string {
+  if (s.state === 'direct') return tl('This browser reaches the exchange itself.');
+  if (s.state === 'server') {
+    if (s.skipped === 'blocked') return tl('This network blocks the exchange: the Muara server reaches it for you.');
+    if (s.skipped === 'relayed') return tl('Its REST answers no browser page, so candles come through the Muara server.');
+    if (x.id === 'index' || x.id === 'idx') return tl('Worked out and served by the Muara server.');
+    return tl('Not reachable straight from this browser: the Muara server reaches it for you.');
+  }
+  if (s.state === 'down') return tl('Neither this browser nor the Muara server reached it just now.');
+  return '';
+}
+
+/** Every exchange with how it answers from this browser right now (lib/exchange-status): read when the section opens, and again on Refresh. */
+function ExchangesCard() {
+  const [tick, setTick] = createSignal(0);
+  const [reading, setReading] = createSignal(false);
+  let board: Awaited<ReturnType<typeof statusBoard>> | undefined;
+  let gone = false;
+  let off: (() => void) | undefined;
+  const ids = ALL_EXCHANGES.map((x) => x.id);
+
+  const refresh = async (): Promise<void> => {
+    if (!board || reading()) return;
+    setReading(true);
+    try {
+      await board.refresh(ids);
+    } finally {
+      setReading(false);
+    }
+  };
+  void statusBoard().then((b) => {
+    if (gone) return;
+    board = b;
+    off = b.subscribe(() => setTick((n) => n + 1));
+    void refresh();
+  });
+  onCleanup(() => {
+    gone = true;
+    off?.();
+  });
+
+  const status = (x: ExchangeDef): Status => (tick(), board?.get(x.id) ?? { state: 'unknown', at: 0 });
+  const count = (state: RouteState): number => (tick(), ALL_EXCHANGES.filter((x) => board?.get(x.id).state === state).length);
+
+  return (
+    <div class="set-card">
+      <h3>{tl('Exchanges')}</h3>
+      <div class="set-row">
+        <span class="grow dim">
+          {tl('How each one answers from this browser right now: straight, or only through the Muara server.')}{' '}
+          <span class="bull">{count('direct')}</span> {tl('Direct')} · <span class="warn">{count('server')}</span> {tl('Via server')} · <span class="bear">{count('down')}</span> {tl('Down')}
+        </span>
+        <button class="btn" data-tip={tl('Each exchange is checked at most once every 30 seconds.')} disabled={reading()} onClick={() => void refresh()}>
+          {reading() ? tl('Checking…') : tl('Refresh')}
+        </button>
+      </div>
+      <div class="swatches one">
+        <For each={ALL_EXCHANGES}>
+          {(x) => (
+            <span class="swatch" data-tip={statusTip(x, status(x)) || undefined}>
+              <ExchangeLogo exchange={x} size={16} />
+              <span class="name">{x.name}</span>
+              <span class={STATE_CLASS[status(x).state]}>
+                {tl(STATE_LABEL[status(x).state])}
+                {(status(x).state === 'direct' || status(x).state === 'server') && status(x).ms !== undefined ? ` · ${status(x).ms} ms` : ''}
+              </span>
+            </span>
+          )}
+        </For>
+      </div>
+    </div>
+  );
+}
+
 function AdvancedSection(props: { onClose(): void }) {
   return (
     <>
@@ -649,20 +727,7 @@ function AdvancedSection(props: { onClose(): void }) {
         <h3>{tl('Browser id')}</h3>
         <OwnerRows />
       </div>
-      <div class="set-card">
-        <h3>{tl('Exchanges')}</h3>
-        <div class="swatches one">
-          <For each={ALL_EXCHANGES}>
-            {(x) => (
-              <span class="swatch">
-                <ExchangeLogo exchange={x} size={16} />
-                <span class="name">{x.name}</span>
-                <span class={x.live ? 'bull' : 'dim'}>{x.live ? tl('live') : tl('coming later')}</span>
-              </span>
-            )}
-          </For>
-        </div>
-      </div>
+      <ExchangesCard />
       <div class="set-card danger">
         <h3>{tl('Start over')}</h3>
         <div class="set-row">

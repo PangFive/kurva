@@ -5,12 +5,26 @@
  * imports inline (see vite.config), so anywhere else this would be in every
  * visitor's first download. It is built as one self-contained file that imports
  * nothing back, which also keeps it clear of the Safari trouble noted there:
- * every import below is of types, and it hands itself over on `globalThis`
+ * what it imports from the worker is types only (the exchange modules in
+ * venues/ are folded into it), and it hands itself over on `globalThis`
  * because the build keeps no exports for a file built this way.
  */
 import type { MarketRef, Venue } from '../lib/markets';
 import type { Range, Row } from './history';
 import type { Json, Protocol, StreamMsg } from './streams';
+import type { Rows } from '../venues/kit';
+import * as bitunix from '../venues/bitunix/candles';
+import * as upbit from '../venues/upbit/candles';
+import * as bithumb from '../venues/bithumb/candles';
+import * as kucoin from '../venues/kucoin/candles';
+import * as cryptocom from '../venues/cryptocom/candles';
+import * as hashkey from '../venues/hashkey/candles';
+import * as mexc from '../venues/mexc/candles';
+import * as woofi from '../venues/woofi/candles';
+import * as nado from '../venues/nado/candles';
+import * as poloniex from '../venues/poloniex/candles';
+
+export { bitunixOpen } from '../venues/bitunix/candles';
 
 const num = (v: unknown): number => (typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : Number.NaN);
 
@@ -457,7 +471,7 @@ function blofin(urls: string[]): Protocol {
   };
 }
 
-export const PROTOCOLS: Record<string, () => Protocol> = {
+const EARLIER: Record<string, () => Protocol> = {
   'gate-spot': () => gate(['wss://api.gateio.ws/ws/v4/', ...relay('gate-spot')], 'spot'),
   'gate-perp': () => gate(['wss://fx-ws.gateio.ws/v4/ws/usdt', ...relay('gate-perp')], 'futures'),
   'aster-spot': () => aster(['wss://sstream.asterdex.com/ws', ...relay('aster-spot')]),
@@ -509,8 +523,25 @@ async function htxBars(url: string, getJson: Ask): Promise<Row[]> {
   }
 }
 
+/**
+ * The ten exchanges added later live in their own modules (venues/): their
+ * sockets join the table above, and their candle pages are tried first. Each
+ * module is named member by member, so the build keeps only what is used here.
+ */
+export const PROTOCOLS: Record<string, () => Protocol> = Object.assign({}, EARLIER, bitunix.CANDLES, upbit.CANDLES, bithumb.CANDLES, kucoin.CANDLES, cryptocom.CANDLES, hashkey.CANDLES, mexc.CANDLES, woofi.CANDLES, nado.CANDLES, poloniex.CANDLES);
+
+const OWN_ROWS: Record<string, Rows> = { bitunix: bitunix.rows, upbit: upbit.rows, bithumb: bithumb.rows, kucoin: kucoin.rows, cryptocom: cryptocom.rows, hashkey: hashkey.rows, mexc: mexc.rows, woofi: woofi.rows, nado: nado.rows, poloniex: poloniex.rows };
+
 /** `[time, open, high, low, close, volume]` rows in the range, oldest first, in coins (`ms`: the bar's length). */
 export async function rows(ref: MarketRef, native: string, interval: string, range: Range, limit: number, getJson: Ask, ms: number): Promise<Row[]> {
+  const own = OWN_ROWS[ref.venue.split('-')[0]!];
+  if (!own) return earlierRows(ref, native, interval, range, limit, getJson, ms);
+  // A long bar's pages run back past 1970 soon enough, and some of these refuse that.
+  if ((range.end ?? Date.now()) <= 0) return [];
+  return own(ref.venue, native, interval, range, limit, getJson, ms);
+}
+
+async function earlierRows(ref: MarketRef, native: string, interval: string, range: Range, limit: number, getJson: Ask, ms: number): Promise<Row[]> {
   const end = range.end ?? Date.now();
   // A long bar's pages run back past 1970 soon enough, and some of these refuse that.
   if (end <= 0) return [];

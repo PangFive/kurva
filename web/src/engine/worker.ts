@@ -204,6 +204,20 @@ const REST_HOSTS: Partial<Record<Venue, readonly string[]>> = {
   'bingx-spot': ['open-api.bingx.com'],
   'bingx-perp': ['open-api.bingx.com'],
   'blofin-perp': ['openapi.blofin.com'],
+  'bitunix-perp': ['fapi.bitunix.com'],
+  'upbit-spot': ['api.upbit.com'],
+  'bithumb-spot': ['api.bithumb.com'],
+  'kucoin-spot': ['api.kucoin.com'],
+  'kucoin-perp': ['api-futures.kucoin.com'],
+  'cryptocom-spot': ['api.crypto.com'],
+  'cryptocom-perp': ['api.crypto.com'],
+  'hashkey-spot': ['api-glb.hashkey.com'],
+  'hashkey-perp': ['api-glb.hashkey.com'],
+  'mexc-perp': ['contract.mexc.com'],
+  'woofi-perp': ['api.orderly.org'],
+  'nado-perp': ['api.prod.nado.xyz'],
+  'poloniex-spot': ['api.poloniex.com'],
+  'poloniex-perp': ['api.poloniex.com'],
 };
 
 function venueHistoryRelayed(venue: Venue): boolean {

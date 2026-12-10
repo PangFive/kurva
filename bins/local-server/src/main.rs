@@ -2,15 +2,17 @@ mod catalog;
 mod feeds;
 mod dns;
 mod gex;
+mod guard;
 mod idx;
 mod liquidations;
 mod logos;
+mod relay_cache;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::body::Body;
 use axum::extract::ws::{Message as ClientMsg, WebSocket, WebSocketUpgrade};
@@ -36,6 +38,7 @@ use crate::feeds::{
 use crate::dns::Doh;
 use crate::gex::{GexQuery, GexStore};
 use crate::liquidations::LiquidationStore;
+use crate::relay_cache::{Kept, Pace, Relay, MAX_BODY, MAX_UP_MESSAGE};
 
 #[derive(Parser)]
 #[command(about = "Muara local standalone server with DoH exchange proxy")]
@@ -107,12 +110,15 @@ impl Default for TrainingAccount {
 struct AppState {
     doh: Arc<Doh>,
     http: reqwest::Client,
+    /// The client for calls a page asks for (`/proxy/http`, `/api/relay/rest`): public addresses only, guarded redirects.
+    proxy_http: reqwest::Client,
     catalog: Arc<Catalog>,
     liq: Arc<LiquidationStore>,
     logos: Arc<logos::Logos>,
     gex: Arc<GexStore>,
     feeds: Arc<FeedClient>,
     idx: Arc<idx::IdxFeed>,
+    relay: Arc<Relay>,
     store_path: PathBuf,
     store: Arc<Mutex<StoreData>>,
 }
@@ -175,6 +181,7 @@ async fn main() -> anyhow::Result<()> {
         .user_agent("muara-local/0.9.1")
         .timeout(Duration::from_secs(20))
         .build()?;
+    let page_http = guard::client_with(reqwest::Client::builder().dns_resolver(doh.public_resolver()))?;
 
     let catalog = Arc::new(Catalog::new(binance::SPOT_REST.to_string(), &doh)?);
     catalog.keep_fresh();
@@ -185,6 +192,7 @@ async fn main() -> anyhow::Result<()> {
     let gex = Arc::new(GexStore::new(http.clone()));
     let feeds = Arc::new(FeedClient::new(http.clone()));
     let idx = idx::IdxFeed::start(Arc::clone(&doh));
+    let relay = Relay::new(&doh)?;
 
     let store_path = cli.data_dir.join("muara-store.json");
     let legacy_store = cli.data_dir.join("tradoor-store.json");
@@ -200,12 +208,14 @@ async fn main() -> anyhow::Result<()> {
     let state = AppState {
         doh,
         http,
+        proxy_http: page_http,
         catalog,
         liq,
         logos,
         gex,
         feeds,
         idx,
+        relay,
         store_path,
         store,
     };
@@ -271,11 +281,11 @@ async fn main() -> anyhow::Result<()> {
         .route("/idx/candles", get(idx::candles))
         .route("/idx/latest", get(idx::latest))
         .route("/idx/quote", get(idx::quote))
-        .route("/relay/rest", get(relay_rest))
+        .route("/relay/rest", get(relay_rest).post(relay_rest_post))
         .route("/relay/ws", get(relay_ws))
         .with_state(state.clone());
 
-    let data = Router::new().fallback_service(ServeDir::new(&cli.data_dir));
+    let data = data_router(&cli.data_dir);
     let index = ServeFile::new(cli.web_dir.join("index.html"))
         .precompressed_br()
         .precompressed_gzip();
@@ -298,6 +308,22 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(addr).await?;
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+/// `/data`: a market's manifest and its partitions, and nothing else of the data directory —
+/// not the store (every owner's workspaces, alerts and journal), not a dotfile. What is
+/// served is named in `guard::data_path_allowed`.
+fn data_router<S: Clone + Send + Sync + 'static>(dir: &std::path::Path) -> Router<S> {
+    Router::new().fallback_service(ServeDir::new(dir)).layer(middleware::from_fn(data_only))
+}
+
+async fn data_only(req: Request, next: Next) -> Response {
+    // Nested under `/data`, the path here is what follows it.
+    if guard::data_path_allowed(req.uri().path()) {
+        next.run(req).await
+    } else {
+        StatusCode::NOT_FOUND.into_response()
+    }
 }
 
 async fn cors_and_headers(req: Request, next: Next) -> Response {
@@ -370,17 +396,39 @@ async fn proxy_http(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    let Ok(parsed) = reqwest::Url::parse(&q.url) else {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid URL" }))).into_response();
+    proxy_call(&state.proxy_http, method, &q.url, &headers, body).await
+}
+
+/// A call for a page: held to `guard::check_url`, then made with `client`.
+async fn proxy_call(client: &reqwest::Client, method: Method, raw: &str, headers: &HeaderMap, body: axum::body::Bytes) -> Response {
+    match vet(raw) {
+        Ok(parsed) => forward(client, method, parsed, headers, body).await,
+        Err(refused) => refused,
+    }
+}
+
+/// `raw` as a call a page may ask for, or the answer that refuses it.
+fn vet(raw: &str) -> Result<reqwest::Url, Response> {
+    let Ok(parsed) = reqwest::Url::parse(raw) else {
+        return Err((StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid URL" }))).into_response());
     };
     if parsed.scheme() != "https" && parsed.scheme() != "http" {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Unsupported scheme" }))).into_response();
+        return Err((StatusCode::BAD_REQUEST, Json(json!({ "error": "Unsupported scheme" }))).into_response());
     }
+    guard::check_url(&parsed, false).map_err(|why| (StatusCode::FORBIDDEN, Json(json!({ "error": why }))).into_response())?;
+    Ok(parsed)
+}
+
+fn refusal(raw: &str) -> Option<Response> {
+    vet(raw).err()
+}
+
+/// `url`, called as the page would have, and its answer handed back — at most `MAX_BODY` of it.
+async fn forward(client: &reqwest::Client, method: Method, url: reqwest::Url, headers: &HeaderMap, body: axum::body::Bytes) -> Response {
     let rmethod = reqwest::Method::from_bytes(method.as_str().as_bytes()).unwrap_or(reqwest::Method::GET);
-    let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
-    let mut req = state
-        .http
-        .request(rmethod, parsed.clone())
+    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+    let mut req = client
+        .request(rmethod, url)
         .header(header::ACCEPT, "*/*");
     if host.ends_with("coinglass.com") {
         req = req
@@ -415,7 +463,15 @@ async fn proxy_http(
                 .into_iter()
                 .filter_map(|k| up.headers().get(k).cloned().map(|v| (k, v)))
                 .collect();
-            let bytes = up.bytes().await.unwrap_or_default();
+            let bytes = match guard::read_capped(up, MAX_BODY).await {
+                Ok(bytes) => bytes,
+                Err(guard::Capped::TooLarge) => {
+                    return (StatusCode::BAD_GATEWAY, Json(json!({ "error": "the answer was too large to pass on" }))).into_response();
+                }
+                Err(guard::Capped::Broke(e)) => {
+                    return (StatusCode::BAD_GATEWAY, Json(json!({ "error": format!("the answer broke off: {e}") }))).into_response();
+                }
+            };
             let mut resp = Response::new(Body::from(bytes));
             *resp.status_mut() = status;
             if let Ok(v) = HeaderValue::from_str(&ct) {
@@ -426,14 +482,83 @@ async fn proxy_http(
             }
             resp.headers_mut()
                 .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            // Whatever the upstream calls its answer, opened as a page here it runs nothing.
+            guard::harden(&mut resp);
             resp
         }
         Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": e.to_string() }))).into_response(),
     }
 }
 
+/// `GET /api/relay/rest?url=…`: `proxy_http`'s answer, kept two seconds so that
+/// everyone who asks the same call meanwhile gets it from one trip to the exchange.
 async fn relay_rest(State(state): State<AppState>, Query(q): Query<UrlQuery>) -> Response {
-    proxy_http(State(state), Method::GET, Query(q), HeaderMap::new(), axum::body::Bytes::new()).await
+    // A call that would be refused is not given a place in the cache.
+    if let Some(refused) = refusal(&q.url) {
+        return refused;
+    }
+    let relay = state.relay.clone();
+    // GET and POST calls keep apart: a POST's key starts "POST ".
+    let key = format!("GET {}", q.url);
+    let kept = relay
+        .through(key, || async move {
+            let res = proxy_http(State(state), Method::GET, Query(q), HeaderMap::new(), axum::body::Bytes::new()).await;
+            let (status, content_type) = (
+                res.status(),
+                res.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(str::to_string),
+            );
+            match axum::body::to_bytes(res.into_body(), MAX_BODY).await {
+                Ok(body) => Kept::new(status, content_type, body),
+                Err(_) => Kept::bad_gateway("the exchange's answer was too large to relay"),
+            }
+        })
+        .await;
+    let mut res = kept.into_response();
+    guard::harden(&mut res);
+    res
+}
+
+/// `POST /api/relay/rest?url=…`: the one POST relayed — Nado's candles, which refuse a
+/// page's own POST. Nothing else is sent on, whatever the host.
+async fn relay_rest_post(State(state): State<AppState>, Query(q): Query<UrlQuery>, body: axum::body::Bytes) -> Response {
+    let Ok(url) = reqwest::Url::parse(&q.url) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid URL" }))).into_response();
+    };
+    if !relay_cache::allowed_post(&url, &body) {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "only the exchanges' market data calls are relayed" }))).into_response();
+    }
+    let relay = state.relay.clone();
+    let key = format!("POST {url} {}", String::from_utf8_lossy(&body));
+    let kept = relay
+        .through(key, || post_upstream(&relay.post_http, url, body))
+        .await;
+    let mut res = kept.into_response();
+    guard::harden(&mut res);
+    res
+}
+
+/// The relayed POST, made with `client`; the exchange's answer, or a 502 where it cannot be
+/// had — and no more than `MAX_BODY` of it is read, however it is sent.
+async fn post_upstream(client: &reqwest::Client, url: reqwest::Url, body: axum::body::Bytes) -> Kept {
+    // Nado's archive refuses a call whose Accept-Encoding names no compression; this names one and takes none.
+    let up = match client
+        .post(url)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT_ENCODING, "gzip;q=0, identity")
+        .body(body)
+        .send()
+        .await
+    {
+        Ok(up) => up,
+        Err(e) => return Kept::bad_gateway(&format!("the exchange could not be reached: {e}")),
+    };
+    let status = StatusCode::from_u16(up.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let content_type = up.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(str::to_string);
+    match guard::read_capped(up, MAX_BODY).await {
+        Ok(bytes) => Kept::new(status, content_type, bytes),
+        Err(guard::Capped::TooLarge) => Kept::bad_gateway("the exchange's answer was too large to relay"),
+        Err(guard::Capped::Broke(e)) => Kept::bad_gateway(&format!("the exchange's answer broke off: {e}")),
+    }
 }
 
 async fn proxy_ws(
@@ -441,12 +566,29 @@ async fn proxy_ws(
     Query(q): Query<UrlQuery>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    if !q.url.starts_with("wss://") && !q.url.starts_with("ws://") {
-        return (StatusCode::BAD_REQUEST, "Invalid WS URL").into_response();
+    let url = match reqwest::Url::parse(&q.url) {
+        Ok(url) if matches!(url.scheme(), "ws" | "wss") => url,
+        _ => return (StatusCode::BAD_REQUEST, "Invalid WS URL").into_response(),
+    };
+    if let Err(why) = guard::check_url(&url, true) {
+        return (StatusCode::FORBIDDEN, why).into_response();
     }
     let doh = state.doh.clone();
-    let url = q.url;
-    upgrade.on_upgrade(move |socket| pipe_ws(socket, doh, url))
+    // What the page sends up a Binance socket is paced, as on the relay (Binance bans an address
+    // whose sockets send more than five messages a second); every host's up messages are capped.
+    // Only public addresses are connected to.
+    let paced = url.host_str().is_some_and(guard::paced_host);
+    capped(upgrade).on_upgrade(move |socket| async move {
+        if let Ok(upstream) = doh.connect_ws_public(url.as_str()).await {
+            pipe_frames(socket, upstream, paced).await;
+        }
+    })
+}
+
+/// `upgrade`, refusing a message or frame from the page larger than a subscribe frame
+/// (`MAX_UP_MESSAGE`): what a page sends up any socket is held to it.
+fn capped(upgrade: WebSocketUpgrade) -> WebSocketUpgrade {
+    upgrade.max_message_size(MAX_UP_MESSAGE).max_frame_size(MAX_UP_MESSAGE)
 }
 
 #[derive(Deserialize)]
@@ -459,53 +601,57 @@ async fn relay_ws(
     Query(q): Query<VenueQuery>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    let url = match q.venue.as_str() {
-        "binance-spot" => "wss://stream.binance.com:9443/ws",
-        "binance-perp" => "wss://fstream.binance.com/market/ws",
-        "binance-perp-book" => "wss://fstream.binance.com/public/ws",
-        "bybit-spot" => "wss://stream.bybit.com/v5/public/spot",
-        "bybit-perp" => "wss://stream.bybit.com/v5/public/linear",
-        "okx-business" => "wss://ws.okx.com/ws/v5/business",
-        "okx-public" => "wss://ws.okx.com/ws/v5/public",
-        "bitget" => "wss://ws.bitget.com/v2/ws/public",
-        "hyperliquid" => "wss://api.hyperliquid.xyz/ws",
-        "kraken-spot" => "wss://ws.kraken.com/v2",
-        "kraken-perp" => "wss://futures.kraken.com/ws/v1",
-        "lighter" => "wss://mainnet.zklighter.elliot.ai/stream",
-        "gate-spot" => "wss://api.gateio.ws/ws/v4/",
-        "gate-perp" => "wss://fx-ws.gateio.ws/v4/ws/usdt",
-        "aster-spot" => "wss://sstream.asterdex.com/ws",
-        "aster-perp" => "wss://fstream.asterdex.com/ws",
-        "htx-spot" => "wss://api.huobi.pro/ws",
-        "htx-perp" => "wss://api.hbdm.com/linear-swap-ws",
-        "bitfinex-spot" | "bitfinex-perp" => "wss://api-pub.bitfinex.com/ws/2",
-        "deribit-perp" => "wss://www.deribit.com/ws/api/v2",
-        "coinbase-spot" => "wss://ws-feed.exchange.coinbase.com",
-        "bitstamp-spot" | "bitstamp-perp" => "wss://ws.bitstamp.net",
-        "bingx-spot" => "wss://open-api-ws.bingx.com/market",
-        "bingx-perp" => "wss://open-api-swap.bingx.com/swap-market",
-        "blofin-perp" => "wss://openapi.blofin.com/ws/public",
-        _ => return (StatusCode::BAD_REQUEST, "Unknown venue").into_response(),
+    let Some(url) = relay_cache::stream_url(&q.venue) else {
+        return (StatusCode::BAD_REQUEST, "Unknown venue").into_response();
     };
     let doh = state.doh.clone();
     let target = url.to_string();
-    upgrade.on_upgrade(move |socket| pipe_ws(socket, doh, target))
+    // Binance bans an address whose sockets send more than five messages a second: what
+    // the page sends up a Binance stream is paced. Every venue's up messages are capped
+    // at a subscribe frame's size.
+    let paced = relay_cache::is_paced(&q.venue);
+    capped(upgrade).on_upgrade(move |socket| pipe_ws(socket, doh, target, paced))
 }
 
-async fn pipe_ws(client: WebSocket, doh: Arc<Doh>, url: String) {
+/// Up messages waiting to go to the exchange, at most.
+const UP_QUEUED: usize = 128;
+
+/// Frames both ways until either side closes. What goes up to the exchange is queued to a
+/// task of its own, so that waiting to send never stops what comes down; with `paced`, that
+/// task sends at most `UP_PER_SECOND` messages a second. A page that queues more than
+/// `UP_QUEUED` unsent is cut off.
+async fn pipe_ws(client: WebSocket, doh: Arc<Doh>, url: String, paced: bool) {
     let Ok(upstream) = doh.connect_ws(&url).await else {
         return;
     };
+    pipe_frames(client, upstream, paced).await;
+}
+
+/// `pipe_ws`'s frames, once `upstream` is connected.
+async fn pipe_frames(client: WebSocket, upstream: tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>, paced: bool) {
     let (mut u_tx, mut u_rx) = upstream.split();
     let (mut c_tx, mut c_rx) = client.split();
+    let (up, mut queued) = tokio::sync::mpsc::channel::<UpstreamMsg>(UP_QUEUED);
+    let writer = tokio::spawn(async move {
+        let mut pace = Pace::default();
+        while let Some(msg) = queued.recv().await {
+            if paced {
+                tokio::time::sleep(pace.wait(Instant::now())).await;
+            }
+            if u_tx.send(msg).await.is_err() {
+                break;
+            }
+        }
+        let _ = u_tx.close().await;
+    });
     loop {
         tokio::select! {
             frame = c_rx.next() => match frame {
                 Some(Ok(ClientMsg::Text(t))) => {
-                    if u_tx.send(UpstreamMsg::text(t.as_str())).await.is_err() { break; }
+                    if up.try_send(UpstreamMsg::text(t.as_str())).is_err() { break; }
                 }
                 Some(Ok(ClientMsg::Binary(b))) => {
-                    if u_tx.send(UpstreamMsg::binary(b)).await.is_err() { break; }
+                    if up.try_send(UpstreamMsg::binary(b)).is_err() { break; }
                 }
                 Some(Ok(ClientMsg::Ping(_) | ClientMsg::Pong(_))) => {}
                 _ => break,
@@ -522,7 +668,8 @@ async fn pipe_ws(client: WebSocket, doh: Arc<Doh>, url: String) {
             }
         }
     }
-    let _ = u_tx.close().await;
+    // Nothing queued is worth sending to a page that has gone.
+    writer.abort();
     let _ = c_tx.close().await;
 }
 
@@ -1509,4 +1656,264 @@ async fn training_trades(State(state): State<AppState>, headers: HeaderMap) -> J
     let s = state.store.lock().await;
     let trades = s.training.get(&owner).map(|a| a.trades.clone()).unwrap_or_default();
     Json(json!({ "trades": trades }))
+}
+
+#[cfg(test)]
+mod relay_pipe_tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    /// An exchange that sends "tick" every 50 ms and notes when each text frame from the relay arrives.
+    async fn fake_exchange() -> (String, Arc<std::sync::Mutex<Vec<Instant>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let got = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = got.clone();
+        tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            let ws = tokio_tungstenite::accept_async(sock).await.unwrap();
+            let (mut tx, mut rx) = ws.split();
+            let mut tick = tokio::time::interval(Duration::from_millis(50));
+            loop {
+                tokio::select! {
+                    _ = tick.tick() => { if tx.send(UpstreamMsg::text("tick")).await.is_err() { break; } }
+                    m = rx.next() => match m {
+                        Some(Ok(UpstreamMsg::Text(_))) => seen.lock().unwrap().push(Instant::now()),
+                        Some(Ok(_)) => {}
+                        _ => break,
+                    },
+                }
+            }
+        });
+        (url, got)
+    }
+
+    /// A relay in front of `upstream`, as `pipe_ws` runs it; the address a page connects to.
+    async fn relay_in_front_of(upstream: String, paced: bool) -> String {
+        let doh = Doh::new().unwrap();
+        let app = Router::new().route(
+            "/ws",
+            get(move |upgrade: WebSocketUpgrade| {
+                let (doh, upstream) = (doh.clone(), upstream.clone());
+                async move { upgrade.on_upgrade(move |socket| pipe_ws(socket, doh, upstream, paced)) }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("ws://{addr}/ws")
+    }
+
+    /// A page that sends twenty frames at once, then reads for `window`: how many ticks reached it.
+    async fn ticks_while_sending_twenty(relay: &str, window: Duration) -> usize {
+        let (mut page, _) = tokio_tungstenite::connect_async(relay).await.unwrap();
+        for i in 0..20 {
+            page.send(UpstreamMsg::text(format!("{{\"method\":\"SUBSCRIBE\",\"id\":{i}}}"))).await.unwrap();
+        }
+        let start = Instant::now();
+        let mut ticks = 0;
+        while let Some(left) = window.checked_sub(start.elapsed()) {
+            match tokio::time::timeout(left, page.next()).await {
+                Ok(Some(Ok(UpstreamMsg::Text(t)))) if t.as_str() == "tick" => ticks += 1,
+                Ok(Some(Ok(_))) => {}
+                _ => break,
+            }
+        }
+        ticks
+    }
+
+    #[tokio::test]
+    async fn binance_up_frames_are_paced_while_down_messages_keep_flowing() {
+        let (exchange, got) = fake_exchange().await;
+        let relay = relay_in_front_of(exchange, true).await;
+        let ticks = ticks_while_sending_twenty(&relay, Duration::from_millis(900)).await;
+        // 900 ms of a tick every 50 ms is about eighteen; a relay that stops reading the exchange while it waits shows a few.
+        assert!(ticks >= 10, "the page got {ticks} ticks in 900 ms: the paced sending froze what comes down");
+        assert_eq!(got.lock().unwrap().len(), 5, "five went up at once, the rest wait for their second");
+    }
+
+    #[tokio::test]
+    async fn other_venues_up_frames_are_not_paced() {
+        let (exchange, got) = fake_exchange().await;
+        let relay = relay_in_front_of(exchange, false).await;
+        let ticks = ticks_while_sending_twenty(&relay, Duration::from_millis(600)).await;
+        assert!(ticks >= 6, "ticks reached the page: {ticks}");
+        assert_eq!(got.lock().unwrap().len(), 20, "all twenty went up within the window");
+    }
+}
+
+#[cfg(test)]
+mod open_door_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use tokio::net::TcpListener;
+
+    /// A scratch data directory with a store, a dotfile and one market's files in it.
+    fn data_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("muara-door-{}-{}", std::process::id(), now_ms()));
+        let market = dir.join("binance-perp").join("BTCUSDT");
+        std::fs::create_dir_all(market.join("1m")).unwrap();
+        std::fs::write(dir.join("muara-store.json"), "{\"workspaces\":{\"secret-owner\":{}}}").unwrap();
+        std::fs::write(dir.join("tradoor-store.json"), "{}").unwrap();
+        std::fs::write(dir.join(".env"), "SECRET=1").unwrap();
+        std::fs::write(market.join("manifest.json"), "{\"market\":\"BTCUSDT\"}").unwrap();
+        std::fs::write(market.join("1m").join("2026-09.tdc.gz"), [0x1f, 0x8b, 1, 2, 3]).unwrap();
+        dir
+    }
+
+    /// The server as `main` mounts it, `/data` only; its address.
+    async fn serve_data(dir: &std::path::Path) -> String {
+        let app = Router::new().nest("/data", data_router(dir));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{addr}")
+    }
+
+    /// A raw GET, so that a path is sent exactly as written (a client would tidy `..` away).
+    async fn raw_get(base: &str, path: &str) -> (u16, Vec<u8>) {
+        let base = base.to_string();
+        let path = path.to_string();
+        tokio::task::spawn_blocking(move || {
+            let mut stream = std::net::TcpStream::connect(base.trim_start_matches("http://")).unwrap();
+            write!(stream, "GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").unwrap();
+            let mut raw = Vec::new();
+            stream.read_to_end(&mut raw).unwrap();
+            let text = String::from_utf8_lossy(&raw).to_string();
+            let status = text.split(' ').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+            let body = raw.windows(4).position(|w| w == b"\r\n\r\n").map(|i| raw[i + 4..].to_vec()).unwrap_or_default();
+            (status, body)
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn data_serves_a_market_s_files_and_not_the_store() {
+        let dir = data_dir();
+        let base = serve_data(&dir).await;
+        assert_eq!(raw_get(&base, "/data/muara-store.json").await.0, 404, "the store is not served");
+        assert_eq!(raw_get(&base, "/data/tradoor-store.json").await.0, 404, "the legacy store is not served");
+        assert_eq!(raw_get(&base, "/data/.env").await.0, 404, "a dotfile is not served");
+        assert_eq!(raw_get(&base, "/data/").await.0, 404);
+        assert_eq!(raw_get(&base, "/data/../x").await.0, 404);
+        assert_eq!(raw_get(&base, "/data/binance-perp/BTCUSDT/../../muara-store.json").await.0, 404);
+        assert_eq!(raw_get(&base, "/data/binance-perp/BTCUSDT/%2e%2e/%2e%2e/muara-store.json").await.0, 404);
+        assert_eq!(raw_get(&base, "/data/binance-perp/BTCUSDT/1m/..%2f..%2f..%2fmuara-store.json").await.0, 404);
+        assert_eq!(raw_get(&base, "/data/binance-perp/BTCUSDT").await.0, 404, "a directory is not listed");
+        let (status, body) = raw_get(&base, "/data/binance-perp/BTCUSDT/manifest.json").await;
+        assert_eq!((status, body.as_slice()), (200, &b"{\"market\":\"BTCUSDT\"}"[..]), "a manifest is still served");
+        let (status, body) = raw_get(&base, "/data/binance-perp/BTCUSDT/1m/2026-09.tdc.gz?v=abc123").await;
+        assert_eq!((status, body.as_slice()), (200, &[0x1f, 0x8b, 1, 2, 3][..]), "a partition is still served");
+        assert_eq!(raw_get(&base, "/data/binance-perp/ETHUSDT/manifest.json").await.0, 404, "a market that is not archived is a plain 404");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// `/proxy/http` as `proxy_call` runs it, in front of `client`; its address.
+    async fn serve_proxy(client: reqwest::Client) -> String {
+        let app = Router::new().route(
+            "/proxy/http",
+            axum::routing::any(move |method: Method, Query(q): Query<UrlQuery>, headers: HeaderMap, body: axum::body::Bytes| {
+                let client = client.clone();
+                async move { proxy_call(&client, method, &q.url, &headers, body).await }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{addr}")
+    }
+
+    /// What a page's call for `target` through `/proxy/http` is answered with.
+    async fn proxied_status(base: &str, target: &str) -> u16 {
+        let url = reqwest::Url::parse_with_params(&format!("{base}/proxy/http"), &[("url", target)]).unwrap();
+        reqwest::get(url).await.unwrap().status().as_u16()
+    }
+
+    /// A server on this machine that notes whether anything reached it.
+    fn lair() -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let reached = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = reached.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\ninside");
+            }
+        });
+        (port, reached)
+    }
+
+    #[tokio::test]
+    async fn the_proxy_refuses_this_machine_its_network_and_unlisted_hosts() {
+        let doh = Doh::new().unwrap();
+        let base = serve_proxy(guard::client_with(reqwest::Client::builder().dns_resolver(doh.public_resolver())).unwrap()).await;
+        let (port, reached) = lair();
+        assert_eq!(proxied_status(&base, &format!("http://127.0.0.1:{port}/")).await, 403, "loopback by address");
+        assert_eq!(proxied_status(&base, &format!("https://127.0.0.1:{port}/")).await, 403);
+        assert_eq!(proxied_status(&base, &format!("http://localhost:{port}/")).await, 403, "loopback by name");
+        assert_eq!(proxied_status(&base, "https://10.0.0.1/").await, 403, "private network");
+        assert_eq!(proxied_status(&base, "https://192.168.1.110/").await, 403);
+        assert_eq!(proxied_status(&base, "https://[::1]/").await, 403);
+        assert_eq!(proxied_status(&base, "https://example.com/").await, 403, "a public host that is not listed");
+        assert_eq!(proxied_status(&base, "https://api.binance.com.evil.example/").await, 403, "a lookalike");
+        assert_eq!(proxied_status(&base, "https://api.binance.com:3306/").await, 403, "another port");
+        assert_eq!(proxied_status(&base, "ftp://api.binance.com/").await, 400);
+        assert_eq!(proxied_status(&base, "not a url").await, 400);
+        assert_eq!(reached.load(std::sync::atomic::Ordering::SeqCst), 0, "nothing reached the local server");
+    }
+
+    #[tokio::test]
+    async fn a_name_that_resolves_home_is_refused_at_the_connection() {
+        // The guard on the address, after the name is looked up: `localhost` answers loopback only, whatever host was asked.
+        let (port, reached) = lair();
+        let client = guard::client_with(reqwest::Client::builder().dns_resolver(Doh::new().unwrap().public_resolver())).unwrap();
+        let err = client.get(format!("http://localhost:{port}/")).send().await.expect_err("no public address");
+        assert!(err.is_connect() || err.is_request(), "{err}");
+        assert_eq!(reached.load(std::sync::atomic::Ordering::SeqCst), 0, "nothing reached the local server");
+    }
+
+    #[tokio::test]
+    async fn an_answer_over_eight_megabytes_is_a_bad_gateway() {
+        let big = vec![b'x'; MAX_BODY + 1];
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                // No length declared: only the count stops it.
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+                let _ = stream.write_all(&big);
+            }
+        });
+        let url = reqwest::Url::parse(&format!("http://{addr}/")).unwrap();
+        let res = forward(&reqwest::Client::new(), Method::GET, url, &HeaderMap::new(), axum::body::Bytes::new()).await;
+        assert_eq!(res.status(), StatusCode::BAD_GATEWAY);
+        let body = axum::body::to_bytes(res.into_body(), 4096).await.unwrap();
+        assert!(String::from_utf8_lossy(&body).contains("too large"), "{}", String::from_utf8_lossy(&body));
+    }
+
+    #[tokio::test]
+    async fn an_answer_within_the_cap_is_passed_on() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]");
+            }
+        });
+        let url = reqwest::Url::parse(&format!("http://{addr}/")).unwrap();
+        let res = forward(&reqwest::Client::new(), Method::GET, url, &HeaderMap::new(), axum::body::Bytes::new()).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(axum::body::to_bytes(res.into_body(), 64).await.unwrap().as_ref(), b"[]");
+    }
 }

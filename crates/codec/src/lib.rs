@@ -9,8 +9,11 @@
 #![forbid(unsafe_code)]
 
 pub mod decimal;
+pub mod heat;
 #[cfg(feature = "manifest")]
 pub mod manifest;
+pub mod minutes;
+pub mod orders;
 pub mod partition;
 pub mod period;
 pub mod varint;

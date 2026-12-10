@@ -8,8 +8,8 @@
  */
 import { assert, assertEquals } from 'jsr:@std/assert@1';
 import { FakeTime } from 'jsr:@std/testing@1/time';
-import { Connection, fasterRoute, isBlocked, isRelayed, nextUrl, StreamHub, type Protocol, type SocketState, type StreamLatency, type StreamMsg, type StreamSpec } from './streams.ts';
-import { block, reached, wake } from './reach.ts';
+import { Connection, fasterRoute, isBlocked, isHinted, isRelayed, nextUrl, StreamHub, type Protocol, type SocketState, type StreamLatency, type StreamMsg, type StreamSpec } from './streams.ts';
+import { block, reached, restore, wake } from './reach.ts';
 import { clearHostBlock } from '../lib/net-proxy.ts';
 import type { Venue } from '../lib/markets.ts';
 
@@ -424,15 +424,9 @@ async function advanceUntil(
 async function startRelayedSwitch(time: FakeTime) {
   TimedSocket.opened = [];
   // Simulate LAN relay: fast 5 ms open (HTTP 101 before upstream), 300 ms end-to-end first data.
-  // Direct: 40 ms open, 50 ms end-to-end first data (except the 2nd direct trial, delivered manually).
-  let directOpens = 0;
+  // Direct: 40 ms open; the trial socket waits for the test to deliver its data.
   TimedSocket.delayFor = (url) => (url === RELAY_URL ? 5 : 40);
-  TimedSocket.dataDelayFor = (url) => {
-    if (url === RELAY_URL) return 295; // 5 + 295 = 300 ms end-to-end
-    directOpens += 1;
-    // 1st direct trial auto-delivers at 50 ms total (40 + 10); 2nd direct trial waits for test control.
-    return directOpens === 1 ? 10 : null;
-  };
+  TimedSocket.dataDelayFor = (url) => (url === RELAY_URL ? 295 : null);
   (globalThis as unknown as { WebSocket: unknown }).WebSocket = TimedSocket;
   block(DIRECT_URL);
   const states: Array<{ state: SocketState; relayed: boolean; latency?: StreamLatency }> = [];
@@ -451,22 +445,20 @@ async function startRelayedSwitch(time: FakeTime) {
   assertEquals(states.at(-1)?.relayed, true);
   assertEquals(states.at(-1)?.latency?.server, 300, 'server latency is end-to-end (300 ms), not 5 ms open');
 
-  // Keep the relay socket alive across 3 probe windows:
-  // opened[1] = direct trial 1 (directSamples=1), opened[2] = server warm-up trial (serverSamples=2),
-  // opened[3] = direct trial 2 (waiting for manual data to promote).
+  // Keep the relay socket alive until the first way-back trial opens (15 s after the relay did).
   let frameId = 2;
   await advanceUntil(
     time,
-    () => TimedSocket.opened.length >= 4,
-    160_000,
+    () => TimedSocket.opened.length >= 2,
+    30_000,
     () => relayWs.onmessage?.({ data: klineFrame(frameId++) }),
     50,
   );
-  // Allow opened[3] to finish its 40 ms open handshake.
+  // Allow the trial socket to finish its 40 ms open handshake.
   await time.tickAsync(40);
 
-  const switchWs = TimedSocket.opened[3];
-  if (!switchWs) throw new Error('expected direct switch socket after warm-up trials');
+  const switchWs = TimedSocket.opened[1];
+  if (!switchWs) throw new Error('expected direct trial socket');
   assertEquals(switchWs.url, DIRECT_URL);
   assertEquals(switchWs.readyState, 1);
   assertEquals(relayWs.readyState, 1);
@@ -714,13 +706,8 @@ test('in-flight binary inflate frames after promotion are delivered in order', a
   const time = new FakeTime();
   try {
     TimedSocket.opened = [];
-    let directOpens = 0;
     TimedSocket.delayFor = (url) => (url === RELAY_URL ? 5 : 40);
-    TimedSocket.dataDelayFor = (url) => {
-      if (url === RELAY_URL) return 295;
-      directOpens += 1;
-      return directOpens === 1 ? 10 : null;
-    };
+    TimedSocket.dataDelayFor = (url) => (url === RELAY_URL ? 295 : null);
     (globalThis as unknown as { WebSocket: unknown }).WebSocket = TimedSocket;
     block(DIRECT_URL);
 
@@ -747,14 +734,14 @@ test('in-flight binary inflate frames after promotion are delivered in order', a
     let fid = 2;
     await advanceUntil(
       time,
-      () => TimedSocket.opened.length >= 4,
-      160_000,
+      () => TimedSocket.opened.length >= 2,
+      30_000,
       () => relayWs.onmessage?.({ data: klineFrame(fid++) }),
       50,
     );
     await time.tickAsync(40);
 
-    const switchWs = TimedSocket.opened[3]!;
+    const switchWs = TimedSocket.opened[1]!;
     assertEquals(switchWs.url, DIRECT_URL);
     assertEquals(switchWs.readyState, 1);
 
@@ -840,37 +827,31 @@ test('server-route trial waits 20 s (matching RELAY_OPEN_MS) before timing out',
   }
 });
 
-Deno.test('fasterRoute applies the 20% relative or 50 ms absolute hysteresis thresholds', () => {
-  // Missing or equal measurements stay on current route (no flapping).
-  assertEquals(fasterRoute('server', undefined, 200), 'server');
-  assertEquals(fasterRoute('server', 100, undefined), 'server');
+Deno.test('fasterRoute keeps a working direct route, and takes the way back to direct without a faster reading', () => {
+  // Direct stays direct whatever the server measures.
+  assertEquals(fasterRoute('direct', 400, 100), 'direct', 'a far faster server does not take a working direct route');
+  assertEquals(fasterRoute('direct', 400, 0), 'direct');
   assertEquals(fasterRoute('direct', undefined, 100), 'direct');
-  assertEquals(fasterRoute('server', 0, 0), 'server');
   assertEquals(fasterRoute('direct', 200, 200), 'direct');
-  assertEquals(fasterRoute('server', Number.NaN, 200), 'server');
 
-  // From server -> direct: <= 0.8x OR +50 ms <= current.
-  assertEquals(fasterRoute('server', 80, 100), 'direct', 'exact 0.8x wins');
-  assertEquals(fasterRoute('server', 81, 100), 'server', 'just above 0.8x and < 50 ms diff stays');
-  assertEquals(fasterRoute('server', 350, 400), 'direct', 'exact 50 ms faster wins even above 0.8x');
-  assertEquals(fasterRoute('server', 351, 400), 'server', '49 ms faster stays');
-  assertEquals(fasterRoute('server', 450, 400), 'server', 'slower direct stays on server');
+  // From the server, a measured direct is the way back, slower or not.
+  assertEquals(fasterRoute('server', 450, 400), 'direct', 'slower direct is still direct');
+  assertEquals(fasterRoute('server', 400, 400), 'direct');
+  assertEquals(fasterRoute('server', 81, 100), 'direct');
+  assertEquals(fasterRoute('server', 0, 0), 'direct');
 
-  // From direct -> server: symmetric thresholds.
-  assertEquals(fasterRoute('direct', 100, 80), 'server', 'exact 0.8x wins for server');
-  assertEquals(fasterRoute('direct', 100, 81), 'direct', 'just above 0.8x stays on direct');
-  assertEquals(fasterRoute('direct', 400, 350), 'server', 'exact 50 ms faster wins for server');
-  assertEquals(fasterRoute('direct', 400, 351), 'direct', '49 ms faster stays on direct');
-  assertEquals(fasterRoute('direct', 200, 300), 'direct', 'slower server stays on direct');
+  // Nothing measured on direct yet: the server carries the stream.
+  assertEquals(fasterRoute('server', undefined, 200), 'server');
+  assertEquals(fasterRoute('server', undefined, undefined), 'server');
 });
 
-test('on server, reachable direct that is not clearly faster stays on server and backs off', async () => {
+test('on server, a reachable direct that is slower than the server is still taken at once', async () => {
   const time = new FakeTime();
   try {
     TimedSocket.opened = [];
-    // Server 200 ms end-to-end, direct 180 ms end-to-end (neither <= 160 ms nor +50 <= 200 ms).
+    // Server 200 ms end-to-end, direct 400 ms end-to-end: not faster, and still the route.
     TimedSocket.delayFor = (url) => (url === RELAY_URL ? 10 : 100);
-    TimedSocket.dataDelayFor = (url) => (url === RELAY_URL ? 190 : 80);
+    TimedSocket.dataDelayFor = (url) => (url === RELAY_URL ? 190 : 300);
     (globalThis as unknown as { WebSocket: unknown }).WebSocket = TimedSocket;
     block(DIRECT_URL);
     const states: Array<{ state: SocketState; relayed: boolean }> = [];
@@ -884,13 +865,12 @@ test('on server, reachable direct that is not clearly faster stays on server and
     const relayWs = TimedSocket.opened[0]!;
     assertEquals(states.at(-1), { state: 'live', relayed: true });
 
-    // Advance across multiple probe windows while keeping relay alive.
-    for (let i = 0; i < 8; i++) {
-      await time.tickAsync(20_000);
-      relayWs.onmessage?.({ data: klineFrame(i + 2) });
-    }
-    assertEquals(relayWs.readyState, 1, 'relay stays open when direct is not faster');
-    assert(!states.some((s) => s.state === 'live' && !s.relayed), 'must not switch to non-faster direct');
+    let fid = 2;
+    await advanceUntil(time, () => TimedSocket.opened.length >= 2, 30_000, () => relayWs.onmessage?.({ data: klineFrame(fid++) }));
+    // Past the trial's open (100 ms) and first data (300 ms): the trial is the stream now.
+    await time.tickAsync(450);
+    assertEquals(relayWs.readyState, 3, 'the relay is let go: direct works');
+    assertEquals(states.at(-1), { state: 'live', relayed: false });
     stop();
   } finally {
     reached(DIRECT_URL);
@@ -899,14 +879,13 @@ test('on server, reachable direct that is not clearly faster stays on server and
   }
 });
 
-test('on direct, runs trial warm-up (2+ samples/route), switches to faster server, and enforces 2-min switch guard', async () => {
+test('a working direct route is never replaced by the server, even when the server measures faster', async () => {
   const time = new FakeTime();
   try {
     TimedSocket.opened = [];
-    let directDataMs = 350; // + 50 open = 400 ms end-to-end
-    let serverDataMs = 95; // + 5 open = 100 ms end-to-end
+    // Direct 400 ms end-to-end, server 100 ms end-to-end, for twenty minutes.
     TimedSocket.delayFor = (url) => (url === RELAY_URL ? 5 : 50);
-    TimedSocket.dataDelayFor = (url) => (url === RELAY_URL ? serverDataMs : directDataMs);
+    TimedSocket.dataDelayFor = (url) => (url === RELAY_URL ? 95 : 350);
     (globalThis as unknown as { WebSocket: unknown }).WebSocket = TimedSocket;
     reached(DIRECT_URL);
     clearHostBlock('direct.example');
@@ -921,52 +900,19 @@ test('on direct, runs trial warm-up (2+ samples/route), switches to faster serve
     await time.tickAsync(450);
     const directWs = TimedSocket.opened[0]!;
     assertEquals(directWs.url, DIRECT_URL);
-    assertEquals(states.at(-1)?.state, 'live');
-    assertEquals(states.at(-1)?.relayed, false);
     assertEquals(states.at(-1)?.latency?.direct, 400);
 
-    // After 1st server trial (~5 min) only 1 sample per route: must NOT switch yet.
     let frameId = 2;
-    for (let elapsed = 0; elapsed < 320_000; elapsed += 20_000) {
-      await time.tickAsync(20_000);
-      if (directWs.readyState === 1) directWs.onmessage?.({ data: klineFrame(frameId++) });
+    for (let elapsed = 0; elapsed < 1_200_000; elapsed += 5_000) {
+      await time.tickAsync(5_000);
+      for (const ws of TimedSocket.opened) if (ws.url === DIRECT_URL && ws.readyState === 1) ws.onmessage?.({ data: klineFrame(frameId++) });
     }
-    assertEquals(directWs.readyState, 1, 'must not switch with < 2 samples per route');
-    assertEquals(states.at(-1)?.relayed, false);
-
-    // Advance across Trial 2 (direct warm-up at ~10 min) and Trial 3 (server 2nd sample at ~15 min): promotes!
-    for (let elapsed = 0; elapsed < 640_000; elapsed += 20_000) {
-      await time.tickAsync(20_000);
-      const active = TimedSocket.opened.find((s) => s.readyState === 1);
-      if (active) active.onmessage?.({ data: klineFrame(frameId++) });
-    }
-
-    assertEquals(directWs.readyState, 3, 'old direct socket closed on server promotion');
-    assertEquals(states.at(-1)?.state, 'live');
-    assertEquals(states.at(-1)?.relayed, true);
-    const serverWs = TimedSocket.opened.find((s) => s.url === RELAY_URL && s.readyState === 1);
-    assert(serverWs, 'promoted server socket is active');
-
-    // Make direct much faster (20 ms total vs 100 ms server).
-    // Within the 2-minute switch guard, direct trials must NOT trigger a switch back.
-    TimedSocket.delayFor = (url) => (url === RELAY_URL ? 5 : 10);
-    directDataMs = 10;
-    for (let elapsed = 0; elapsed < 80_000; elapsed += 20_000) {
-      await time.tickAsync(20_000);
-      if (serverWs.readyState === 1) serverWs.onmessage?.({ data: klineFrame(frameId++) });
-    }
-    assertEquals(serverWs.readyState, 1, 'must not switch back within 2 minutes');
-    assertEquals(states.at(-1)?.relayed, true, 'still on server inside 2-min guard');
-
-    // Past the 2-minute guard (allowing direct EWMA to converge below 80 ms + 2 consecutive faster trials),
-    // connection promotes back to direct.
-    for (let elapsed = 0; elapsed < 600_000 && serverWs.readyState === 1; elapsed += 20_000) {
-      await time.tickAsync(20_000);
-      const active = TimedSocket.opened.find((s) => s.readyState === 1);
-      if (active) active.onmessage?.({ data: klineFrame(frameId++) });
-    }
-    assertEquals(serverWs.readyState, 3, 'server socket closed after promoting back to direct');
-    assertEquals(states.at(-1)?.relayed, false, 'promoted back to direct after 2-min guard');
+    assertEquals(directWs.readyState, 1, 'the direct socket is never closed for a faster server');
+    assert(!states.some((s) => s.relayed), 'no state ever said the stream went through the server');
+    assertEquals(states.at(-1)?.latency?.server, 100, 'the server is still measured, for display: end-to-end 100 ms');
+    assertEquals(states.at(-1)?.latency?.direct, 400, 'and so is direct');
+    assert(TimedSocket.opened.some((s) => s.url === RELAY_URL), 'a latency trial did run on the relay');
+    assert(TimedSocket.opened.filter((s) => s.url === RELAY_URL).every((s) => s.readyState === 3), 'and was closed once it had its reading');
     stop();
   } finally {
     reached(DIRECT_URL);
@@ -1003,51 +949,51 @@ test('a single-route protocol without a relay URL skips probing', async () => {
   }
 });
 
-test('failed warm-up trials back off, stop after two, and let the other route be tried again', async () => {
+test('on the server, the way back is tried at 15, 30, 60 s then every 120 s, and taken the moment direct delivers', async () => {
   const time = new FakeTime();
   try {
     TimedSocket.opened = [];
-    // The main relay socket delivers (300 ms end-to-end); later relay trials stay silent.
-    // Direct delivers at 290 ms: reachable, but not clearly faster.
+    // The relay delivers (300 ms end-to-end); every direct trial opens but stays silent until the test says.
     TimedSocket.delayFor = (url) => (url === RELAY_URL ? 5 : 40);
-    TimedSocket.dataDelayFor = (url, socket) => {
-      if (url !== RELAY_URL) return 250;
-      return socket === TimedSocket.opened[0] ? 295 : null;
-    };
+    TimedSocket.dataDelayFor = (url) => (url === RELAY_URL ? 295 : null);
     (globalThis as unknown as { WebSocket: unknown }).WebSocket = TimedSocket;
     block(DIRECT_URL);
+    const states: Array<{ state: SocketState; relayed: boolean }> = [];
+    const t0 = Date.now();
     const conn = new Connection(switchTestProtocol());
-    const stop = conn.add(KLINE_TOPIC, { message: () => {}, state: () => {} });
+    const stop = conn.add(KLINE_TOPIC, { message: () => {}, state: (state, relayed) => states.push({ state, relayed }) });
     await time.tickAsync(350);
     const relayWs = TimedSocket.opened[0]!;
     let fid = 2;
     const keepAlive = () => relayWs.onmessage?.({ data: klineFrame(fid++) });
-    const until = (count: number, maxMs: number) =>
-      advanceUntil(time, () => TimedSocket.opened.length >= count, maxMs, keepAlive);
 
-    // direct, two silent relay warm-ups, then direct again.
-    await until(5, 250_000);
-    assertEquals(
-      TimedSocket.opened.map((s) => s.url),
-      [RELAY_URL, DIRECT_URL, RELAY_URL, RELAY_URL, DIRECT_URL],
-      'warm-up is given up after two failures',
-    );
+    // A silent trial times out after 10 s; the next waits 30, 60, 120, 120 s after that.
+    const opens: number[] = [];
+    let seenDirect = 0;
+    for (let elapsed = 0; elapsed < 420_000 && opens.length < 5; elapsed += 250) {
+      await time.tickAsync(250);
+      if (elapsed % 10_000 === 0) keepAlive();
+      const count = TimedSocket.opened.filter((ws) => ws.url === DIRECT_URL).length;
+      if (count > seenDirect) {
+        seenDirect = count;
+        opens.push(Date.now() - t0);
+      }
+    }
+    assertEquals(opens.length, 5, 'five way-back trials in seven minutes');
+    const expected = [15_005, 55_005, 125_005, 255_005, 385_005];
+    for (const [i, at] of opens.entries()) {
+      assert(Math.abs(at - expected[i]!) <= 500, `trial ${i + 1} at ${at} ms, expected about ${expected[i]} ms`);
+    }
+    assert(!states.some((s) => !s.relayed && s.state === 'live'), 'silent trials never move the stream');
 
-    // Four failures counted (2 slower direct + 2 warm-up): the next trial waits 120 s.
-    await time.tickAsync(1_000);
-    await until(6, 110_000);
-    assertEquals(TimedSocket.opened.length, 5, 'backed off to 120 s');
-    await until(6, 20_000);
-    assertEquals(TimedSocket.opened[5]?.url, DIRECT_URL, 'warm-up stays skipped');
-
-    // A wake gives the warm-up another go.
-    await time.tickAsync(1_000);
-    wake();
-    keepAlive();
-    // wake() also revives sockets left by earlier tests: count only this test's two addresses.
-    const mine = () => TimedSocket.opened.filter((s) => s.url === DIRECT_URL || s.url === RELAY_URL);
-    await advanceUntil(time, () => mine().length >= 7, 40_000, keepAlive);
-    assertEquals(mine()[6]?.url, RELAY_URL, 'warm-up resumes after a wake');
+    // The fifth trial delivers data, slower than the relay: it is still the route.
+    await time.tickAsync(45);
+    const trial = TimedSocket.opened.filter((ws) => ws.url === DIRECT_URL).at(-1)!;
+    assertEquals(trial.readyState, 1);
+    await time.tickAsync(400);
+    trial.onmessage?.({ data: klineFrame(900) });
+    assertEquals(relayWs.readyState, 3, 'the relay is closed');
+    assertEquals(states.at(-1), { state: 'live', relayed: false });
     stop();
   } finally {
     reached(DIRECT_URL);
@@ -1056,37 +1002,115 @@ test('failed warm-up trials back off, stop after two, and let the other route be
   }
 });
 
-test('with warm-up of the current route given up, a clearly faster route is still promoted', async () => {
+test('back in view on the server, the way back to direct is tried within a second', async () => {
   const time = new FakeTime();
   try {
     TimedSocket.opened = [];
-    // The main relay socket delivers (300 ms end-to-end); later relay trials stay silent. Direct takes 50 ms.
     TimedSocket.delayFor = (url) => (url === RELAY_URL ? 5 : 40);
-    TimedSocket.dataDelayFor = (url, socket) => {
-      if (url !== RELAY_URL) return 10;
-      return socket === TimedSocket.opened[0] ? 295 : null;
-    };
+    TimedSocket.dataDelayFor = (url) => (url === RELAY_URL ? 295 : null);
     (globalThis as unknown as { WebSocket: unknown }).WebSocket = TimedSocket;
     block(DIRECT_URL);
-    const states: Array<{ state: SocketState; relayed: boolean }> = [];
     const conn = new Connection(switchTestProtocol());
-    const stop = conn.add(KLINE_TOPIC, {
-      message: () => {},
-      state: (state, relayed) => states.push({ state, relayed }),
-    });
+    const stop = conn.add(KLINE_TOPIC, { message: () => {}, state: () => {} });
     await time.tickAsync(350);
     const relayWs = TimedSocket.opened[0]!;
-    let fid = 2;
-    const keepAlive = () => relayWs.onmessage?.({ data: klineFrame(fid++) });
+    await time.tickAsync(3_000);
+    assertEquals(TimedSocket.opened.filter((ws) => ws.url === DIRECT_URL).length, 0, 'not yet: the first trial is due at 15 s');
 
-    await advanceUntil(time, () => TimedSocket.opened.length >= 5, 250_000, keepAlive);
+    wake();
+    relayWs.onmessage?.({ data: klineFrame(2) });
+    await time.tickAsync(1_100);
+    assertEquals(TimedSocket.opened.filter((ws) => ws.url === DIRECT_URL).length >= 1, true, 'the page came back: direct is tried at once');
+    stop();
+  } finally {
+    reached(DIRECT_URL);
+    clearHostBlock('direct.example');
+    time.restore();
+  }
+});
+
+test('a host an earlier page found dead still gets its direct socket first, and is not waited on past 1.5 s without data', async () => {
+  const time = new FakeTime();
+  try {
+    TimedSocket.opened = [];
+    TimedSocket.delayFor = (url) => (url === RELAY_URL ? 5 : 40);
+    TimedSocket.dataDelayFor = (url) => (url === RELAY_URL ? 295 : 10);
+    (globalThis as unknown as { WebSocket: unknown }).WebSocket = TimedSocket;
+    // What a previous page left in storage: a hint, not a block.
+    restore([['direct.example', Date.now()]]);
+    assertEquals(isBlocked(DIRECT_URL), false, 'a stored block is not this page\'s word');
+    assertEquals(isHinted(DIRECT_URL), true, 'it is kept as a hint');
+
+    const states: Array<{ state: SocketState; relayed: boolean }> = [];
+    const conn = new Connection(switchTestProtocol());
+    const stop = conn.add(KLINE_TOPIC, { message: () => {}, state: (state, relayed) => states.push({ state, relayed }) });
     await time.tickAsync(100);
-    assertEquals(
-      TimedSocket.opened.map((s) => s.url),
-      [RELAY_URL, DIRECT_URL, RELAY_URL, RELAY_URL, DIRECT_URL],
-    );
-    assertEquals(relayWs.readyState, 3, 'relay closed once direct is confirmed faster');
+    assertEquals(TimedSocket.opened[0]?.url, DIRECT_URL, 'the exchange is the first address tried, hint or not');
     assertEquals(states.at(-1), { state: 'live', relayed: false });
+
+    await time.tickAsync(5_000);
+    assertEquals(TimedSocket.opened.filter((ws) => ws.url === RELAY_URL).length, 0, 'it answered: the relay is never opened');
+    assertEquals(isHinted(DIRECT_URL), false, 'and the answer wipes the hint');
+    stop();
+  } finally {
+    reached(DIRECT_URL);
+    clearHostBlock('direct.example');
+    time.restore();
+  }
+});
+
+test('a hinted host that opens nothing is raced by the relay after 1.5 s, and whichever delivers first carries the stream', async () => {
+  const time = new FakeTime();
+  try {
+    TimedSocket.opened = [];
+    // Direct never opens in this test's time: the network swallows it. The relay delivers at 300 ms.
+    TimedSocket.delayFor = (url) => (url === RELAY_URL ? 5 : 3_600_000);
+    TimedSocket.dataDelayFor = (url) => (url === RELAY_URL ? 295 : null);
+    (globalThis as unknown as { WebSocket: unknown }).WebSocket = TimedSocket;
+    restore([['direct.example', Date.now()]]);
+
+    const states: Array<{ state: SocketState; relayed: boolean }> = [];
+    const conn = new Connection(switchTestProtocol());
+    const stop = conn.add(KLINE_TOPIC, { message: () => {}, state: (state, relayed) => states.push({ state, relayed }) });
+    await time.tickAsync(1_400);
+    assertEquals(TimedSocket.opened.map((ws) => ws.url), [DIRECT_URL], 'direct alone for the first 1.4 s');
+
+    await time.tickAsync(200);
+    assertEquals(TimedSocket.opened.map((ws) => ws.url), [DIRECT_URL, RELAY_URL], 'the relay runs beside it from 1.5 s');
+    await time.tickAsync(400);
+    assertEquals(states.at(-1), { state: 'live', relayed: true }, 'the relay delivered first: it carries the stream');
+    assertEquals(TimedSocket.opened[0]!.readyState, 3, 'the silent direct socket is let go');
+    assertEquals(isBlocked(DIRECT_URL), false, 'without the race writing a block of its own');
+    stop();
+  } finally {
+    reached(DIRECT_URL);
+    clearHostBlock('direct.example');
+    time.restore();
+  }
+});
+
+test('a hinted host that answers inside the race keeps the stream direct, and the relay is dropped', async () => {
+  const time = new FakeTime();
+  try {
+    TimedSocket.opened = [];
+    // Direct: open at 40 ms, first data at 1.7 s (after the race started). Relay: first data at 1.8 s.
+    TimedSocket.delayFor = (url) => (url === RELAY_URL ? 5 : 40);
+    TimedSocket.dataDelayFor = (url) => (url === RELAY_URL ? 295 : 1_660);
+    (globalThis as unknown as { WebSocket: unknown }).WebSocket = TimedSocket;
+    restore([['direct.example', Date.now()]]);
+
+    const states: Array<{ state: SocketState; relayed: boolean }> = [];
+    const conn = new Connection(switchTestProtocol());
+    const stop = conn.add(KLINE_TOPIC, { message: () => {}, state: (state, relayed) => states.push({ state, relayed }) });
+    await time.tickAsync(1_600);
+    const race = TimedSocket.opened.find((ws) => ws.url === RELAY_URL);
+    assert(race, 'the race started at 1.5 s');
+    await time.tickAsync(200);
+    assertEquals(states.at(-1), { state: 'live', relayed: false }, 'direct delivered first');
+    assertEquals(race.readyState, 3, 'and the race socket is closed');
+    await time.tickAsync(1_000);
+    assertEquals(states.at(-1), { state: 'live', relayed: false });
+    assertEquals(TimedSocket.opened[0]!.readyState, 1, 'the direct socket is the stream');
     stop();
   } finally {
     reached(DIRECT_URL);

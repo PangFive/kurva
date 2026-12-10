@@ -130,6 +130,11 @@ const PAGE_LIMIT: Partial<Record<Venue, number>> = {
   'kraken-perp': 2000,
   'lighter-perp': 500,
   'blofin-perp': 1440,
+  // Pages of these end where the exchange's own cap does, so a page of that many is a full one, not the start of history.
+  'bitunix-perp': 200,
+  'upbit-spot': 200,
+  'bithumb-spot': 200,
+  'nado-perp': 500,
   index: 2000,
   idx: 1000,
 };
@@ -151,8 +156,8 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
  * rest of the page and its next load are told (see reach).
  */
 // Kraken Futures answers with an empty Access-Control-Allow-Origin, which no browser
-// accepts; Bitfinex's candles and Deribit's chart data with none at all; BingX refuses any page.
-const RELAYED = new Set(['futures.kraken.com', 'api-pub.bitfinex.com', 'www.deribit.com', 'open-api.bingx.com']);
+// accepts; Bitfinex's candles and Deribit's chart data with none at all; BingX, Bitunix, KuCoin, MEXC and Poloniex refuse any page.
+const RELAYED = new Set(['futures.kraken.com', 'api-pub.bitfinex.com', 'www.deribit.com', 'open-api.bingx.com', 'fapi.bitunix.com', 'api.kucoin.com', 'api-futures.kucoin.com', 'contract.mexc.com', 'api.poloniex.com']);
 
 /**
  * A request that has not begun to answer by now is taken as refused: a

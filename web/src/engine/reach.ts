@@ -9,15 +9,26 @@
  * page and the chart engine's worker tell each other over a BroadcastChannel,
  * and the page keeps the list past a reload, which on a phone is often.
  *
- * An entry lasts five minutes, so moving from that carrier to a wifi tries the
- * exchanges afresh.
+ * The list is a hint, never a verdict: the browser always tries the exchange
+ * itself first, and Muara's server is only where a connection goes while that
+ * fails. An entry lasts two minutes, goes the moment the exchange answers, and
+ * is wiped whenever the page comes back into view or the network changes. What
+ * an earlier page left in storage is "old": it may shorten a direct attempt
+ * (see `isHinted`) but it never sends one to the server without the attempt.
  */
-const BLOCKED_MS = 5 * 60_000;
+const BLOCKED_MS = 2 * 60_000;
 const STORE = 'muara:unreachable';
 
-type Note = { blocked: [string, number][] } | { reached: string } | { ask: true } | { wake: true };
+type Note =
+  | { blocked: [string, number][]; old?: string[] }
+  | { reached: string }
+  | { ask: true }
+  | { wake: true }
+  | { clear: true };
 
 const blocked = new Map<string, number>();
+/** Keys held from before this page: loaded from storage, or told as old by the page. */
+const stale = new Set<string>();
 const wakers = new Set<() => void>();
 const blockers = new Set<() => void>();
 
@@ -33,13 +44,18 @@ function storage(): Storage | null {
   }
 }
 
-function merge(entries: [string, number][]): boolean {
+function merge(entries: [string, number][], old: readonly string[] = []): boolean {
   const since = Date.now() - BLOCKED_MS;
   let changed = false;
   for (const [key, at] of entries) {
     if (at > since && at > (blocked.get(key) ?? 0)) {
       blocked.set(key, at);
-      changed = true;
+      if (old.includes(key)) {
+        stale.add(key);
+      } else {
+        stale.delete(key);
+        changed = true;
+      }
     }
   }
   return changed;
@@ -54,16 +70,33 @@ function save(): void {
   }
 }
 
-export const isBlocked = (key: string, now = Date.now()): boolean => (blocked.get(key) ?? 0) > now - BLOCKED_MS;
+/** Failed to answer during this page's life, and not long ago: step over it. */
+export const isBlocked = (key: string, now = Date.now()): boolean =>
+  (blocked.get(key) ?? 0) > now - BLOCKED_MS && !stale.has(key);
 
-/** Keys currently marked unreachable (within the 5-minute TTL). */
+/**
+ * Failed on an earlier page, and not long ago. Nothing this page has seen says
+ * so: the address is still tried first, only not waited on for long.
+ */
+export const isHinted = (key: string, now = Date.now()): boolean =>
+  (blocked.get(key) ?? 0) > now - BLOCKED_MS && stale.has(key);
+
+/** Keys this page has marked unreachable (within the two-minute TTL). */
 export function blockedKeys(now = Date.now()): string[] {
   const since = now - BLOCKED_MS;
   const keys: string[] = [];
   for (const [key, at] of blocked) {
-    if (at > since) keys.push(key);
+    if (at > since && !stale.has(key)) keys.push(key);
   }
   return keys;
+}
+
+/** Forgets every entry: the page came back into view, or the network changed. */
+export function clearAll(): void {
+  if (blocked.size === 0 && stale.size === 0) return;
+  blocked.clear();
+  stale.clear();
+  save();
 }
 
 /** Called when any address is marked unreachable (locally or via BroadcastChannel). */
@@ -80,6 +113,7 @@ function notifyBlock(): void {
 export function block(key: string): void {
   const at = Date.now();
   blocked.set(key, at);
+  stale.delete(key);
   save();
   tell({ blocked: [[key, at]] });
   notifyBlock();
@@ -87,6 +121,7 @@ export function block(key: string): void {
 
 /** It answered after all, whatever it did before. */
 export function reached(key: string): void {
+  stale.delete(key);
   if (!blocked.delete(key)) return;
   save();
   tell({ reached: key });
@@ -104,6 +139,8 @@ function wakeAll(): void {
 
 /** The page is back: here, and in the worker and any other tab. */
 export function wake(): void {
+  clearAll();
+  tell({ clear: true });
   wakeAll();
   tell({ wake: true });
 }
@@ -112,22 +149,31 @@ if (channel) {
   channel.onmessage = (e: MessageEvent<Note>) => {
     const note = e.data;
     if ('blocked' in note) {
-      if (merge(note.blocked)) {
+      if (merge(note.blocked, note.old)) {
         save();
         notifyBlock();
       }
     } else if ('reached' in note) {
+      stale.delete(note.reached);
       if (blocked.delete(note.reached)) save();
     } else if ('ask' in note) {
-      if (storage()) tell({ blocked: [...blocked] });
+      if (storage()) tell({ blocked: [...blocked], old: [...stale] });
+    } else if ('clear' in note) {
+      clearAll();
     } else {
       wakeAll();
     }
   };
 }
 
+/** Takes entries an earlier page left as hints: held as old, never as this page's own word. */
+export function restore(kept: [string, number][]): void {
+  merge(kept, kept.map(([key]) => key));
+}
+
 try {
-  merge(JSON.parse(storage()?.getItem(STORE) ?? '[]') as [string, number][]);
+  // Whatever storage holds is from an earlier page: a hint, not this page's word.
+  restore(JSON.parse(storage()?.getItem(STORE) ?? '[]') as [string, number][]);
 } catch {
   // A list this page cannot read is one it starts without.
 }

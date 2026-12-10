@@ -43,7 +43,21 @@ const FEES: Record<string, [number, number]> = {
   'bitstamp-perp': [0.05, 0.02],
   'bingx-spot': [0.1, 0.1],
   'bingx-perp': [0.05, 0.02],
+  'bitunix-perp': [0.06, 0.02],
   'blofin-perp': [0.06, 0.02],
+  'upbit-spot': [0.05, 0.05],
+  'bithumb-spot': [0.04, 0.04],
+  'kucoin-spot': [0.1, 0.1],
+  'kucoin-perp': [0.06, 0.02],
+  'cryptocom-spot': [0.075, 0.075],
+  'cryptocom-perp': [0.05, 0.02],
+  'hashkey-spot': [0.12, 0.12],
+  'hashkey-perp': [0.05, 0.02],
+  'mexc-perp': [0.02, 0],
+  'woofi-perp': [0.05, 0.03],
+  'nado-perp': [0.035, 0.01],
+  'poloniex-spot': [0.2, 0.2],
+  'poloniex-perp': [0.075, 0.01],
 };
 
 /** The fees a market is tested with where the tester takes the exchange's: taker, maker, in percent. */

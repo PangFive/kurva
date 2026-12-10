@@ -5,6 +5,16 @@
  */
 import { binance, book } from './orderflow-streams';
 import { num, relay, type Json, type Protocol } from './streams';
+import * as bitunix from '../venues/bitunix/flow';
+import * as upbit from '../venues/upbit/flow';
+import * as bithumb from '../venues/bithumb/flow';
+import * as kucoin from '../venues/kucoin/flow';
+import * as cryptocom from '../venues/cryptocom/flow';
+import * as hashkey from '../venues/hashkey/flow';
+import * as mexc from '../venues/mexc/flow';
+import * as woofi from '../venues/woofi/flow';
+import * as nado from '../venues/nado/flow';
+import * as poloniex from '../venues/poloniex/flow';
 
 /**
  * Gate: the best hundred levels a side, whole, ten times a second. A spot trade
@@ -266,7 +276,7 @@ function blofin(urls: string[]): Protocol {
   };
 }
 
-export const SOCKETS: Record<string, () => Protocol> = {
+const EARLIER: Record<string, () => Protocol> = {
   'gate-spot': () => gate(['wss://api.gateio.ws/ws/v4/', ...relay('gate-spot')], 'spot'),
   'gate-perp': () => gate(['wss://fx-ws.gateio.ws/v4/ws/usdt', ...relay('gate-perp')], 'futures'),
   // Aster is Binance's stream, and answers the same asking.
@@ -284,3 +294,6 @@ export const SOCKETS: Record<string, () => Protocol> = {
   'bingx-perp': () => bingx(['wss://open-api-swap.bingx.com/swap-market', ...relay('bingx-perp')], false),
   'blofin-perp': () => blofin(['wss://openapi.blofin.com/ws/public', ...relay('blofin-perp')]),
 };
+
+/** The ten exchanges added later come from their own modules (venues/). */
+export const SOCKETS: Record<string, () => Protocol> = Object.assign({}, EARLIER, bitunix.FLOW, upbit.FLOW, bithumb.FLOW, kucoin.FLOW, cryptocom.FLOW, hashkey.FLOW, mexc.FLOW, woofi.FLOW, nado.FLOW, poloniex.FLOW);

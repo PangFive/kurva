@@ -32,14 +32,28 @@ export type Venue =
   | 'bingx-spot'
   | 'bingx-perp'
   | 'blofin-perp'
+  | 'bitunix-perp'
+  | 'upbit-spot'
+  | 'bithumb-spot'
+  | 'kucoin-spot'
+  | 'kucoin-perp'
+  | 'cryptocom-spot'
+  | 'cryptocom-perp'
+  | 'hashkey-spot'
+  | 'hashkey-perp'
+  | 'mexc-perp'
+  | 'woofi-perp'
+  | 'nado-perp'
+  | 'poloniex-spot'
+  | 'poloniex-perp'
   /** Series the Muara server works out: the crypto market cap and its parts, the VIX. */
   | 'index'
   /** Indonesia Stock Exchange (BEI/IDX) stocks and indices. */
   | 'idx';
 
-export const VENUES = [...['binance', 'bybit', 'okx', 'bitget', 'kraken', 'gate', 'aster', 'htx', 'bitfinex', 'bitstamp', 'bingx'].flatMap((e) => [`${e}-spot`, `${e}-perp`]), 'hyperliquid-perp', 'lighter-perp', 'deribit-perp', 'blofin-perp', 'coinbase-spot', 'index', 'idx'] as readonly Venue[];
+export const VENUES = [...['binance', 'bybit', 'okx', 'bitget', 'kraken', 'gate', 'aster', 'htx', 'bitfinex', 'bitstamp', 'bingx'].flatMap((e) => [`${e}-spot`, `${e}-perp`]), 'hyperliquid-perp', 'lighter-perp', 'deribit-perp', 'blofin-perp', 'coinbase-spot', 'bitunix-perp', 'upbit-spot', 'bithumb-spot', 'kucoin-spot', 'kucoin-perp', 'cryptocom-spot', 'cryptocom-perp', 'hashkey-spot', 'hashkey-perp', 'mexc-perp', 'woofi-perp', 'nado-perp', 'poloniex-spot', 'poloniex-perp', 'index', 'idx'] as readonly Venue[];
 
-const EXCHANGE_NAME: Record<string, string> = { binance: 'Binance', bybit: 'Bybit', okx: 'OKX', bitget: 'Bitget', hyperliquid: 'Hyperliquid', kraken: 'Kraken', lighter: 'Lighter', gate: 'Gate', aster: 'Aster', htx: 'HTX', bitfinex: 'Bitfinex', deribit: 'Deribit', coinbase: 'Coinbase', bitstamp: 'Bitstamp', bingx: 'BingX', blofin: 'BloFin', index: 'Index', idx: 'IDX' };
+const EXCHANGE_NAME: Record<string, string> = { binance: 'Binance', bybit: 'Bybit', okx: 'OKX', bitget: 'Bitget', hyperliquid: 'Hyperliquid', kraken: 'Kraken', lighter: 'Lighter', gate: 'Gate', aster: 'Aster', htx: 'HTX', bitfinex: 'Bitfinex', deribit: 'Deribit', coinbase: 'Coinbase', bitstamp: 'Bitstamp', bingx: 'BingX', blofin: 'BloFin', bitunix: 'Bitunix', upbit: 'Upbit', bithumb: 'Bithumb', kucoin: 'KuCoin', cryptocom: 'Crypto.com', hashkey: 'HashKey', mexc: 'MEXC', woofi: 'WOOFi Pro', nado: 'Nado', poloniex: 'Poloniex', index: 'Index', idx: 'IDX' };
 
 export interface MarketRef {
   venue: Venue;

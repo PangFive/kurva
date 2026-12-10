@@ -5,8 +5,8 @@
  * nothing here touches the DOM.
  */
 import type { Venue } from '../lib/markets';
-import { clearHostBlock, isClearlyFaster, openDirectWs, resolveWsRoute } from '../lib/net-proxy';
-import { block, isBlocked as known, onWake, reached } from './reach';
+import { clearHostBlock, openDirectWs, resolveWsRoute } from '../lib/net-proxy';
+import { block, isBlocked as known, isHinted as hinted, onWake, reached } from './reach';
 
 export type SocketState = 'connecting' | 'live' | 'stalled' | 'retrying';
 
@@ -115,6 +115,8 @@ export interface Protocol {
   reply?(msg: Json): unknown;
   /** Text from a binary frame. */
   inflate?(data: Blob): Promise<string>;
+  /** A stand-in for the socket, for an exchange read by asking over and over. */
+  socket?(url: string): WebSocket;
 }
 
 export const num = (v: unknown): number => (typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : Number.NaN);
@@ -268,6 +270,12 @@ export function socketOf(venue: Venue, spec: StreamSpec): string {
  */
 export const isBlocked = (url: string, now = Date.now()): boolean => known(url, now) || known(hostOf(url), now);
 
+/**
+ * Left dead by an earlier page, not by this one: the address is still tried
+ * first, but only waited on for a moment before the relay runs beside it.
+ */
+export const isHinted = (url: string, now = Date.now()): boolean => hinted(url, now) || hinted(hostOf(url), now);
+
 function hostOf(url: string): string {
   try {
     return new URL(url).host;
@@ -287,21 +295,19 @@ export function nextUrl(urls: readonly string[], index: number, dead: (url: stri
 export const isRelayed = (url: string): boolean => url.includes('/api/relay/ws');
 
 /**
- * Decides whether the alternate route is clearly faster than `current` under
- * the 20% relative or 50 ms absolute hysteresis margin. Returns the winning
- * route, staying on `current` when either measurement is missing or the margin
- * is not met.
+ * Which route a socket belongs on. The exchange itself, whenever it answers:
+ * the server carries a stream only while the exchange does not, and is never
+ * chosen because it measures faster. On the server, the way back to direct
+ * needs no faster reading, only an exchange that has answered with data.
+ * Latency stays measured, for display.
  */
 export function fasterRoute(
   current: RouteKind,
   directMs: number | undefined,
-  serverMs: number | undefined,
+  _serverMs: number | undefined,
 ): RouteKind {
-  if (directMs === undefined || serverMs === undefined) return current;
-  if (current === 'server') {
-    return isClearlyFaster(directMs, serverMs) ? 'direct' : 'server';
-  }
-  return isClearlyFaster(serverMs, directMs) ? 'server' : 'direct';
+  if (current === 'direct') return 'direct';
+  return directMs === undefined ? 'server' : 'direct';
 }
 
 /**
@@ -337,31 +343,26 @@ const MOVE_MS = 250;
 const HEARTBEAT_MS = 15_000;
 /** An unused socket stays open this long, so switching timeframe does not reconnect. */
 const LINGER_MS = 10_000;
-/** How often a relayed socket probes whether the exchange is reachable directly. */
-const PROBE_MS = 30_000;
-const PROBE_JITTER_MS = 5_000;
-const PROBE_BACKOFF_MS = 120_000;
-const PROBE_BACKOFF_AFTER = 4;
-/** Extra random delay before a Connection's first trial, so sockets opened together at page load do not probe together. */
-const FIRST_PROBE_SPREAD_MS = 30_000;
-/** Consecutive failed warm-up trials on a route before its warm-up is skipped until a wake or reconnect. */
-const WARMUP_MAX_FAILS = 2;
-/** How often a direct socket runs a trial on the Muara relay to check whether the server route is faster. */
+/**
+ * Where a socket on the server looks for the way back to the exchange: a real
+ * socket to it, after 15, 30 and 60 seconds, then every two minutes.
+ */
+const DIRECT_RETRY_MS = [15_000, 30_000, 60_000, 120_000] as const;
+/** After the page comes back into view the way back is tried this soon. */
+const DIRECT_SOON_MS = 1_000;
+/** An address an earlier page found dead is waited on this long before the relay is raced against it. */
+const RACE_AFTER_MS = 1_500;
+/** How often a direct socket runs a trial on the Muara relay, to show its latency (never to move there). */
 const SERVER_PROBE_MS = 5 * 60_000;
 const SERVER_PROBE_MAX_MS = 20 * 60_000;
+const PROBE_JITTER_MS = 1_000;
 /** EWMA smoothing factor for end-to-end WebSocket time-to-first-data measurements. */
 const LATENCY_EWMA_ALPHA = 0.3;
-/** Minimum end-to-end samples required on BOTH routes before any latency-based switch. */
-const MIN_LATENCY_SAMPLES = 2;
-/** Consecutive faster trials required before switching routes. */
-const PROBE_CONFIRM_COUNT = 2;
-/** Minimum interval between route switches on the same Connection. */
-const MIN_SWITCH_INTERVAL_MS = 120_000;
-/** Max wait for a direct trial/switch socket to open and deliver real data. */
+/** Max wait for a direct trial socket to open and deliver real data. */
 const SWITCH_TIMEOUT_MS = 10_000;
-/** Max wait for a server-route trial/switch socket (matches RELAY_OPEN_MS). */
+/** Max wait for a server-route trial/race socket (matches RELAY_OPEN_MS). */
 const SERVER_SWITCH_TIMEOUT_MS = RELAY_OPEN_MS;
-/** If a promoted socket drops or stalls within this window, double the probe interval. */
+/** If a promoted server socket drops or stalls within this window, the next latency trial waits twice as long. */
 const PROMOTE_COOLDOWN_MS = 60_000;
 
 function updateEwma(prev: number | undefined, sample: number): number {
@@ -406,18 +407,14 @@ export class Connection {
   private wakeTimer: Timer | undefined;
   private probeTimer: Timer | undefined;
   private probeFails = 0;
-  private readonly warmupFails: Record<RouteKind, number> = { direct: 0, server: 0 };
-  /** Set once the first trial has fired; until then it carries the page-load spread. */
-  private probed = false;
-  private probeBaseMs = PROBE_MS;
   private serverProbeBaseMs = SERVER_PROBE_MS;
   private connectStartedAt: number | null = null;
   private promotedAt = 0;
   private promotedRoute: RouteKind | null = null;
-  private lastSwitchAt = 0;
-  private fasterStreak = 0;
+  private raceTimer: Timer | undefined;
+  /** A relay socket is open beside a direct one an earlier page found dead. */
+  private racing = false;
   private readonly latency: StreamLatency = {};
-  private readonly latencySamples: Record<RouteKind, number> = { direct: 0, server: 0 };
   private readonly inflateChains = new WeakMap<WebSocket, Promise<void>>();
   private probeGen = 0;
   private switchWs: WebSocket | null = null;
@@ -503,12 +500,19 @@ export class Connection {
   private hear(): void {
     this.heard = true;
     this.attempt = 0;
+    clearTimeout(this.raceTimer);
+    this.raceTimer = undefined;
     // It answers after all, whatever it did before — unless routed through the local proxy.
     if (!this.ws?.url?.includes('/proxy/ws')) {
       reached(this.url);
       const host = hostOf(this.url);
       reached(host);
       if (!isRelayed(this.url)) clearHostBlock(host);
+    }
+    // The exchange answered first: the relay that ran beside it has nothing left to do.
+    if (this.racing) {
+      this.racing = false;
+      this.discardSwitch();
     }
     this.setState('live', true);
   }
@@ -520,10 +524,7 @@ export class Connection {
    */
   private wake(): void {
     this.probeFails = 0;
-    this.resetWarmup();
-    this.probeBaseMs = PROBE_MS;
     this.serverProbeBaseMs = SERVER_PROBE_MS;
-    this.fasterStreak = 0;
     if (this.topics.size === 0) return;
     const ws = this.ws;
     if (!ws) {
@@ -537,7 +538,8 @@ export class Connection {
     if (this.hasBothRoutes() && !this.switchWs) {
       clearTimeout(this.probeTimer);
       this.probeTimer = undefined;
-      this.scheduleProbe();
+      // Back in view, whatever kept the exchange out of reach may be gone: look at once.
+      this.scheduleProbe(true);
     }
     const since = Date.now();
     this.beat(ws);
@@ -572,7 +574,6 @@ export class Connection {
     if (!Number.isFinite(ms) || ms < 0) return;
     if (route === 'direct') this.latency.direct = updateEwma(this.latency.direct, ms);
     else this.latency.server = updateEwma(this.latency.server, ms);
-    this.latencySamples[route] += 1;
     if (emitIfLive && this.current === 'live') {
       this.setState(this.current, true);
     }
@@ -591,14 +592,12 @@ export class Connection {
     this.url = nextUrl(this.proto.urls, this.urlIndex);
     const { proxied } = resolveWsRoute(this.url);
     const connectStartedAt = Date.now();
-    const ws = new WebSocket(this.url);
+    const ws = this.proto.socket?.(this.url) ?? new WebSocket(this.url);
     this.ws = ws;
     this.heard = false;
     this.connectStartedAt = connectStartedAt;
     this.promotedAt = 0;
     this.promotedRoute = null;
-    this.fasterStreak = 0;
-    this.resetWarmup();
     this.lastHeard = connectStartedAt;
     const relayed = isRelayed(this.url) || proxied || Boolean(ws.url?.includes('/proxy/ws'));
     this.openTimer = setTimeout(() => {
@@ -609,6 +608,7 @@ export class Connection {
       if (!relayed) block(hostOf(this.url));
       ws.close();
     }, relayed ? RELAY_OPEN_MS : OPEN_MS);
+    this.armRace(ws, relayed);
 
     ws.onopen = () => {
       if (this.ws !== ws) return;
@@ -622,11 +622,30 @@ export class Connection {
       this.startStallTimer(ws);
       this.startMaintenance(ws);
       this.probeFails = 0;
-      this.fasterStreak = 0;
       this.scheduleProbe();
     };
 
     this.attachHandlers(ws);
+  }
+
+  /**
+   * The exchange is tried first on every page, whatever an earlier page left
+   * behind. Where one found this address dead, though, the page does not wait
+   * long for it: past a moment with nothing heard, the relay is opened beside
+   * it, and whichever delivers data first carries the stream. A live exchange
+   * answering in time ends the race, so the stream stays direct.
+   */
+  private armRace(ws: WebSocket, relayed: boolean): void {
+    clearTimeout(this.raceTimer);
+    this.raceTimer = undefined;
+    if (relayed || !isHinted(this.url) || this.relayUrl() === null) return;
+    const gen = this.probeGen;
+    this.raceTimer = setTimeout(() => {
+      this.raceTimer = undefined;
+      if (this.ws !== ws || this.heard || this.switchWs !== null || gen !== this.probeGen || this.topics.size === 0) return;
+      const target = this.relayUrl();
+      if (target) this.openTrial(target.url, target.index, 'server', gen, false, true);
+    }, RACE_AFTER_MS);
   }
 
   private startStallTimer(ws: WebSocket): void {
@@ -647,8 +666,6 @@ export class Connection {
       this.serverProbeBaseMs = failedFast
         ? Math.min(this.serverProbeBaseMs * 2, SERVER_PROBE_MAX_MS)
         : SERVER_PROBE_MS;
-    } else {
-      this.probeBaseMs = failedFast ? Math.min(this.probeBaseMs * 2, PROBE_BACKOFF_MS) : PROBE_MS;
     }
     this.promotedAt = 0;
     this.promotedRoute = null;
@@ -730,47 +747,33 @@ export class Connection {
     return this.directUrl() !== null && this.relayUrl() !== null;
   }
 
-  private canSwitch(now = Date.now()): boolean {
-    return this.lastSwitchAt === 0 || now - this.lastSwitchAt >= MIN_SWITCH_INTERVAL_MS;
-  }
-
-  private scheduleProbe(): void {
+  /**
+   * On the server, a real socket to the exchange is tried again and again, on
+   * the 15 / 30 / 60 / 120 second steps, and the stream goes back to it the
+   * moment it delivers data. On the exchange itself there is nothing to leave:
+   * the relay is only tried now and then so its latency can be shown.
+   */
+  private scheduleProbe(soon = false): void {
     if (this.probeTimer !== undefined || this.switchWs !== null) return;
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN || this.topics.size === 0) return;
     if (!this.hasBothRoutes()) return;
     const onServer = this.relayed();
-    // Quiet connections never switch by latency and never move toward the server route.
+    // Quiet connections have no latency to show: nothing to measure on the server.
     if (!onServer && this.allQuiet()) return;
-    const base = onServer
-      ? this.probeFails >= PROBE_BACKOFF_AFTER
-        ? PROBE_BACKOFF_MS
-        : this.probeBaseMs
-      : this.serverProbeBaseMs;
-    const spread = this.probed ? 0 : Math.floor(Math.random() * FIRST_PROBE_SPREAD_MS);
-    // A trial inside the switch guard could never promote: wait the guard out first.
-    const guardMs = this.lastSwitchAt === 0 ? 0 : this.lastSwitchAt + MIN_SWITCH_INTERVAL_MS - Date.now();
-    const delay = Math.max(base + spread, guardMs) + Math.floor(Math.random() * PROBE_JITTER_MS);
+    const delay = onServer
+      ? soon
+        ? DIRECT_SOON_MS
+        : DIRECT_RETRY_MS[Math.min(this.probeFails, DIRECT_RETRY_MS.length - 1)]!
+      : this.serverProbeBaseMs + Math.floor(Math.random() * PROBE_JITTER_MS);
     const gen = this.probeGen;
     this.probeTimer = setTimeout(() => {
       this.probeTimer = undefined;
       if (gen !== this.probeGen) return;
-      this.probed = true;
       this.runTrial(gen);
     }, delay);
   }
 
-  private resetWarmup(): void {
-    this.warmupFails.direct = 0;
-    this.warmupFails.server = 0;
-  }
-
-  private noteTrialFailure(trialRoute: RouteKind, measureOnly: boolean): void {
-    if (measureOnly) {
-      this.warmupFails[trialRoute] += 1;
-      this.probeFails += 1;
-      return;
-    }
-    this.fasterStreak = 0;
+  private noteTrialFailure(trialRoute: RouteKind): void {
     if (trialRoute === 'direct') this.probeFails += 1;
   }
 
@@ -783,58 +786,44 @@ export class Connection {
       return;
     }
 
-    const fromRoute: RouteKind = this.relayed() ? 'server' : 'direct';
-    const altRoute: RouteKind = fromRoute === 'server' ? 'direct' : 'server';
-    const quiet = this.allQuiet();
-
-    // Quiet connections never switch by latency and never move toward the server route.
-    if (quiet && altRoute === 'server') return;
-
-    // U29 auto-return (server -> direct) on a quiet connection without latency comparison.
-    if (quiet) {
+    if (this.relayed()) {
       const target = this.directUrl();
       if (!target) return;
-      this.openTrial(target.url, target.index, 'direct', fromRoute, gen, true, false);
+      this.openTrial(target.url, target.index, 'direct', gen, this.allQuiet(), false);
       return;
     }
 
-    // Warm-up: once the alternate route has succeeded at least once, ensure the current
-    // route also gets a comparable trial sample so both routes have >= MIN_LATENCY_SAMPLES.
-    const measureCurrent =
-      this.warmupFails[fromRoute] < WARMUP_MAX_FAILS &&
-      this.latencySamples[fromRoute] < MIN_LATENCY_SAMPLES &&
-      this.latencySamples[altRoute] >= 1;
-    if (measureCurrent) {
-      const currentTarget = fromRoute === 'direct' ? this.directUrl() : this.relayUrl();
-      if (currentTarget) {
-        this.openTrial(currentTarget.url, currentTarget.index, fromRoute, fromRoute, gen, false, true);
-        return;
-      }
-    }
-
-    const target = altRoute === 'direct' ? this.directUrl() : this.relayUrl();
+    // On the exchange itself: the relay is opened only to read its latency, never to move there.
+    if (this.allQuiet()) return;
+    const target = this.relayUrl();
     if (!target) return;
-    this.openTrial(target.url, target.index, altRoute, fromRoute, gen, false, false);
+    this.openTrial(target.url, target.index, 'server', gen, false, false);
   }
 
+  /**
+   * A second socket beside the main one. Toward the exchange (the main socket
+   * is on the server) it takes over on the first real data frame it delivers,
+   * with no "faster" test in the way. Toward the relay it is either a race for
+   * an address an earlier page found dead (`rescue`: takes over only if the
+   * main socket is still silent) or a latency reading, closed once it has one.
+   */
   private openTrial(
     targetUrl: string,
     targetIndex: number,
     trialRoute: RouteKind,
-    fromRoute: RouteKind,
     gen: number,
     quietReturn: boolean,
-    measureOnly: boolean,
+    rescue: boolean,
   ): void {
     const targetIsServer = trialRoute === 'server';
-    if (targetIsServer && this.allQuiet()) return;
+    if (targetIsServer && !rescue && this.allQuiet()) return;
 
     const trialStartedAt = Date.now();
     let next: WebSocket;
     try {
-      next = openDirectWs(targetUrl);
+      next = targetIsServer ? openDirectWs(targetUrl) : (this.proto.socket?.(targetUrl) ?? openDirectWs(targetUrl));
     } catch {
-      this.noteTrialFailure(trialRoute, measureOnly);
+      this.noteTrialFailure(trialRoute);
       this.scheduleProbe();
       return;
     }
@@ -844,18 +833,20 @@ export class Connection {
       } catch {
         // ignore
       }
-      this.noteTrialFailure(trialRoute, measureOnly);
+      this.noteTrialFailure(trialRoute);
       this.scheduleProbe();
       return;
     }
 
     this.switchWs = next;
+    this.racing = rescue;
     const subscribed = new Set<string>();
     const failSwitch = (): void => {
       if (this.switchWs !== next) return;
+      this.racing = false;
       this.discardSwitch();
       if (gen !== this.probeGen) return;
-      this.noteTrialFailure(trialRoute, measureOnly);
+      this.noteTrialFailure(trialRoute);
       this.scheduleProbe();
     };
     const timeoutMs = targetIsServer ? SERVER_SWITCH_TIMEOUT_MS : SWITCH_TIMEOUT_MS;
@@ -871,7 +862,12 @@ export class Connection {
       }
       if (gen !== this.probeGen || this.switchWs !== next || this.topics.size === 0) return;
 
-      if (targetIsServer && this.allQuiet()) {
+      // The exchange answered in time after all: the race is over, and it stays direct.
+      if (rescue && this.heard) {
+        this.discardSwitch();
+        return;
+      }
+      if (targetIsServer && !rescue && this.allQuiet()) {
         this.discardSwitch();
         return;
       }
@@ -884,15 +880,10 @@ export class Connection {
       }
       const delivered = frame === 'error' ? null : frame;
 
-      // U29 auto-return on a quiet connection: promote once the direct candidate delivers
-      // a frame from the exchange other than an error (never on open alone, never toward server).
+      // On a quiet connection any frame from the exchange other than an error proves it is back
+      // (never on open alone, never toward the server).
       if (quietReturn && !targetIsServer && this.allQuiet()) {
         if (frame === 'error') return;
-        if (!this.canSwitch()) {
-          this.discardSwitch();
-          this.scheduleProbe();
-          return;
-        }
         this.promote(next, targetUrl, targetIndex, subscribed, true);
         if (delivered) {
           for (const [topic, m] of delivered) {
@@ -906,41 +897,17 @@ export class Connection {
       if (!delivered) return;
 
       const elapsed = Math.max(0, Date.now() - trialStartedAt);
-
-      if (measureOnly) {
-        this.warmupFails[trialRoute] = 0;
-        this.discardSwitch();
-        this.recordLatency(trialRoute, elapsed, true);
-        this.scheduleProbe();
-        return;
-      }
-
       this.recordLatency(trialRoute, elapsed, false);
 
-      if (fasterRoute(fromRoute, this.latency.direct, this.latency.server) !== trialRoute) {
-        this.fasterStreak = 0;
-        if (fromRoute === 'server') this.probeFails += 1;
+      // The server is never moved to for being faster: a latency reading ends here,
+      // and only a race for a dead address may carry the stream there.
+      if (targetIsServer && !rescue) {
         this.discardSwitch();
         if (this.current === 'live') this.setState(this.current, true);
         this.scheduleProbe();
         return;
       }
 
-      this.fasterStreak += 1;
-      // Once warm-up of the current route is given up, the samples it already has must do.
-      const sampled = (route: RouteKind): boolean =>
-        this.latencySamples[route] >= MIN_LATENCY_SAMPLES ||
-        (route === fromRoute && this.warmupFails[route] >= WARMUP_MAX_FAILS && this.latencySamples[route] >= 1);
-      const warmedUp = sampled('direct') && sampled('server');
-      if (!warmedUp || this.fasterStreak < PROBE_CONFIRM_COUNT || !this.canSwitch()) {
-        if (!warmedUp && fromRoute === 'server') this.probeFails += 1;
-        this.discardSwitch();
-        if (this.current === 'live') this.setState(this.current, true);
-        this.scheduleProbe();
-        return;
-      }
-
-      this.fasterStreak = 0;
       this.promote(next, targetUrl, targetIndex, subscribed, true);
       for (const [topic, m] of delivered) {
         const set = this.topics.get(topic);
@@ -1028,11 +995,9 @@ export class Connection {
     this.connectStartedAt = null;
     this.attempt = 0;
     this.probeFails = 0;
-    this.fasterStreak = 0;
     this.lastHeard = now;
     this.promotedAt = now;
     this.promotedRoute = this.relayed() ? 'server' : 'direct';
-    this.lastSwitchAt = now;
 
     this.attachHandlers(next);
     this.startMaintenance(next);
@@ -1113,8 +1078,10 @@ export class Connection {
     clearTimeout(this.stallTimer);
     clearTimeout(this.openTimer);
     clearTimeout(this.wakeTimer);
+    clearTimeout(this.raceTimer);
     clearInterval(this.beatTimer);
     clearInterval(this.watchTimer);
+    this.raceTimer = undefined;
     this.stallTimer = undefined;
     this.openTimer = undefined;
     this.wakeTimer = undefined;
@@ -1142,11 +1109,9 @@ export class Connection {
     this.pending.unsubscribe.clear();
     this.attempt = 0;
     this.probeFails = 0;
-    this.probeBaseMs = PROBE_MS;
     this.serverProbeBaseMs = SERVER_PROBE_MS;
     this.promotedAt = 0;
     this.promotedRoute = null;
-    this.fasterStreak = 0;
     this.current = 'connecting';
   }
 }

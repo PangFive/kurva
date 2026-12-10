@@ -7,42 +7,43 @@
  * - Requests carrying an `Authorization` header always go direct once (server proxy strips it).
  * - Hosts that always reject browser CORS or require server-side Origin/Referer headers
  *   (`coinglass.com`, `derivativesmonkey.com`, etc.) go straight to `/proxy/http`.
- * - Read-only GET / HEAD / POST `.../info` requests try DIRECT first with a 3.5 s probe
- *   timeout and fall back to `/proxy/http` once on timeout or network failure.
+ * - Direct first, always: read-only GET / HEAD / POST `.../info` requests try the exchange
+ *   itself with a 3.5 s probe timeout (1.5 s when an earlier page left a hint that the host
+ *   was unreachable) and fall back to `/proxy/http` once on timeout or network failure. The
+ *   server is never preferred because it measures faster: latency is recorded for display only.
  * - Mutating / non-idempotent requests (e.g. signed POST `/exchange`, `sendTx`) pick their
  *   route once up front (proxy if blocked/always-proxy, else direct), use only the caller's
  *   AbortSignal, and are NEVER replayed.
  * - A host is marked blocked in shared `reach.ts` state only after 2 consecutive direct
- *   failures within 60 s; any direct success resets the count, and `online` / long
- *   `visibilitychange` (> 30 s hidden) clears blocks set by this layer.
+ *   failures within 60 s; any direct success resets the count, and `online` / every
+ *   `visibilitychange` to visible clears blocks set by this layer. A failed `no-cors` probe
+ *   never renews a block: only a real request that fails does.
  */
-import { block, blockedKeys, isBlocked, onBlock, reached } from '../engine/reach';
+import { block, blockedKeys, isBlocked, isHinted, onBlock, reached } from '../engine/reach';
 
 const PROXY_HOST_RE =
-  /(?:^|\.)(?:binance\.com|binance\.vision|bybit\.com|okx\.com|bitget\.com|hyperliquid\.xyz|kraken\.com|elliot\.ai|deribit\.com|gateio\.ws|hbdm\.com|huobi\.pro|bitfinex\.com|asterdex\.com|coinbase\.com|bitstamp\.net|bingx\.com|blofin\.com|coinglass\.com|derivativesmonkey\.com)$/i;
+  /(?:^|\.)(?:binance\.com|binance\.vision|bybit\.com|okx\.com|bitget\.com|hyperliquid\.xyz|kraken\.com|elliot\.ai|deribit\.com|gateio\.ws|hbdm\.com|huobi\.pro|bitfinex\.com|asterdex\.com|coinbase\.com|bitstamp\.net|bingx\.com|blofin\.com|bitunix\.com|upbit\.com|bithumb\.com|kucoin\.com|crypto\.com|hashkey\.com|mexc\.com|orderly\.org|poloniex\.com|coinglass\.com|derivativesmonkey\.com)$/i;
 
 /** Hosts whose REST endpoints always require server-side proxy (CORS / Origin spoofing). */
 const ALWAYS_PROXY_HTTP_RE =
-  /(?:^|\.)(?:coinglass\.com|derivativesmonkey\.com)$|^(?:futures\.kraken\.com|api-pub\.bitfinex\.com|www\.deribit\.com|open-api\.bingx\.com)$/i;
+  /(?:^|\.)(?:coinglass\.com|derivativesmonkey\.com)$|^(?:futures\.kraken\.com|api-pub\.bitfinex\.com|www\.deribit\.com|open-api\.bingx\.com|fapi\.bitunix\.com|api\.kucoin\.com|api-futures\.kucoin\.com|contract\.mexc\.com|api\.poloniex\.com)$/i;
 
 /** Max time to wait for a direct REST handshake before falling back to server proxy. */
 const DIRECT_FETCH_MS = 3_500;
+/** The same wait where an earlier page left a hint that the host was unreachable: still tried first, not waited on. */
+const DIRECT_FETCH_HINT_MS = 1_500;
 /** Max time to wait for a direct WebSocket handshake before recording a direct failure. */
 const DIRECT_WS_OPEN_MS = 8_000;
 /** Consecutive direct failures within this window required before blocking a host. */
 const FAILURE_WINDOW_MS = 60_000;
 const FAILURE_THRESHOLD = 2;
-/** Hidden duration threshold before visibilitychange clears blocks set by this layer. */
-const HIDDEN_RESET_MS = 30_000;
 /** How often blocked HTTP hosts are re-probed directly for auto-return. */
 const HTTP_PROBE_INTERVAL_MS = 60_000;
 /** Per-host HTTP probe backoff after failed probes or trials (60 s -> 120 s -> 300 s cap). */
 const HTTP_PROBE_BACKOFF_MS = [60_000, 120_000, 300_000] as const;
 const HTTP_PROBE_TIMEOUT_MS = 4_000;
-/** EWMA smoothing factor and hysteresis thresholds for replayable HTTP route selection. */
+/** EWMA smoothing factor for the per-host REST latency kept for display. */
 const HTTP_EWMA_ALPHA = 0.3;
-const HTTP_MIN_SAMPLES = 3;
-const HTTP_DIRECT_REMEASURE_MS = 5 * 60_000;
 
 export type HttpRoute = 'direct' | 'server';
 
@@ -58,7 +59,6 @@ interface HttpLatencyEntry {
   directSamples: number;
   serverMs?: number;
   serverSamples: number;
-  lastDirectAt: number;
 }
 
 const directFailures = new Map<string, { count: number; lastAt: number }>();
@@ -73,18 +73,6 @@ let rawFetch: typeof fetch | null = null;
 let rawWebSocket: typeof WebSocket | null = null;
 let httpProbeActive = false;
 let httpProbeTimer: ReturnType<typeof setInterval> | null = null;
-
-/**
- * True when `candidateMs` is strictly and clearly faster than `currentMs`
- * under the 20% relative or 50 ms absolute hysteresis margin.
- */
-export function isClearlyFaster(candidateMs: number, currentMs: number): boolean {
-  if (!Number.isFinite(candidateMs) || !Number.isFinite(currentMs) || candidateMs < 0 || currentMs < 0) {
-    return false;
-  }
-  if (candidateMs >= currentMs) return false;
-  return candidateMs <= currentMs * 0.8 || candidateMs + 50 <= currentMs;
-}
 
 /** Last HTTP route used for `host` by the net-proxy layer, if any request completed or proxied. */
 export function lastHttpRoute(host: string): HttpRoute | undefined {
@@ -103,11 +91,11 @@ export function httpLatencyFor(host: string): HttpLatencySnapshot | undefined {
   };
 }
 
-function recordHttpLatency(host: string, route: HttpRoute, elapsedMs: number, now = Date.now()): void {
+function recordHttpLatency(host: string, route: HttpRoute, elapsedMs: number): void {
   if (!Number.isFinite(elapsedMs) || elapsedMs < 0) return;
   let entry = httpLatency.get(host);
   if (!entry) {
-    entry = { directSamples: 0, serverSamples: 0, lastDirectAt: 0 };
+    entry = { directSamples: 0, serverSamples: 0 };
     httpLatency.set(host, entry);
   }
   if (route === 'direct') {
@@ -116,7 +104,6 @@ function recordHttpLatency(host: string, route: HttpRoute, elapsedMs: number, no
         ? elapsedMs
         : entry.directMs * (1 - HTTP_EWMA_ALPHA) + elapsedMs * HTTP_EWMA_ALPHA;
     entry.directSamples += 1;
-    entry.lastDirectAt = now;
   } else {
     entry.serverMs =
       entry.serverMs === undefined
@@ -124,20 +111,6 @@ function recordHttpLatency(host: string, route: HttpRoute, elapsedMs: number, no
         : entry.serverMs * (1 - HTTP_EWMA_ALPHA) + elapsedMs * HTTP_EWMA_ALPHA;
     entry.serverSamples += 1;
   }
-}
-
-function shouldPreferProxyByLatency(host: string, now = Date.now()): boolean {
-  const entry = httpLatency.get(host);
-  if (!entry) return false;
-  if (entry.directSamples < HTTP_MIN_SAMPLES || entry.serverSamples < HTTP_MIN_SAMPLES) return false;
-  if (entry.directMs === undefined || entry.serverMs === undefined) return false;
-  if (!isClearlyFaster(entry.serverMs, entry.directMs)) return false;
-  // Re-measure direct once every 5 min with a single direct attempt.
-  if (entry.lastDirectAt > 0 && now - entry.lastDirectAt >= HTTP_DIRECT_REMEASURE_MS) {
-    entry.lastDirectAt = now;
-    return false;
-  }
-  return true;
 }
 
 const resetChannel =
@@ -291,6 +264,40 @@ export function probeDirectHttp(origin: string, timeoutMs = HTTP_PROBE_TIMEOUT_M
         return false;
       },
     );
+}
+
+/**
+ * Whether the browser reaches an HTTP origin itself, for the status board. A
+ * real CORS request first, with a cache-busting query: an answer of any status
+ * proves it, and unlike `no-cors` it cannot be waved off by a blocker that only
+ * lets plain requests through. Where the exchange's CORS refuses the page, that
+ * fails exactly like a dead network, so a failure falls back to `no-cors`,
+ * which resolves whenever the network reaches the host. Uses the unwrapped
+ * fetch, so a failure is never quietly answered by the server's proxy.
+ */
+export async function probeDirectReach(origin: string, timeoutMs = HTTP_PROBE_TIMEOUT_MS): Promise<boolean> {
+  const fetchFn = rawFetch ?? globalThis.fetch;
+  if (typeof fetchFn !== 'function') return false;
+  const startedAt = Date.now();
+  const target = `${origin.endsWith('/') ? origin : `${origin}/`}?_=${startedAt}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetchFn.call(globalThis, target, { mode: 'cors', cache: 'no-store', credentials: 'omit', signal: controller.signal });
+    try {
+      void res?.body?.cancel?.()?.catch?.(() => {});
+    } catch {
+      // ignore
+    }
+    return true;
+  } catch {
+    // CORS refused, or nothing answered: the plain request tells which.
+  } finally {
+    clearTimeout(timer);
+  }
+  const left = timeoutMs - (Date.now() - startedAt);
+  if (left <= 0) return false;
+  return probeDirectHttp(origin, left);
 }
 
 function hostnameOf(host: string): string | null {
@@ -554,59 +561,10 @@ export function installNetProxy(originOverride?: string): (() => void) | null {
 
       const fallbackReq = input instanceof Request ? input.clone() : undefined;
 
-      // Replayable request on a host where the proxy is clearly faster: try proxy first, fall back to direct once.
-      if (!httpTrialHosts.has(host) && shouldPreferProxyByLatency(host)) {
-        const proxyStart = Date.now();
-        const probe = new AbortController();
-        const timer = setTimeout(() => probe.abort(), DIRECT_FETCH_MS);
-        const signal = combinedSignal(callerSignal, probe);
-
-        const fallbackDirect = (): Promise<Response> => {
-          const directStart = Date.now();
-          return origFetch.call(this, fallbackReq ?? input, init).then(
-            (res) => {
-              recordDirectSuccess(host);
-              httpRoutes.set(host, 'direct');
-              recordHttpLatency(host, 'direct', Math.max(0, Date.now() - directStart));
-              return res;
-            },
-            (err) => {
-              if (!callerSignal?.aborted && err instanceof TypeError) {
-                recordDirectFailure(host);
-              }
-              throw err;
-            },
-          );
-        };
-
-        return callProxy(undefined, { ...init, signal }, false).then(
-          (res) => {
-            clearTimeout(timer);
-            if (res.status === 502 || res.status === 504) {
-              try {
-                void res.body?.cancel?.()?.catch?.(() => {});
-              } catch {
-                // ignore
-              }
-              return fallbackDirect();
-            }
-            recordHttpLatency(host, 'server', Math.max(0, Date.now() - proxyStart));
-            return res;
-          },
-          (err) => {
-            clearTimeout(timer);
-            if (callerSignal?.aborted) throw err;
-            if (err instanceof TypeError || probe.signal.aborted) {
-              return fallbackDirect();
-            }
-            throw err;
-          },
-        );
-      }
-
+      // Direct first, whatever an earlier page left behind: a hint only shortens the wait.
       const directStart = Date.now();
       const probe = new AbortController();
-      const timer = setTimeout(() => probe.abort(), DIRECT_FETCH_MS);
+      const timer = setTimeout(() => probe.abort(), isHinted(host) ? DIRECT_FETCH_HINT_MS : DIRECT_FETCH_MS);
       const signal = combinedSignal(callerSignal, probe);
 
       return origFetch
@@ -713,7 +671,6 @@ export function installNetProxy(originOverride?: string): (() => void) | null {
     });
   }
 
-  let hiddenAt: number | null = null;
   const g = globalThis as {
     window?: {
       addEventListener?: (type: string, listener: () => void) => void;
@@ -732,14 +689,10 @@ export function installNetProxy(originOverride?: string): (() => void) | null {
   };
   const onVisibilityChange = (): void => {
     const state = g.document?.visibilityState;
-    if (state === 'hidden') {
-      hiddenAt = Date.now();
-    } else if (state === 'visible') {
-      if (hiddenAt !== null && Date.now() - hiddenAt > HIDDEN_RESET_MS) {
-        clearLayerBlocks();
-        resetChannel?.postMessage('reset');
-      }
-      hiddenAt = null;
+    if (state === 'visible') {
+      // Back in view: whatever failed before may work now, so every host gets a direct try again.
+      clearLayerBlocks();
+      resetChannel?.postMessage('reset');
     }
   };
 
@@ -747,7 +700,6 @@ export function installNetProxy(originOverride?: string): (() => void) | null {
     g.window.addEventListener('online', onOnline);
   }
   if (g.document && typeof g.document.addEventListener === 'function') {
-    if (g.document.visibilityState === 'hidden') hiddenAt = Date.now();
     g.document.addEventListener('visibilitychange', onVisibilityChange);
   }
 

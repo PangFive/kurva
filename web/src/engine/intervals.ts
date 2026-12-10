@@ -24,7 +24,7 @@ INTERVALS['idx'] = { '1m': '1', '5m': '5', '15m': '15', '30m': '30', '1h': '60',
 
 /** What the newer exchanges lack, or start somewhere other than on the chart's boundaries (their names are in venue-pack). */
 const LONG = ['6h', '12h', '1d', '1w', '1M'];
-const LACKS: Record<string, string[]> = { gate: ['1M'], htx: ['2h', ...LONG], bitfinex: ['2h'], deribit: ['4h', ...LONG], coinbase: ['30m', '2h', '4h', '12h', '1w', '1M'], bitstamp: ['1w', '1M'], 'bingx-spot': ['6h', '12h', '1d', '1w', '1M'] };
+const LACKS: Record<string, string[]> = { gate: ['1M'], htx: ['2h', ...LONG], bitfinex: ['2h'], deribit: ['4h', ...LONG], coinbase: ['30m', '2h', '4h', '12h', '1w', '1M'], bitstamp: ['1w', '1M'], 'bingx-spot': ['6h', '12h', '1d', '1w', '1M'], bitunix: ['2h'], upbit: ['2h', '6h', '12h', '1w', '1M'], bithumb: ['2h', '6h', '12h', '1w', '1M'], 'kucoin-spot': ['1w', '1M'], 'kucoin-perp': ['6h', '1w', '1M'], cryptocom: ['6h', '1w', '1M'], hashkey: ['1w', '1M'], mexc: ['2h', '6h', '12h', '1w', '1M'], woofi: ['2h', '6h', '12h', '1w', '1M'], nado: ['30m', '6h', '12h', '1w', '1M'], poloniex: ['1w', '1M'] };
 
 /** Shorter lengths a missing one is folded from, best first; each divides it on UTC boundaries. */
 const DAY = ['4h', '2h', '1h'];

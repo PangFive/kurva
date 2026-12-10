@@ -11,6 +11,11 @@ import { block, isBlocked, reached } from '../engine/reach';
 import type { BookMsg, PrintMsg, SocketState } from '../engine/streams';
 import { parseMarket, type Venue } from './markets';
 import { nativeOf } from './native';
+import type { ContractSize } from '../venues/kit';
+import * as kucoin from '../venues/kucoin/contracts';
+import * as mexc from '../venues/mexc/contracts';
+import * as hashkey from '../venues/hashkey/contracts';
+import * as poloniex from '../venues/poloniex/contracts';
 
 const hub = new OrderFlowHub();
 
@@ -388,7 +393,10 @@ async function rest(url: string): Promise<unknown> {
  * to read the answer. HTX's list of contracts answers no browser, but a bar says
  * both its contracts and its coins, and this month's has traded if any has.
  */
-const CONTRACT: Partial<Record<Venue, { url(native: string): string; coins(body: never): unknown }>> = {
+/** An exchange module's contract size (venues/<exchange>/contracts) as this table takes it. */
+const fromKit = (size: ContractSize) => ({ url: size.url, coins: (body: never, native: string) => size.read(body, native) });
+
+const CONTRACT: Partial<Record<Venue, { url(native: string): string; coins(body: never, native: string): unknown }>> = {
   'okx-perp': {
     url: (native) => `https://www.okx.com/api/v5/public/instruments?instType=SWAP&instId=${encodeURIComponent(native)}`,
     coins: (body: { data?: { ctVal?: string }[] }) => body.data?.[0]?.ctVal,
@@ -408,10 +416,14 @@ const CONTRACT: Partial<Record<Venue, { url(native: string): string; coins(body:
       return bar && bar.vol > 0 ? (bar.amount / bar.vol).toPrecision(6) : undefined;
     },
   },
+  'kucoin-perp': fromKit(kucoin.contractSize),
+  'mexc-perp': fromKit(mexc.contractSize),
+  'hashkey-perp': fromKit(hashkey.contractSize),
+  'poloniex-perp': fromKit(poloniex.contractSize),
 };
 
 /** The coins in one contract, as an exchange's answer says: 1 if it does not. */
-export const coinsPerContract = (venue: Venue, body: unknown): number => Number(CONTRACT[venue]?.coins(body as never)) || 1;
+export const coinsPerContract = (venue: Venue, body: unknown, native = ''): number => Number(CONTRACT[venue]?.coins(body as never, native)) || 1;
 
 const contracts = new Map<string, Promise<number>>();
 function contractSize(venue: Venue, native: string): Promise<number> {
@@ -421,7 +433,7 @@ function contractSize(venue: Venue, native: string): Promise<number> {
   let size = contracts.get(key);
   if (!size) {
     size = rest(contract.url(native))
-      .then((body) => coinsPerContract(venue, body))
+      .then((body) => coinsPerContract(venue, body, native))
       .catch(() => {
         contracts.delete(key);
         return 1;
