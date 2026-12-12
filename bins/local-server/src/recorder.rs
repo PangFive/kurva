@@ -206,14 +206,21 @@ fn day_files(root: &Path) -> Vec<(PathBuf, i64, u64)> {
     let mut out = Vec::new();
     let Ok(kinds) = std::fs::read_dir(root) else { return out };
     for kind in kinds.flatten() {
-        let Ok(files) = std::fs::read_dir(kind.path()) else { continue };
-        for file in files.flatten() {
-            let path = file.path();
-            let Some(name) = path.file_name().and_then(|s| s.to_str()) else { continue };
-            let Some(day) = name.strip_suffix(".tdc.gz").and_then(parse_day) else { continue };
-            let size = file.metadata().map(|m| m.len()).unwrap_or(0);
-            out.push((path, day, size));
-        }
+        out.extend(kind_files(&kind.path()));
+    }
+    out
+}
+
+/// Every `.tdc.gz` in one kind's folder, with its day and size.
+fn kind_files(dir: &Path) -> Vec<(PathBuf, i64, u64)> {
+    let mut out = Vec::new();
+    let Ok(files) = std::fs::read_dir(dir) else { return out };
+    for file in files.flatten() {
+        let path = file.path();
+        let Some(name) = path.file_name().and_then(|s| s.to_str()) else { continue };
+        let Some(day) = name.strip_suffix(".tdc.gz").and_then(parse_day) else { continue };
+        let size = file.metadata().map(|m| m.len()).unwrap_or(0);
+        out.push((path, day, size));
     }
     out
 }
@@ -394,7 +401,7 @@ impl Recorder {
         let pair_dir = self.root().join(format!("{venue}/{symbol}"));
         for kind in [Kind::Book, Kind::Trades, Kind::Orders] {
             let dir = pair_dir.join(kind.name());
-            let files = day_files(&dir);
+            let files = kind_files(&dir);
             if files.is_empty() {
                 continue;
             }
@@ -661,6 +668,27 @@ mod tests {
         assert_eq!(recorder.bytes_over(&pair, Retention::OneWeek, today), 0);
         assert_eq!(recorder.bytes_over(&pair, Retention::OneDay, today), 7);
         assert_eq!(recorder.pair_usage(&pair).0, 107);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn index_lists_the_days_and_bytes_of_each_kind_on_disk() {
+        let dir = tmp("index");
+        let recorder = Recorder::load(&dir, u64::MAX);
+        let pair = pair(&[RecordKind::Trades, RecordKind::Book]);
+        let today = utc_day(now_ms());
+        for (kind, size) in [("trades", 100), ("book", 7)] {
+            let folder = recorder.pair_dir(&pair).join(kind);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(format!("{}.tdc.gz", day_name(today))), vec![0u8; size]).unwrap();
+        }
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let index = rt.block_on(recorder.index(&pair.venue, "btcusdt"));
+        assert_eq!(index["symbol"], "BTCUSDT");
+        assert_eq!(index["kinds"]["trades"]["bytes"], 100);
+        assert_eq!(index["kinds"]["trades"]["days"][0], day_name(today));
+        assert_eq!(index["kinds"]["book"]["bytes"], 7);
+        assert!(index["kinds"].get("orders").is_none(), "nothing is recorded for orders");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

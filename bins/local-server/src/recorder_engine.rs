@@ -32,6 +32,10 @@ const BOOK_SAMPLE: Duration = Duration::from_secs(2);
 const FLUSH_EVERY: Duration = Duration::from_secs(120);
 /// Longest wait between two attempts at one stream.
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
+/// Bybit close a socket the client has not spoken on for twenty seconds; the
+/// socket library answers their ping frame, this is the JSON one they also want.
+const PING_EVERY: Duration = Duration::from_secs(15);
+const PING: &str = "{\"op\":\"ping\"}";
 /// Orders the aggregator remembers before joined ones are dropped; more than a
 /// day of bubbles on any market.
 const KEEP_ORDERS: usize = 50_000;
@@ -301,9 +305,16 @@ async fn trade_once(pair: &PairConfig, doh: &Doh, folder: &Path, last: &AtomicI6
     let mut day = TradeDay::new(utc_day(now_ms()), floor);
     let mut flush = tokio::time::interval(FLUSH_EVERY);
     flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut ping = tokio::time::interval(PING_EVERY);
+    ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
             _ = flush.tick() => day.flush(folder, last, want_trades, want_orders),
+            _ = ping.tick(), if is_bybit(&pair.venue) => {
+                if socket.send(Message::text(PING)).await.is_err() {
+                    return Err("the ping failed".to_string());
+                }
+            }
             frame = socket.next() => {
                 let Some(frame) = frame else { return Err("the stream closed".to_string()) };
                 let Ok(frame) = frame else { return Err("the stream broke".to_string()) };
@@ -380,7 +391,7 @@ async fn book_once(pair: &PairConfig, venue: &str, doh: &Doh, folder: &Path, las
     let symbol = pair.symbol.to_uppercase();
     let (exchange, perp) = stream_of(venue).ok_or_else(|| format!("no book stream for {venue}"))?;
     let lower = symbol.to_lowercase();
-    let depth = if perp { "500" } else { "200" };
+    let depth = "200";
     let subscribe = || Some(format!("{{\"op\":\"subscribe\",\"args\":[\"orderbook.{depth}.{symbol}\"]}}"));
     let (url, subscribe) = match (exchange, perp) {
         ("binance", true) => (format!("wss://fstream.binance.com/stream?streams={lower}@depth20@100ms"), None),
@@ -399,12 +410,19 @@ async fn book_once(pair: &PairConfig, venue: &str, doh: &Doh, folder: &Path, las
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut flush = tokio::time::interval(FLUSH_EVERY);
     flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut ping = tokio::time::interval(PING_EVERY);
+    ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut book_now = Snapshot::default();
     loop {
         tokio::select! {
             _ = flush.tick() => {
                 if let Some(day) = day.as_mut() {
                     day.flush(folder, last);
+                }
+            }
+            _ = ping.tick(), if is_bybit(venue) => {
+                if socket.send(Message::text(PING)).await.is_err() {
+                    return Err("the ping failed".to_string());
                 }
             }
             _ = tick.tick() => {
