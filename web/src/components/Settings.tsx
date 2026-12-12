@@ -1265,6 +1265,7 @@ const ACCOUNT_SECTIONS: { id: string; label: string; icon: IconName }[] = [
   { id: 'telegram', label: 'Telegram', icon: 'send' },
   { id: 'trading', label: 'Trading accounts', icon: 'layers' },
   { id: 'layouts', label: 'Layouts', icon: 'layout' },
+  { id: 'admin', label: 'Admin', icon: 'disk' },
   { id: 'advanced', label: 'Advanced', icon: 'command' },
 ];
 /** The section open last, for the next time Settings opens. */
@@ -1272,6 +1273,8 @@ const section = settingsSection;
 const setSection = setSettingsSection;
 /** The trading accounts, loaded with the order system the first time they are opened. */
 const TradingSettings = lazy(() => import('../trade/TradingSettings'));
+/** The recorder's dashboard, loaded the first time Admin is opened. */
+const AdminSection = lazy(() => import('./Admin').then((m) => ({ default: m.AdminSection })));
 /** Trading accounts are for those signed in with Telegram; a local build, with no bot to sign in through, opens them as is. */
 const tradingOpen = () => import.meta.env.DEV || !!session();
 
@@ -1386,6 +1389,7 @@ export function Settings(props: { onClose(): void }) {
               </Show>
             </Show>
             <Show when={section() === 'layouts'}><LayoutsSection /></Show>
+            <Show when={section() === 'admin'}><AdminSection /></Show>
             <Show when={section() === 'advanced'}><AdvancedSection onClose={props.onClose} /></Show>
           </div>
           <footer>

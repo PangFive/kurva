@@ -210,10 +210,23 @@ pub fn data_path_allowed(path: &str) -> bool {
     let part = |s: &str| !s.is_empty() && !s.starts_with('.') && !s.contains("..") && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
     let parts: Vec<&str> = rest.split('/').collect();
     match parts[..] {
+        // `rec/<venue>/<SYMBOL>/index.json`: what the recorder holds for a pair
+        // (`docs/recorder-api.md`).
+        ["rec", venue, symbol, "index.json"] => part(venue) && part(symbol),
+        ["rec", venue, symbol, kind, file] => part(venue) && part(symbol) && matches!(kind, "book" | "trades" | "orders") && file.strip_suffix(".tdc.gz").is_some_and(day_part),
         [venue, symbol, "manifest.json"] => part(venue) && part(symbol),
         [venue, symbol, base, file] => part(venue) && part(symbol) && part(base) && file.strip_suffix(".tdc.gz").is_some_and(part),
         _ => false,
     }
+}
+
+/// A day file's name: exactly `YYYY-MM-DD`.
+fn day_part(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes.iter().enumerate().all(|(i, b)| if i == 4 || i == 7 { true } else { b.is_ascii_digit() })
 }
 
 #[cfg(test)]

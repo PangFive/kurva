@@ -1,3 +1,4 @@
+mod admin;
 mod catalog;
 mod feeds;
 mod dns;
@@ -6,6 +7,8 @@ mod guard;
 mod idx;
 mod liquidations;
 mod logos;
+mod recorder;
+mod recorder_engine;
 mod relay_cache;
 
 use std::collections::HashMap;
@@ -51,6 +54,12 @@ struct Cli {
     data_dir: PathBuf,
     #[arg(long, env = "MUARA_WEB_DIR", default_value = "./web/dist")]
     web_dir: PathBuf,
+    /// The password Settings → Admin signs in with; empty turns the admin off.
+    #[arg(long, env = "MUARA_ADMIN_PASSWORD", default_value = "")]
+    admin_password: String,
+    /// Bytes of recordings allowed before recording pauses.
+    #[arg(long, env = "MUARA_RECORD_MAX_BYTES", default_value_t = 67_108_864)]
+    record_max_bytes: u64,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -119,6 +128,8 @@ struct AppState {
     feeds: Arc<FeedClient>,
     idx: Arc<idx::IdxFeed>,
     relay: Arc<Relay>,
+    admin: Arc<admin::Admin>,
+    recorder: Arc<recorder::Recorder>,
     store_path: PathBuf,
     store: Arc<Mutex<StoreData>>,
 }
@@ -205,6 +216,17 @@ async fn main() -> anyhow::Result<()> {
     };
     let store = Arc::new(Mutex::new(initial_store));
 
+    let recorder = recorder::Recorder::load(&cli.data_dir, cli.record_max_bytes);
+    recorder.set_doh(Arc::clone(&doh));
+    recorder.keep_pruning();
+    let admin = admin::Admin::new(Some(cli.admin_password.clone()));
+    let config = recorder.config().await;
+    if config.pairs.iter().any(|p| !p.kinds.is_empty()) {
+        if let Err(why) = recorder.save(config).await {
+            tracing::warn!(why = %why, "the saved recording config was refused");
+        }
+    }
+
     let state = AppState {
         doh,
         http,
@@ -216,6 +238,8 @@ async fn main() -> anyhow::Result<()> {
         feeds,
         idx,
         relay,
+        admin,
+        recorder,
         store_path,
         store,
     };
@@ -283,6 +307,12 @@ async fn main() -> anyhow::Result<()> {
         .route("/idx/quote", get(idx::quote))
         .route("/relay/rest", get(relay_rest).post(relay_rest_post))
         .route("/relay/ws", get(relay_ws))
+        .route("/admin/session", get(admin::session))
+        .route("/admin/login", post(admin::login))
+        .route("/admin/logout", post(admin::logout))
+        .route("/admin/recorder", get(admin::recorder).put(admin::save))
+        .route("/admin/recorder/preview", post(admin::preview))
+        .route("/admin/recorder/prune", post(admin::prune))
         .with_state(state.clone());
 
     let data = data_router(&cli.data_dir);
@@ -297,6 +327,7 @@ async fn main() -> anyhow::Result<()> {
     let app = Router::new()
         .route("/proxy/http", axum::routing::any(proxy_http))
         .route("/proxy/ws", get(proxy_ws))
+        .route("/data/rec/{venue}/{symbol}/index.json", get(admin::index))
         .nest("/api", api)
         .nest("/data", data)
         .fallback_service(static_web)

@@ -1,0 +1,10 @@
+/* Settings → Admin: the recorder's pairs (`Admin.tsx`). */
+.adm-pair { gap: 8px; }
+
+.adm-head { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+.adm-head .adm-sym { font-size: .875rem; font-weight: 600; color: var(--text); }
+.adm-head .adm-state { font-size: .6875rem; white-space: nowrap; }
+.adm-head > button { padding: 0 4px; line-height: 1; }
+
+.adm-kinds { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.adm-kinds .set-check { font-size: .8125rem; color: var(--muted); }

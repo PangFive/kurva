@@ -35,6 +35,12 @@ pub enum CodecError {
     NotAscending(i64),
     Misaligned(i64),
     MixedIntervals,
+    /// Fewer bytes than the header (`recfile`) needs.
+    Short(usize),
+    /// A `recfile` of another version.
+    BadVersion(u8),
+    /// A `recfile` of no known kind.
+    BadKind(u8),
 }
 
 impl std::fmt::Display for CodecError {
@@ -48,6 +54,9 @@ impl std::fmt::Display for CodecError {
             Self::NotAscending(t) => write!(f, "open times are not ascending at {t}"),
             Self::Misaligned(t) => write!(f, "open time {t} is not on an interval boundary"),
             Self::MixedIntervals => write!(f, "cannot merge partitions of different intervals"),
+            Self::Short(n) => write!(f, "a recorded file needs {n} header bytes"),
+            Self::BadVersion(v) => write!(f, "recorded file version {v} is unknown"),
+            Self::BadKind(k) => write!(f, "recorded file kind {k} is unknown"),
         }
     }
 }

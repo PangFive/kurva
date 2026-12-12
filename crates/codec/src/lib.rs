@@ -16,6 +16,7 @@ pub mod minutes;
 pub mod orders;
 pub mod partition;
 pub mod period;
+pub mod recfile;
 pub mod varint;
 
 pub use partition::{summarize, CodecError, RawCandle, Summary, TickCandles};
