@@ -11,7 +11,7 @@ import { decode_partition } from '../wasm/pkg/muara_wasm.js';
 import { parseMarket, type MarketRef, type Venue } from '../lib/markets';
 import { nativeOf } from '../lib/native';
 import { INTERVALS, lacksUtc, marketInterval } from './intervals';
-import { block, isBlocked, reached } from './reach';
+import { isBlocked, noteRestFailure, noteRestSuccess, restKey } from './reach';
 import { isBinance, quietUntil, throttled, throttledError } from '../lib/binance-quiet';
 
 export interface Cols {
@@ -190,7 +190,7 @@ async function fetchExchange(url: string): Promise<Response> {
     nextAt.set(host, at + spacing);
     if (at > now) await sleep(at - now);
   }
-  if (!RELAYED.has(host) && !isBlocked(host)) {
+  if (!RELAYED.has(host) && !isBlocked(restKey(host))) {
     const abort = new AbortController();
     const started = Date.now();
     const timer = setTimeout(() => abort.abort(), ANSWER_MS);
@@ -199,14 +199,14 @@ async function fetchExchange(url: string): Promise<Response> {
       clearTimeout(timer);
       // Begun: the body has what is left of the whole answer's time.
       setTimeout(() => abort.abort(), WHOLE_MS - (Date.now() - started));
-      if (!res.url.includes('/proxy/http')) reached(host);
+      if (!res.url.includes('/proxy/http')) noteRestSuccess(host);
       return res;
     } catch (e) {
       clearTimeout(timer);
       // A TypeError is the network refusing, an abort the network saying
       // nothing; neither is the exchange answering.
       if (!(e instanceof TypeError) && !(e instanceof DOMException && e.name === 'AbortError')) throw e;
-      block(host);
+      noteRestFailure(host);
     }
   }
   const abort = new AbortController();

@@ -1258,14 +1258,15 @@ const CHART_SECTIONS: { id: string; label: string; icon: IconName; keywords: str
   { id: 'axes', label: 'Axes', icon: 'settings', keywords: 'axis line border last price label high low countdown time zone' },
   { id: 'crosshair', label: 'Crosshair', icon: 'search', keywords: 'line style dashed dotted solid color axis labels day of week' },
   { id: 'legend', label: 'Legend', icon: 'list', keywords: 'symbol interval exchange ohlc change indicators pair tag values background' },
+  { id: 'sounds', label: 'Sounds', icon: 'indicators', keywords: 'sound audio alert liquidation tape order volume mute beep chime preview' },
   { id: 'data', label: 'Data & cache', icon: 'command', keywords: 'sync resync rebuild memory cache heatmap storage footprints reset' },
+  { id: 'admin', label: 'Admin', icon: 'disk', keywords: 'admin recorder record recording server password pairs pair retention keep prune order book trades bubbles' },
 ];
 const ACCOUNT_SECTIONS: { id: string; label: string; icon: IconName }[] = [
   { id: 'account', label: 'Account', icon: 'user' },
   { id: 'telegram', label: 'Telegram', icon: 'send' },
   { id: 'trading', label: 'Trading accounts', icon: 'layers' },
   { id: 'layouts', label: 'Layouts', icon: 'layout' },
-  { id: 'admin', label: 'Admin', icon: 'disk' },
   { id: 'advanced', label: 'Advanced', icon: 'command' },
 ];
 /** The section open last, for the next time Settings opens. */
@@ -1273,6 +1274,8 @@ const section = settingsSection;
 const setSection = setSettingsSection;
 /** The trading accounts, loaded with the order system the first time they are opened. */
 const TradingSettings = lazy(() => import('../trade/TradingSettings'));
+/** The sound choices, loaded with the synth the first time Sounds is opened. */
+const SoundsSection = lazy(() => import('./SoundSettings').then((m) => ({ default: m.SoundsSection })));
 /** The recorder's dashboard, loaded the first time Admin is opened. */
 const AdminSection = lazy(() => import('./Admin').then((m) => ({ default: m.AdminSection })));
 /** Trading accounts are for those signed in with Telegram; a local build, with no bot to sign in through, opens them as is. */
@@ -1339,6 +1342,10 @@ export function Settings(props: { onClose(): void }) {
                       </button>
                     )}
                   </For>
+                  <button onClick={() => setSection('admin')}>
+                    <Icon name="disk" size={14} />
+                    <span>{tl('Admin')}</span>
+                  </button>
                 </>
               }
             >
@@ -1380,6 +1387,7 @@ export function Settings(props: { onClose(): void }) {
             <Show when={section() === 'axes'}><AxesSection /></Show>
             <Show when={section() === 'crosshair'}><CrosshairSection /></Show>
             <Show when={section() === 'legend'}><LegendSection /></Show>
+            <Show when={section() === 'sounds'}><SoundsSection /></Show>
             <Show when={section() === 'data'}><DataSection onClose={props.onClose} /></Show>
             <Show when={section() === 'account'}><AccountSection /></Show>
             <Show when={section() === 'telegram'}><TelegramSection /></Show>
@@ -1393,7 +1401,7 @@ export function Settings(props: { onClose(): void }) {
             <Show when={section() === 'advanced'}><AdvancedSection onClose={props.onClose} /></Show>
           </div>
           <footer>
-            <Show when={!isAccountMode()}>
+            <Show when={!isAccountMode() && section() !== 'admin' && section() !== 'sounds'}>
               <button class="isd-restore" onClick={resetAllChartSettings}>
                 {tl('Reset all')}
               </button>

@@ -18,6 +18,7 @@
 use crate::color::Color;
 use crate::footprint::{self, Bar, Config, Unit};
 use crate::paint::{Align, Baseline, Frame, Rect};
+use muara_core::value_area::{poc_centered, value_area};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -53,7 +54,7 @@ pub struct Analysis {
     /// Bought and sold, in the unit shown.
     pub volume: f64,
     pub delta: f64,
-    /// The busiest row, the lowest where two tie.
+    /// The busiest row; of several, the one nearest the middle (`poc_centered`).
     pub poc: usize,
     /// The value area's lowest and highest rows.
     pub va: (usize, usize),
@@ -102,31 +103,11 @@ pub fn analyse(bar: &Bar, step: f64, cfg: &Config) -> Option<Analysis> {
     let bought: f64 = rows.iter().map(|r| r.buy).sum();
     let coins: f64 = merged.iter().map(|r| r[1] + r[2]).sum();
     let trades: f64 = rows.iter().map(|r| r.count).sum();
-    let total = |t: usize| rows[t].buy + rows[t].sell;
-    // The first row busier than every one before it.
-    let mut poc = 0;
-    let mut most = 0.0;
-    for t in 0..l {
-        if total(t) > most {
-            most = total(t);
-            poc = t;
-        }
-    }
-    // The value area, grown a row at a time from the point of control, upwards where the two sides tie.
+    // The point of control and value area by the rule every profile shares.
+    let totals: Vec<f64> = rows.iter().map(|r| r.buy + r.sell).collect();
+    let poc = poc_centered(&totals);
     let share = if cfg.va_pct > 0.0 && cfg.va_pct <= 100.0 { cfg.va_pct / 100.0 } else { 0.7 };
-    let (mut lo, mut hi) = (poc, poc);
-    let mut held = total(poc);
-    while held < volume * share && (lo > 0 || hi + 1 < l) {
-        let below = if lo > 0 { total(lo - 1) } else { -1.0 };
-        let above = if hi + 1 < l { total(hi + 1) } else { -1.0 };
-        if above >= below {
-            hi += 1;
-            held += total(hi);
-        } else {
-            lo -= 1;
-            held += total(lo);
-        }
-    }
+    let (lo, hi) = value_area(&totals, poc, share);
     let average = if trades > 0.0 { coins / trades } else { 0.0 };
     let k = cfg.imbalance_ratio;
     let mut flags = vec![0u8; l];

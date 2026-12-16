@@ -168,6 +168,32 @@ fn end_x(v: &View<'_>, look: &Look, p: &Profiles, i: usize, key: usize, layouts:
     }
 }
 
+/// Small coverage note shown beside a session's side profile.
+fn coverage_note(vol: &muara_core::indicators::session_tpo::Volume, side: Side) -> Option<String> {
+    let cov = &vol.coverage;
+    match side {
+        Side::Off => None,
+        Side::Delta => {
+            if cov.estimated_source {
+                Some("\u{0394} est. (bars)".to_string())
+            } else if !cov.has_real_delta() {
+                Some("\u{0394} needs trade data".to_string())
+            } else {
+                Some(format!("\u{0394} {}/{} bars", cov.bars_covered, cov.bars_total))
+            }
+        }
+        Side::Volume => {
+            if cov.estimated_source {
+                Some("vol est. (bars)".to_string())
+            } else if cov.estimated_pct() >= 0.5 {
+                Some(format!("vol: {}% est.", cov.estimated_pct().round() as u32))
+            } else {
+                None
+            }
+        }
+    }
+}
+
 pub fn paint(f: &mut Frame, v: &View<'_>, p: &Profiles, look: &Look, pal: &Palette) {
     let plot = v.plot;
     let fade = |c: Color| Color { a: (c.a as f32 * look.opacity.clamp(0.0, 1.0)).round() as u8, ..c };
@@ -235,6 +261,9 @@ pub fn paint(f: &mut Frame, v: &View<'_>, p: &Profiles, look: &Look, pal: &Palet
                     f.crisp_rect(l.x0 - w, top, w, h, fade(if inside { pal.side_value } else { pal.side_outside }));
                 }
                 Side::Delta => {
+                    if !(vol.coverage.has_real_delta() || vol.coverage.estimated_source) {
+                        continue;
+                    }
                     let delta = vol.buy[k] - vol.sell[k];
                     let scale = if p.max_delta > 0.0 { p.max_delta } else { vol.max_delta };
                     if !(scale > 0.0) {
@@ -253,6 +282,46 @@ pub fn paint(f: &mut Frame, v: &View<'_>, p: &Profiles, look: &Look, pal: &Palet
                     f.crisp_rect(l.x0 - w, top, w, h, fade(colour));
                 }
                 Side::Off => {}
+            }
+        }
+    }
+
+    // Coverage notes near each visible session's side profile.
+    let note_font = (v.font - 1.0).max(9.0);
+    let mut placed_notes: Vec<(f32, f32, f32)> = Vec::new();
+    for (s, l) in p.sessions.iter().zip(&layouts) {
+        let Some(l) = l else { continue };
+        if l.x0 + l.widest < plot.x || l.x0 - l.side > plot.right() || l.side <= 0.0 {
+            continue;
+        }
+        let Some(vol) = s.volume.as_ref() else { continue };
+        let Some(note) = coverage_note(vol, look.side) else { continue };
+        let bot_y = (v.y)(vol.r_min as f64 * p.row);
+        if l.x0.max(plot.x + 4.0) > plot.right() - 12.0 {
+            continue;
+        }
+        let ny = (bot_y + 3.0).min(plot.bottom() - note_font - 2.0).max(plot.y + 2.0);
+        // A note that would run past the panel's right edge slides left to end inside it.
+        let place = |text: &str| {
+            let nw = text.chars().count() as f32 * v.char_width;
+            let nx = l.x0.max(plot.x + 4.0).min((plot.right() - 4.0 - nw).max(plot.x + 4.0));
+            (nx, nw)
+        };
+        let overlaps = |nx: f32, ny: f32, nw: f32, placed: &[(f32, f32, f32)]| placed.iter().any(|&(px, py, pw)| (ny - py).abs() < note_font + 2.0 && nx < px + pw + 4.0 && px < nx + nw + 4.0);
+        let (nx, nw) = place(&note);
+        if !overlaps(nx, ny, nw, &placed_notes) {
+            placed_notes.push((nx, ny, nw));
+            f.text(nx, ny, note, fade(pal.value_line), Align::Left, Baseline::Top, note_font, None, Some(plot));
+        } else if look.side == Side::Delta && !vol.coverage.estimated_source && !vol.coverage.has_real_delta() {
+            // A session with no real delta at all still gets a short marker where its full note had no room:
+            // at its own start, on the line below the note in the way, else the line above.
+            let short = "\u{0394} \u{2014}";
+            let (sx, sw) = place(short);
+            let line = note_font + 3.0;
+            let spot = [ny, ny + line, ny - line].into_iter().find(|&y| y >= plot.y + 2.0 && y <= plot.bottom() - note_font - 2.0 && !overlaps(sx, y, sw, &placed_notes));
+            if let Some(sy) = spot {
+                placed_notes.push((sx, sy, sw));
+                f.text(sx, sy, short.to_string(), fade(pal.value_line), Align::Left, Baseline::Top, note_font, None, Some(plot));
             }
         }
     }
@@ -431,17 +500,59 @@ pub fn card_lines(v: &View<'_>, p: &Profiles, look: &Look, x: f32, price: f64) -
     if let Some(vol) = &s.volume {
         if r >= vol.r_min && r < vol.r_min + vol.total.len() as i64 {
             let k = (r - vol.r_min) as usize;
-            lines.push((format!("Volume {} \u{b7} Buy {} \u{b7} Sell {}", compact(vol.total[k]), compact(vol.buy[k]), compact(vol.sell[k])), false));
-            lines.push((format!("Delta {}", signed(vol.buy[k] - vol.sell[k])), false));
+            let cov = &vol.coverage;
+            if cov.estimated_source {
+                lines.push((format!("Volume {} (est.) \u{b7} Buy {} \u{b7} Sell {}", compact(vol.total[k]), compact(vol.buy[k]), compact(vol.sell[k])), false));
+                lines.push((format!("Delta {} (est.)", signed(vol.buy[k] - vol.sell[k])), false));
+            } else if cov.has_real_delta() {
+                let real_row = vol.buy[k] + vol.sell[k];
+                let est_row = (vol.total[k] - real_row).max(0.0);
+                if est_row > vol.total[k] * 1e-4 && vol.total[k] > 0.0 {
+                    let est_pct = (est_row / vol.total[k] * 100.0).round() as u32;
+                    lines.push((format!("Volume {} ({est_pct}% est.) \u{b7} Buy {} \u{b7} Sell {}", compact(vol.total[k]), compact(vol.buy[k]), compact(vol.sell[k])), false));
+                } else {
+                    lines.push((format!("Volume {} \u{b7} Buy {} \u{b7} Sell {}", compact(vol.total[k]), compact(vol.buy[k]), compact(vol.sell[k])), false));
+                }
+                if real_row > 0.0 {
+                    lines.push((format!("Delta {}", signed(vol.buy[k] - vol.sell[k])), false));
+                } else {
+                    lines.push(("Delta \u{2014} (needs trade data)".to_string(), false));
+                }
+            } else {
+                lines.push((format!("Volume {} (100% est.)", compact(vol.total[k])), false));
+                lines.push(("Delta \u{2014} (needs trade data)".to_string(), false));
+            }
         }
     }
     let day = muara_core::time::civil(s.start);
-    let source = s.volume.as_ref().map_or(String::new(), |vol| format!(" \u{b7} {}", if vol.from_footprint { "footprint" } else { "estimated from the bars" }));
+    let source = s.volume.as_ref().map_or(String::new(), |vol| {
+        let cov = &vol.coverage;
+        if cov.estimated_source {
+            " \u{b7} estimated from bars".to_string()
+        } else if !cov.has_real_delta() {
+            format!(" \u{b7} \u{0394} 0/{} bars \u{b7} vol {}% est.", cov.bars_total, cov.estimated_pct().round() as u32)
+        } else if cov.estimated_pct() >= 0.5 {
+            format!(" \u{b7} \u{0394} {}/{} bars \u{b7} vol {}% est.", cov.bars_covered, cov.bars_total, cov.estimated_pct().round() as u32)
+        } else {
+            format!(" \u{b7} \u{0394} {}/{} bars \u{b7} trade data", cov.bars_covered, cov.bars_total)
+        }
+    });
     lines.push((format!("Session {} {} {}{}{}", day.day, MONTHS[day.month0.min(11) as usize], day.year, if s.developing { " (forming)" } else { "" }, source), true));
     lines.push((format!("TPOC {} \u{b7} VA {} \u{2013} {}", fmt(s.tpoc), fmt(s.tval), fmt(s.tvah)), false));
     if let Some(vol) = &s.volume {
         lines.push((format!("VPOC {} \u{b7} VA {} \u{2013} {}", fmt(vol.poc_price), fmt(vol.val), fmt(vol.vah)), false));
-        lines.push((format!("Volume {} \u{b7} Delta {}", compact(vol.sum_buy + vol.sum_sell), signed(vol.sum_buy - vol.sum_sell)), false));
+        let cov = &vol.coverage;
+        if cov.estimated_source {
+            lines.push((format!("Volume {} (est.) \u{b7} Delta {} (est.)", compact(vol.sum_total), signed(vol.sum_buy - vol.sum_sell)), false));
+        } else if cov.has_real_delta() {
+            if cov.estimated_pct() >= 0.5 {
+                lines.push((format!("Volume {} ({}% est.) \u{b7} Delta {}", compact(vol.sum_total), cov.estimated_pct().round() as u32, signed(vol.sum_buy - vol.sum_sell)), false));
+            } else {
+                lines.push((format!("Volume {} \u{b7} Delta {}", compact(vol.sum_total), signed(vol.sum_buy - vol.sum_sell)), false));
+            }
+        } else {
+            lines.push((format!("Volume {} (100% est.) \u{b7} Delta \u{2014}", compact(vol.sum_total)), false));
+        }
     }
     Some(lines)
 }
@@ -495,10 +606,9 @@ mod tests {
     }
 
     /// Paint two days of hourly bars, a bar every 10 pixels and a price a pixel.
-    fn painted(look: &Look) -> (Frame, Profiles) {
+    fn painted_with(look: &Look, options: Options, flow: &[muara_core::indicators::session_tpo::Flow<'_>]) -> (Frame, Profiles) {
         let candles = bars(2);
-        let options = Options { row_ticks: 5.0, ..Options::default() };
-        let profiles = build(&candles, HOUR, 1.0, &[], &options).unwrap();
+        let profiles = build(&candles, HOUR, 1.0, flow, &options).unwrap();
         let mut f = Frame::default();
         f.begin(600.0, 400.0, 1.0, Color::hex(0x0e0e10));
         let base = 20_000 * DAY;
@@ -510,13 +620,20 @@ mod tests {
         (f, profiles)
     }
 
+    fn painted(look: &Look) -> (Frame, Profiles) {
+        painted_with(look, Options { row_ticks: 5.0, ..Options::default() }, &[])
+    }
+
     fn uses(f: &Frame, c: Color) -> bool {
         f.colors.chunks(4).any(|v| v[0] == c.r && v[1] == c.g && v[2] == c.b)
     }
 
     #[test]
     fn the_blocks_take_the_value_area_and_point_of_control_colours_and_the_lines_are_named() {
-        let (f, p) = painted(&look());
+        let candles = bars(2);
+        let levels = [(105.0, 9.0, 1.0)];
+        let flow: Vec<_> = candles.iter().map(|c| muara_core::indicators::session_tpo::Flow { time: c.open_time, levels: &levels }).collect();
+        let (f, p) = painted_with(&look(), Options { row_ticks: 5.0, ..Options::default() }, &flow);
         let pal = Palette::themed(true);
         for c in [pal.tpo_poc, pal.tpo_value, pal.delta_up] {
             assert!(uses(&f, c), "{c:?} is drawn");
@@ -525,7 +642,40 @@ mod tests {
         assert!(names.iter().any(|t| *t == "TPOC"), "{names:?}");
         assert!(names.iter().any(|t| t.starts_with("TPOC ")), "the forming session's carries its price: {names:?}");
         assert!(names.iter().any(|t| *t == "VPOC"), "{names:?}");
+        // Rows of ten coins hold the odd 8-volume bars whole but only 10 of the even 12-volume bars (83%, under 90%).
+        assert!(names.iter().any(|t| *t == "\u{0394} 12/24 bars"), "{names:?}");
         assert!(p.sessions.len() == 2);
+    }
+
+    #[test]
+    fn render_with_no_footprint_draws_no_delta_rects_and_shows_coverage_note() {
+        let (f, _) = painted(&look());
+        let pal = Palette::themed(true);
+        assert!(!uses(&f, pal.delta_up), "no positive delta rects without footprint");
+        assert!(!uses(&f, pal.delta_down), "no negative delta rects without footprint");
+        let names: Vec<&str> = f.texts.iter().map(|t| t.text.as_str()).collect();
+        assert!(names.iter().any(|t| *t == "\u{0394} needs trade data"), "coverage note present: {names:?}");
+    }
+
+    #[test]
+    fn render_with_partial_footprint_and_bars_source_labels_coverage_and_estimate() {
+        use muara_core::indicators::session_tpo::{Flow, Source};
+        let candles = bars(2);
+        let levels = [(105.0, 8.0, 2.0)];
+        let partial: Vec<_> = candles.iter().take(10).map(|c| Flow { time: c.open_time, levels: &levels }).collect();
+        let (f, _) = painted_with(&look(), Options { row_ticks: 5.0, ..Options::default() }, &partial);
+        let pal = Palette::themed(true);
+        assert!(uses(&f, pal.delta_up), "covered bars draw real delta");
+        let names: Vec<&str> = f.texts.iter().map(|t| t.text.as_str()).collect();
+        // Of the ten bars with rows, only the five 8-volume ones are held to 90% by ten coins; the 12-volume ones are at 83%.
+        assert!(names.iter().any(|t| *t == "\u{0394} 5/24 bars"), "{names:?}");
+        assert!(names.iter().any(|t| *t == "\u{0394} needs trade data"), "second session has zero coverage: {names:?}");
+
+        // Explicit Source::Bars draws estimated delta with an explicit est. label.
+        let (fb, _) = painted_with(&look(), Options { row_ticks: 5.0, source: Source::Bars, ..Options::default() }, &[]);
+        assert!(uses(&fb, pal.delta_up), "Source::Bars draws bar-estimated delta");
+        let bnames: Vec<&str> = fb.texts.iter().map(|t| t.text.as_str()).collect();
+        assert!(bnames.iter().any(|t| t.contains("est.")), "Source::Bars shows est. label: {bnames:?}");
     }
 
     #[test]
@@ -546,10 +696,14 @@ mod tests {
 
     #[test]
     fn labels_off_and_lines_off_leave_only_the_profiles() {
-        let (f, _) = painted(&Look { labels: false, ..look() });
+        let (f, _) = painted(&Look { labels: false, side: Side::Off, ..look() });
         assert!(f.texts.is_empty());
-        let (f, _) = painted(&Look { lines: false, side_lines: false, labels: true, ..look() });
+        let (f, _) = painted(&Look { lines: false, side_lines: false, labels: true, side: Side::Off, ..look() });
         assert!(f.texts.is_empty(), "there is nothing to label");
+        // With Side::Delta on and level labels off, no TPOC/VPOC labels appear, only the coverage note.
+        let (f, _) = painted(&Look { labels: false, ..look() });
+        assert!(f.texts.iter().all(|t| !t.text.contains("POC") && !t.text.contains("VA")), "{:?}", f.texts);
+        assert!(f.texts.iter().any(|t| t.text.contains("\u{0394}")));
     }
 
     #[test]
@@ -612,5 +766,107 @@ mod tests {
         assert!(f.texts.len() >= 5);
         assert!(f.texts.iter().all(|t| t.x >= 0.0 && t.x <= 600.0 && t.y >= 0.0 && t.y <= 400.0));
         assert_eq!((compact(1_234_567.0), compact(950.0), signed(-1500.0), signed(0.0)), ("1.23M".to_string(), "950".to_string(), "\u{2212}1.5K".to_string(), "0.000".to_string()));
+    }
+
+    /// Paint two days of hourly bars with no footprint in a plot `width` wide, `step` pixels a bar.
+    fn painted_in(width: f32, step: f32) -> Frame {
+        let candles = bars(2);
+        let profiles = build(&candles, HOUR, 1.0, &[], &Options { row_ticks: 5.0, ..Options::default() }).unwrap();
+        let mut f = Frame::default();
+        f.begin(width, 400.0, 1.0, Color::hex(0x0e0e10));
+        let base = 20_000 * DAY;
+        let x_of = move |t: i64| Some(20.0 + (t - base) as f32 / HOUR as f32 * step + step / 2.0);
+        let y = |p: f64| 300.0 - p as f32;
+        let format = |p: f64| format!("{p:.0}");
+        let view = View { plot: Rect { x: 0.0, y: 0.0, w: width, h: 400.0 }, bar_spacing: step, chart_ms: HOUR, x_of: &x_of, y: &y, font: 11.0, char_width: 6.0, format: &format, background: Color::hex(0x0e0e10) };
+        paint(&mut f, &view, &profiles, &look(), &Palette::themed(true));
+        f
+    }
+
+    #[test]
+    fn a_coverage_note_near_the_right_edge_slides_left_to_stay_in_the_panel() {
+        let f = painted_in(320.0, 10.0);
+        let notes: Vec<_> = f.texts.iter().filter(|t| t.text == "\u{0394} needs trade data").collect();
+        assert!(!notes.is_empty());
+        for t in notes {
+            let w = t.text.chars().count() as f32 * 6.0;
+            assert!(t.x + w <= 320.0, "the note at {} is {w} wide in a panel 320 wide", t.x);
+        }
+    }
+
+    #[test]
+    fn a_session_with_no_delta_keeps_a_short_marker_where_its_note_has_no_room() {
+        // A bar a pixel wide: the second day's note would sit over the first day's.
+        let f = painted_in(600.0, 1.0);
+        let names: Vec<&str> = f.texts.iter().map(|t| t.text.as_str()).collect();
+        assert!(names.iter().filter(|t| **t == "\u{0394} needs trade data").count() == 1, "{names:?}");
+        assert!(names.iter().any(|t| *t == "\u{0394} \u{2014}"), "the dropped note leaves a marker: {names:?}");
+    }
+
+    #[test]
+    fn hover_card_reports_estimated_volume_share_and_delta_coverage() {
+        use muara_core::indicators::session_tpo::Flow;
+        let candles = bars(2);
+        let levels = [(105.0, 6.0, 4.0)];
+        // Rows on the first 12 bars of day 0 (~50% volume covered); ten coins hold the 8-volume ones whole, the 12-volume ones at 83%, so 6 count.
+        let flow: Vec<_> = candles.iter().take(12).map(|c| Flow { time: c.open_time, levels: &levels }).collect();
+        let profiles = build(&candles, HOUR, 1.0, &flow, &Options { row_ticks: 5.0, ..Options::default() }).unwrap();
+        let base = 20_000 * DAY;
+        let x_of = move |t: i64| Some(20.0 + (t - base) as f32 / HOUR as f32 * 10.0 + 5.0);
+        let y = |p: f64| 300.0 - p as f32;
+        let format = |p: f64| format!("{p:.0}");
+        let view = View { plot: Rect { x: 0.0, y: 0.0, w: 600.0, h: 400.0 }, bar_spacing: 10.0, chart_ms: HOUR, x_of: &x_of, y: &y, font: 11.0, char_width: 6.0, format: &format, background: Color::hex(0x0e0e10) };
+        let first = &profiles.sessions[0];
+        let lines = card_lines(&view, &profiles, &look(), 26.0, first.tpoc).expect("card");
+        let text: Vec<&str> = lines.iter().map(|(t, _)| t.as_str()).collect();
+        assert!(text.iter().any(|t| t.contains("\u{0394} 6/24 bars") && t.contains("% est.")), "partial session card: {text:?}");
+        // Session 1 has zero coverage.
+        let second = &profiles.sessions[1];
+        let x1 = x_of(second.first).unwrap() + 1.0;
+        let lines1 = card_lines(&view, &profiles, &look(), x1, second.tpoc).expect("card1");
+        let text1: Vec<&str> = lines1.iter().map(|(t, _)| t.as_str()).collect();
+        assert!(text1.iter().any(|t| t.contains("needs trade data")), "uncovered session card: {text1:?}");
+        assert!(text1.iter().any(|t| t.contains("100% est.")), "uncovered volume marked 100% est.: {text1:?}");
+    }
+
+    /// Time of one live tick on 6,000 minute bars with VPVR, session TPO and CVD on:
+    /// `cargo test --release -p muara-render --lib a_live_tick_on_6000_bars -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "timing: run by hand with --release"]
+    fn a_live_tick_on_6000_bars_takes_under_a_frame() {
+        use crate::chart::Chart;
+        use muara_core::live::LiveBar;
+        use muara_core::ChartTimeframe;
+        const MIN: i64 = 60_000;
+        let base = 20_000 * DAY;
+        let candles: Vec<Candle> = (0..6_000_i64)
+            .map(|i| {
+                let p = 60_000.0 + (i as f64 / 90.0).sin() * 600.0 + (i % 7) as f64 * 3.0;
+                Candle { open_time: base + i * MIN, open: p, high: p + 40.0, low: p - 35.0, close: p + 10.0, volume: 40.0, quote_volume: None, taker_buy: Some(22.0) }
+            })
+            .collect();
+        let footprint: Vec<crate::footprint::Bar> = candles
+            .iter()
+            .map(|c| crate::footprint::Bar { time: c.open_time, levels: (0..40).map(|k| (((c.low / 5.0).floor() + k as f64 * 0.5) * 5.0, 0.55, 0.45)).collect(), step: 5.0, ..Default::default() })
+            .collect();
+        let mut c = Chart::new(ChartTimeframe::M1);
+        c.resize(1600.0, 900.0, 1.0);
+        c.set_candles(candles.clone());
+        c.set_footprint(footprint, 5.0, true);
+        c.set_studies("vpvr,sessiontpo,cvd");
+        let open = base + 6_000 * MIN;
+        let mut now = open;
+        c.render(now);
+        let ticks = 60;
+        let start = std::time::Instant::now();
+        for i in 0..ticks {
+            let close = 60_000.0 + (i % 11) as f64;
+            c.set_live(Some(LiveBar { open_time: open, open: 60_000.0, high: 60_050.0, low: 59_950.0, close, volume: 1.0 + i as f64, taker_buy: None, closed: false }));
+            now += 200;
+            c.render(now);
+        }
+        let per = start.elapsed().as_secs_f64() * 1000.0 / f64::from(ticks);
+        println!("live tick, 6000 bars, vpvr + sessiontpo + cvd: {per:.2} ms");
+        assert!(per < 16.0, "{per:.2} ms a tick");
     }
 }

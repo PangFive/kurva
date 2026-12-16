@@ -5,6 +5,7 @@ use muara_core::num::Within;
 use muara_core::chart::{engine_series_with, EngineSeries};
 use muara_core::indicators::Series;
 use muara_core::format::{format_compact, format_countdown, format_price, format_turnover, price_precision};
+use muara_core::indicators::live_flow::Print;
 use muara_core::live::LiveBar;
 use muara_core::studies::{anchor_period, compute_study_with, idle_study, open_interest_live, parse_studies, ComputedStudy, ExternalFeed, Group, LineStyle, LineType, Pattern, StudyFill, StudyInputs, StudyKind, StudySpec, Tone};
 use muara_core::time::DAY;
@@ -12,8 +13,9 @@ use muara_core::{Candle, ChartTimeframe, Interval};
 use muara_core::timeframe::Source;
 
 use crate::color::Color;
-use crate::drawings::{self, Anchor, Dash, DrawingKind, DrawingShape, DrawingStyle, Placed, VolumeProfileData, VpRow, MAX_POINTS};
+use crate::drawings::{self, Anchor, Dash, DrawingKind, DrawingShape, DrawingStyle, Placed, VolumeProfileData, MAX_POINTS};
 use crate::footprint;
+use crate::frvp;
 use crate::geometry::{logical_to_time, ribbon_runs, time_to_logical, visible_slice, RibbonRun};
 use crate::paint::{Align, Baseline, Frame, Rect};
 use crate::scale::{PriceScale, ScaleMode, TimeScale, MIN_BAR_SPACING};
@@ -43,17 +45,15 @@ const RIGHT_MARGIN_BARS: f64 = 2.0;
 const MARK: f32 = 34.0;
 
 /// Whether a study's figures move with the forming bar. VWAP levels read their
-/// own hourly and daily bars; volume delta waits for a bar's buyers, which only
-/// a closed one reports.
+/// own hourly and daily bars.
 fn reads_bars(kind: StudyKind) -> bool {
-    !matches!(kind, StudyKind::VwapLevels | StudyKind::VolumeDelta | StudyKind::VisibleProfile | StudyKind::Flow | StudyKind::Formula | StudyKind::LiqHeat | StudyKind::BookHeat | StudyKind::Gex | StudyKind::BigTraders | StudyKind::VolumeBubbles)
+    !matches!(kind, StudyKind::VwapLevels | StudyKind::VisibleProfile | StudyKind::Flow | StudyKind::Formula | StudyKind::LiqHeat | StudyKind::BookHeat | StudyKind::Gex | StudyKind::BigTraders | StudyKind::VolumeBubbles)
 }
 
 /// The bars a study is worked out over: the closed ones and the forming one,
-/// but closed alone for volume delta, and for open interest, which folds the
-/// forming bar in itself.
+/// but closed alone for open interest, which folds the forming bar in itself.
 fn study_bars<'a>(kind: StudyKind, closed: &'a [Candle], bars: &'a [Candle]) -> &'a [Candle] {
-    if matches!(kind, StudyKind::OpenInterest | StudyKind::VolumeDelta) { closed } else { bars }
+    if kind == StudyKind::OpenInterest { closed } else { bars }
 }
 
 /// How often, at most, a tick within the forming bar moves the indicators:
@@ -554,6 +554,16 @@ pub struct Chart {
     /// Whether the rows are fitted to the zoom, grouping the grid as it needs;
     /// otherwise each covers the grid as the reader set it.
     footprint_fitted: bool,
+    /// Live trades by bar and price, laid over `footprint`.
+    footprint_tape: frvp::Layer,
+    /// The same trades laid over `bubble_bins`, joined to them on their own.
+    bubble_tape: frvp::Layer,
+    /// Counts what came into the tape, for what is kept of the footprint.
+    tape_rev: u64,
+    /// Each footprint bar as the page last packed it, `(time, hash)`: the unchanged ones are not read again.
+    footprint_keys: Vec<(i64, u64)>,
+    /// The session TPO study's profiles as last worked out, the closed sessions kept for the next.
+    session_tpo_kept: std::cell::RefCell<Option<std::rc::Rc<muara_core::indicators::session_tpo::Profiles>>>,
     /// A bar replay is under way.
     replay: bool,
     /// A bar's time, and where on the plot the next layout puts it back.
@@ -732,6 +742,11 @@ impl Chart {
             footprint_options: footprint::Options::default(),
             footprint_config: footprint::Config::default(),
             footprint_table_row: footprint::TABLE_ROW,
+            footprint_tape: frvp::Layer::new(timeframe),
+            bubble_tape: frvp::Layer::new(timeframe),
+            tape_rev: 0,
+            footprint_keys: Vec::new(),
+            session_tpo_kept: Default::default(),
             frvp_sub_1m: Vec::new(),
             frvp_sub_5m: Vec::new(),
             frvp_flow: Vec::new(),
@@ -886,6 +901,10 @@ impl Chart {
 
     pub fn set_timeframe(&mut self, timeframe: ChartTimeframe) {
         if timeframe != self.timeframe {
+            // The tape is cut into the old bars.
+            self.clear_trades();
+            self.footprint_tape = frvp::Layer::new(timeframe);
+            self.bubble_tape = frvp::Layer::new(timeframe);
             self.timeframe = timeframe;
             self.view_ready = false;
             self.live = None;
@@ -895,7 +914,7 @@ impl Chart {
             self.draft = None;
             // The old bars' footprint would stand between the new candles until
             // the page's fetch for these lands.
-            self.footprint.clear();
+            self.clear_footprint();
             self.touch();
         }
     }
@@ -917,14 +936,16 @@ impl Chart {
         self.precision = price_precision(self.candles.iter().rev().take(2000).flat_map(|c| [c.open, c.high, c.low, c.close]));
         self.bars.clone_from(&self.candles);
         self.sync_bars();
+        self.read_takers(0..self.candles.len());
         self.refresh_engine();
         self.studies = self.compute_studies(&self.study_specs);
         self.studied_live = self.live.map(|l| l.open_time);
         self.live_stale = false;
         if self.candles.is_empty() {
             self.view_ready = false;
-            // Another market on its way: the last one's footprint is not its.
-            self.footprint.clear();
+            // Another market on its way: the last one's footprint and trades are not its.
+            self.clear_trades();
+            self.clear_footprint();
             self.book_pin = None;
             self.clear_live_depth();
         }
@@ -982,7 +1003,9 @@ impl Chart {
     /// The forming bar, drawn after the closed ones. The indicators read it too,
     /// as the bar it is so far: their last values move with it until it closes.
     pub fn set_live(&mut self, live: Option<LiveBar>) {
-        let live = live.filter(|l| self.candles.last().is_none_or(|c| l.open_time > c.open_time));
+        let live = live
+            .filter(|l| self.candles.last().is_none_or(|c| l.open_time > c.open_time))
+            .map(|l| LiveBar { taker_buy: l.taker_buy.filter(|b| b.is_finite() && *b >= 0.0), ..l });
         if live != self.live {
             // A trade at a price the bar has already seen moves its volume alone:
             // with no volume drawn and no study to read it, nothing on screen
@@ -991,6 +1014,7 @@ impl Chart {
                 && self.hidden.contains("volume")
                 && self.tpo().is_none()
                 && !self.footprint_shown
+                && !self.drawings.iter().any(|d| d.kind == DrawingKind::VolumeProfile)
                 && self.studies.iter().all(|s| self.hidden.contains(&s.id));
             self.live = live;
             self.sync_bars();
@@ -1006,7 +1030,30 @@ impl Chart {
     fn sync_bars(&mut self) {
         self.bars.truncate(self.candles.len());
         if let Some(l) = self.live {
-            self.bars.push(Candle { open_time: l.open_time, open: l.open, high: l.high, low: l.low, close: l.close, volume: l.volume, quote_volume: None, taker_buy: None });
+            let taker_buy = l.taker_buy.or_else(|| self.row_taker(l.open_time, l.volume));
+            self.bars.push(Candle { open_time: l.open_time, open: l.open, high: l.high, low: l.low, close: l.close, volume: l.volume, quote_volume: None, taker_buy });
+        }
+    }
+
+    /// The buyers' part of a bar's volume as its footprint row splits it, where the row holds nearly all of it.
+    fn row_taker(&self, open: i64, volume: f64) -> Option<f64> {
+        let row = &self.footprint[self.footprint.binary_search_by_key(&open, |b| b.time).ok()?];
+        let (buy, sell) = row.levels.iter().fold((0.0, 0.0), |a, l| (a.0 + l.1, a.1 + l.2));
+        (volume > 0.0 && buy + sell > 0.0 && buy + sell >= 0.9 * volume).then(|| volume * buy / (buy + sell))
+    }
+
+    /// The closed candles at `at` that came with no buyers read them off their footprint rows, as the
+    /// forming bar does, so a delta does not change as its bar closes.
+    fn read_takers(&mut self, at: impl Iterator<Item = usize>) {
+        for i in at {
+            let candle = self.candles[i];
+            if candle.taker_buy.is_none() {
+                let taker = self.row_taker(candle.open_time, candle.volume);
+                if self.bars[i].taker_buy != taker {
+                    self.bars[i].taker_buy = taker;
+                    self.live_stale = true;
+                }
+            }
         }
     }
 
@@ -1017,7 +1064,13 @@ impl Chart {
     /// worked out over the last bars only, as few as agree with the whole.
     fn settle_live(&mut self, now: i64) {
         let same_bar = self.live.is_some() && self.live.map(|l| l.open_time) == self.studied_live;
-        if !self.live_stale || same_bar && now - self.settled_at < SETTLE_MS {
+        if !self.live_stale {
+            return;
+        }
+        if same_bar && now - self.settled_at < SETTLE_MS {
+            // The delta studies are cheap enough to follow every trade; the rest wait their turn.
+            self.refresh_studies(StudyKind::Cvd);
+            self.refresh_studies(StudyKind::VolumeDelta);
             return;
         }
         self.live_stale = false;
@@ -1041,8 +1094,9 @@ impl Chart {
                 continue;
             }
             // CVD is a sum from its anchor, which the last bars alone never agree on, and its
-            // candles are no line to splice: one pass over the bars is all it costs.
-            let mut tail = if same_bar && !oi && spec.kind != StudyKind::Cvd { *kept } else { n };
+            // candles are no line to splice: one pass over the bars is all it costs. Volume delta
+            // added up is such a sum too.
+            let mut tail = if same_bar && !oi && !matches!(spec.kind, StudyKind::Cvd | StudyKind::VolumeDelta) { *kept } else { n };
             loop {
                 let at = from(tail);
                 let part = compute_study_with(spec, if at == 0 { study_bars(spec.kind, &self.candles, &self.bars) } else { &self.bars[at..] }, &inputs);
@@ -1386,12 +1440,138 @@ impl Chart {
     /// Volume by price inside each bar: what the page fetched of what the
     /// server recorded, its minutes folded into the bars on screen.
     pub fn set_footprint(&mut self, bars: Vec<footprint::Bar>, grid: f64, fitted: bool) {
-        if self.footprint != bars || self.footprint_grid != grid || self.footprint_fitted != fitted {
+        if !frvp::history(&self.footprint, &self.footprint_tape.under).eq(bars.iter()) || self.footprint_grid != grid || self.footprint_fitted != fitted {
+            let was = frvp::volumes(frvp::history(&self.footprint, &self.footprint_tape.under));
+            self.footprint_tape.note(&was, &bars);
             self.footprint = bars;
             self.footprint_grid = grid;
             self.footprint_fitted = fitted;
-            self.touch();
+            self.footprint_tape.under.clear();
+            self.footprint_keys.clear();
+            self.footprint_changed();
         }
+    }
+
+    /// `set_footprint` for bars still packed: `keys` is each one's `(time, hash)`, oldest first, and
+    /// `bar_at` reads the one at an index. Only the bars from the first that changed are read.
+    pub fn set_footprint_keyed(&mut self, keys: Vec<(i64, u64)>, grid: f64, fitted: bool, bar_at: impl FnMut(usize) -> Option<footprint::Bar>) {
+        let same = keys.iter().zip(&self.footprint_keys).take_while(|(a, b)| a == b).count();
+        if same == keys.len() && same == self.footprint_keys.len() && self.footprint_grid == grid && self.footprint_fitted == fitted {
+            return;
+        }
+        let sorted = keys.windows(2).all(|w| w[0].0 < w[1].0);
+        let from = if !sorted || self.footprint_keys.is_empty() {
+            i64::MIN
+        } else {
+            [keys.get(same), self.footprint_keys.get(same)].into_iter().flatten().map(|k| k.0).min().unwrap_or(i64::MAX)
+        };
+        let was = frvp::volumes(frvp::history(&self.footprint, &self.footprint_tape.under).filter(|b| b.time >= from));
+        self.footprint.truncate(self.footprint.partition_point(|b| b.time < from));
+        self.footprint_tape.under.split_off(&from);
+        self.footprint.extend((0..keys.len()).filter(|&i| keys[i].0 >= from).filter_map(bar_at));
+        if !sorted {
+            self.footprint.sort_by_key(|b| b.time);
+        }
+        let read = self.footprint.partition_point(|b| b.time < from);
+        self.footprint_tape.note(&was, &self.footprint[read..]);
+        self.footprint_grid = grid;
+        self.footprint_fitted = fitted;
+        self.footprint_keys = keys;
+        self.footprint_changed();
+    }
+
+    fn clear_footprint(&mut self) {
+        self.footprint.clear();
+        self.footprint_keys.clear();
+        self.footprint_tape.forget_rows();
+        self.read_takers(0..self.candles.len());
+    }
+
+    /// The footprint's rows or the bubbles' bins are new: the tape goes over them again, and the bars read their buyers.
+    fn footprint_changed(&mut self) {
+        let opens: Vec<i64> = self.footprint_tape.tape.opens().collect();
+        self.lay_tape(&opens);
+        let opens: Vec<i64> = self.bubble_tape.tape.opens().collect();
+        self.lay_bubble_tape(&opens);
+        self.read_takers(0..self.candles.len());
+        self.tape_changed();
+    }
+
+    /// Live trades, oldest first: in the footprint, the profiles and the forming bar on the next frame.
+    /// A trade before the join is the history's and is left out; see `set_trade_join` and `set_bubble_join`.
+    pub fn push_trades(&mut self, prints: &[Print]) {
+        let footprint = self.footprint_tape.push(prints);
+        let bubbles = self.bubble_tape.push(prints);
+        if !(footprint.is_empty() && bubbles.is_empty()) {
+            self.lay_tape(&footprint);
+            self.lay_bubble_tape(&bubbles);
+            self.tape_changed();
+        }
+    }
+
+    /// The footprint's rows cover every trade before `at`: a bar they have brought a newer row for since
+    /// the last call holds only the tape's trades from then on, so none counts twice; a bar they have
+    /// not keeps what the tape heard. The join moves forward only.
+    pub fn set_trade_join(&mut self, at: i64) {
+        let held = self.footprint_tape.join(at);
+        self.lay_tape(&held);
+        self.tape_changed();
+    }
+
+    /// `set_trade_join` for the bubbles' own bins, which are fetched apart from the footprint's rows.
+    pub fn set_bubble_join(&mut self, at: i64) {
+        let held = self.bubble_tape.join(at);
+        self.lay_bubble_tape(&held);
+        self.tape_changed();
+    }
+
+    /// Forgets the tape and its joins, as for another market.
+    pub fn clear_trades(&mut self) {
+        let held = self.footprint_tape.clear();
+        self.lay_tape(&held);
+        let held = self.bubble_tape.clear();
+        self.lay_bubble_tape(&held);
+        self.tape_changed();
+    }
+
+    /// Where the history says no row height: the footprint's grid, else the price's own step.
+    fn tape_step(&self) -> f64 {
+        if self.footprint_grid > 0.0 {
+            self.footprint_grid
+        } else if self.price_tick > 0.0 {
+            self.price_tick
+        } else {
+            tpo::infer_tick(&self.candles, self.precision())
+        }
+    }
+
+    fn lay_tape(&mut self, opens: &[i64]) {
+        if opens.is_empty() {
+            return;
+        }
+        let step = self.tape_step();
+        for &open in opens {
+            self.footprint_tape.lay(&mut self.footprint, open, step);
+            if let Ok(i) = self.candles.binary_search_by_key(&open, |c| c.open_time) {
+                self.read_takers(i..i + 1);
+            }
+        }
+    }
+
+    fn lay_bubble_tape(&mut self, opens: &[i64]) {
+        let Some(own_from) = self.bubble_bins.first().map(|b| b.time) else { return };
+        for &open in opens.iter().filter(|o| **o >= own_from) {
+            self.bubble_tape.lay(&mut self.bubble_bins, open, self.bubble_bin);
+        }
+    }
+
+    fn tape_changed(&mut self) {
+        self.tape_rev += 1;
+        if self.live.is_some() {
+            self.sync_bars();
+            self.live_stale = true;
+        }
+        self.touch();
     }
 
     /// Store high-resolution 1m/5m klines and real per-price-level order-flow
@@ -1596,7 +1776,8 @@ impl Chart {
         let newest = self.bar(self.total_bars() - 1);
         let last = self.footprint.last();
         let key = format!(
-            "{}|{}|{}|{}|{:?}|{}|{:?}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{:?}|{}|{:?}|{}|{}|{}",
+            self.tape_rev,
             self.footprint.len(),
             last.map_or(0, |b| b.time),
             last.map_or(0.0, |b| b.levels.iter().map(|l| l.1 + l.2).sum::<f64>()).to_bits(),
@@ -2048,15 +2229,17 @@ impl Chart {
 
     /// The session TPO study's profiles for the bars on the chart, how they are drawn, in what colours, and the length of a bar,
     /// where the study is on.
-    fn session_tpo_state(&self) -> Option<(muara_core::indicators::session_tpo::Profiles, crate::session_tpo::Look, crate::session_tpo::Palette, i64)> {
+    fn session_tpo_state(&self) -> Option<(std::rc::Rc<muara_core::indicators::session_tpo::Profiles>, crate::session_tpo::Look, crate::session_tpo::Palette, i64)> {
         let spec = self.shown_spec(StudyKind::SessionTpo)?;
-        let candles: Vec<Candle> = (0..self.total_bars()).filter_map(|i| self.bar(i)).map(|b| Candle { open_time: b.time, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume, quote_volume: None, taker_buy: None }).collect();
+        let candles = &self.bars;
         let first = candles.first()?;
         let chart_ms = self.timeframe.end(first.open_time) - first.open_time;
         let (options, look) = crate::session_tpo::settings(&spec.params);
-        let tick = tpo::infer_tick(&candles, self.precision());
+        let tick = tpo::infer_tick(candles, self.precision());
         let flow: Vec<muara_core::indicators::session_tpo::Flow<'_>> = self.footprint.iter().map(|b| muara_core::indicators::session_tpo::Flow { time: b.time, levels: &b.levels }).collect();
-        let profiles = muara_core::indicators::session_tpo::build(&candles, chart_ms, tick, &flow, &options)?;
+        let mut kept = self.session_tpo_kept.borrow_mut();
+        let profiles = std::rc::Rc::new(muara_core::indicators::session_tpo::build_reusing(candles, chart_ms, tick, &flow, &options, kept.as_deref())?);
+        *kept = Some(std::rc::Rc::clone(&profiles));
         let bg = self.theme.background;
         let dark = (0.2126 * f32::from(bg.r) + 0.7152 * f32::from(bg.g) + 0.0722 * f32::from(bg.b)) / 255.0 < 0.5;
         let base = crate::session_tpo::Palette::themed(dark);
@@ -2311,10 +2494,13 @@ impl Chart {
 
     /// Volume Bubble Delta's own bins, oldest first, each row `bin` wide.
     pub fn set_bubble_bins(&mut self, bars: Vec<footprint::Bar>, bin: f64) {
-        if self.bubble_bins != bars || self.bubble_bin != bin {
+        if !frvp::history(&self.bubble_bins, &self.bubble_tape.under).eq(bars.iter()) || self.bubble_bin != bin {
+            let was = frvp::volumes(frvp::history(&self.bubble_bins, &self.bubble_tape.under));
+            self.bubble_tape.note(&was, &bars);
             self.bubble_bins = bars;
             self.bubble_bin = bin;
-            self.touch();
+            self.bubble_tape.under.clear();
+            self.footprint_changed();
         }
     }
 
@@ -3264,15 +3450,12 @@ impl Chart {
             self.tpo_profiles = None;
             return;
         };
-        let bars: Vec<Candle> = (0..self.total_bars())
-            .filter_map(|i| self.bar(i))
-            .map(|b| Candle { open_time: b.time, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume, quote_volume: None, taker_buy: None })
-            .collect();
-        if self.tpo_profiles.as_ref().is_some_and(|p| p.fresh(period, &bars, &self.footprint, &self.tpo_settings, &self.tpo_edits)) {
+        let bars = &self.bars;
+        if self.tpo_profiles.as_ref().is_some_and(|p| p.fresh(period, bars, &self.footprint, &self.tpo_settings, &self.tpo_edits)) {
             return;
         }
-        let tick = tpo::infer_tick(&bars, self.precision());
-        self.tpo_profiles = tpo::build(&bars, period, tick, &self.footprint, &self.tpo_settings, &self.tpo_edits);
+        let tick = tpo::infer_tick(bars, self.precision());
+        self.tpo_profiles = tpo::build(bars, period, tick, &self.footprint, &self.tpo_settings, &self.tpo_edits);
     }
 
     /// The profile under the pointer, by position, while the pointer is over the price pane.
@@ -4086,10 +4269,13 @@ impl Chart {
 
         // The drawing under the pointer, for what shows only on hover.
         let hovered = self.crosshair.filter(|_| self.tool.is_none()).and_then(|(x, y)| self.drawing_at(x, y));
-        for mut placed in self.drawings.iter().map(|d| (d, false)).chain(self.draft.iter().map(|d| (d, true))).filter_map(|(d, draft)| self.place(d, draft)) {
+        for (mut placed, vp_cov) in self.drawings.iter().map(|d| (d, false)).chain(self.draft.iter().map(|d| (d, true))).filter_map(|(d, draft)| self.place_with_coverage(d, draft)) {
             placed.hovered = placed.shape.id.is_some() && placed.shape.id == hovered;
             f.clip(Some(placed.plot));
             drawings::paint(f, &placed, placed.plot, t);
+            if let (Some(vp), Some(cov)) = (&placed.vprofile, vp_cov) {
+                frvp::paint_coverage_note(f, &placed, vp, &cov, placed.plot, t);
+            }
         }
         f.clip(Some(price.plot));
 
@@ -4497,7 +4683,7 @@ impl Chart {
         let mut bars = Vec::with_capacity(i1 - i0 + 1);
         for i in i0..=i1 {
             let Some(b) = self.bar(i) else { continue };
-            let taker_buy = self.candles.get(i).and_then(|c| c.taker_buy);
+            let taker_buy = self.bars.get(i).and_then(|c| c.taker_buy);
             bars.push(crate::visible_profile::BarInput {
                 index: i,
                 time: b.time,
@@ -4644,6 +4830,10 @@ impl Chart {
     }
 
     fn place<'a>(&self, shape: &'a DrawingShape, draft: bool) -> Option<Placed<'a>> {
+        self.place_with_coverage(shape, draft).map(|(p, _)| p)
+    }
+
+    fn place_with_coverage<'a>(&self, shape: &'a DrawingShape, draft: bool) -> Option<(Placed<'a>, Option<muara_core::indicators::live_flow::Coverage>)> {
         let index = self.pane_of(shape)?;
         let pane = self.panes.get(index)?;
         let mut points = Vec::with_capacity(shape.points.len());
@@ -4676,13 +4866,16 @@ impl Chart {
             DrawingKind::BarsPattern if shape.points.len() >= 3 => self.bars_pattern(shape, &pane.scale),
             _ => Vec::new(),
         };
-        let vprofile = if shape.kind == DrawingKind::VolumeProfile && shape.points.len() >= 2 {
-            self.compute_vprofile(shape, &pane.scale)
+        let (vprofile, vp_cov) = if shape.kind == DrawingKind::VolumeProfile && shape.points.len() >= 2 {
+            match self.compute_vprofile_with_coverage(shape, &pane.scale) {
+                Some((vp, cov)) => (Some(vp), Some(cov)),
+                None => (None, None),
+            }
         } else {
-            None
+            (None, None)
         };
         let bar_px = self.time.bar_spacing as f32;
-        Some(Placed { shape, points, selected: !draft && shape.id.is_some() && shape.id == self.selected, draft, hovered: false, bars, scale: pane.scale, precision, last, plot: pane.plot, fit, series, vprofile, bar_px })
+        Some((Placed { shape, points, selected: !draft && shape.id.is_some() && shape.id == self.selected, draft, hovered: false, bars, scale: pane.scale, precision, last, plot: pane.plot, fit, series, vprofile, bar_px }, vp_cov))
     }
 
     /// A bars pattern's copy: each bar between its first two times, moved on as
@@ -4754,342 +4947,64 @@ impl Chart {
         }
         let reach = (at[0].0 - at[1].0).abs() * 0.7;
         let mut rows: Vec<(f32, f32, f32)> = (0..ROWS).map(|r| (scale.y(lo + step * (r + 1) as f64) as f32, scale.y(lo + step * r as f64) as f32, (vol[r] / most) as f32 * reach)).collect();
-        let poc = (0..ROWS).fold(0, |m, r| if vol[r] > vol[m] { r } else { m });
+        let poc = muara_core::value_area::poc_centered(&vol);
         rows.swap(0, poc);
         rows
     }
 
-    /// DeepChart/Muara-style Fixed Range Volume & Delta Profile: exact `port.rs`
-    /// math (`frvpPriceRange`, `vp_nice_step` / manual ticks, CoinGlass 5m order-flow
-    /// + 1m/5m sub-bar kline binning with `vol_scale`, POC, 70% Value Area, and VWAP).
-    fn compute_vprofile(&self, shape: &DrawingShape, scale: &PriceScale) -> Option<VolumeProfileData> {
-        let t_a_ms = shape.points[0].time.min(shape.points[1].time) as i64;
-        let t_b_ms = shape.points[0].time.max(shape.points[1].time) as i64;
-        let last_candle_ms = self.candles.last().map_or(t_b_ms, |c| c.open_time + 300_000);
-        let eff_b_ms = t_b_ms.min(last_candle_ms);
-        let span_sec = ((eff_b_ms - t_a_ms) as f64 / 1000.0).max(60.0);
-
-        let slice_range = |src: &[Candle], pad_ms: i64| -> Vec<Candle> {
-            src.iter()
-                .copied()
-                .filter(|c| c.open_time >= t_a_ms - pad_ms && c.open_time <= t_b_ms + pad_ms)
-                .collect()
+    /// The fixed range volume profile of a drawing, for the bars between its two times; see `frvp`.
+    fn compute_vprofile_with_coverage(&self, shape: &DrawingShape, scale: &PriceScale) -> Option<(VolumeProfileData, muara_core::indicators::live_flow::Coverage)> {
+        let (a, b) = (shape.points[0].time, shape.points[1].time);
+        let (from, to) = (a.min(b), a.max(b));
+        let (la, lb) = (self.drawing_logical(shape, from)?, self.drawing_logical(shape, to)?);
+        let input = frvp::Input {
+            bars: &self.bars,
+            live_from: self.live.map(|l| l.open_time),
+            times: (from as i64, to as i64),
+            slots: (la.min(lb), la.max(lb)),
+            last_end: self.bars.last().map_or(to as i64, |c| self.timeframe.end(c.open_time)),
+            footprint: &self.footprint,
+            sub_1m: &self.frvp_sub_1m,
+            sub_5m: &self.frvp_sub_5m,
+            flow: &self.frvp_flow,
+            tick: tpo::infer_tick(&self.candles, self.precision()),
         };
+        let y = |p: f64| scale.y(p) as f32;
+        let x = |t: i64| time_to_logical(&self.times, t as f64).map(|l| self.time.x(l) as f32);
+        frvp::compute_with_coverage(&input, &shape.style, &y, &x)
+    }
 
-        let fallback_candles = |from_ms: i64, to_ms: i64| -> Vec<Candle> {
-            let (Some(la), Some(lb)) = (self.drawing_logical(shape, from_ms as f64), self.drawing_logical(shape, to_ms as f64)) else {
-                return Vec::new();
-            };
-            let Some(last) = self.total_bars().checked_sub(1).map(|n| n as f64) else {
-                return Vec::new();
-            };
-            let (i0, i1) = (la.min(lb).ceil().max(0.0) as usize, la.max(lb).floor().min(last) as usize);
-            if i1 < i0 {
-                return Vec::new();
-            }
-            (i0..=i1)
-                .filter_map(|i| {
-                    self.bar(i).map(|b| Candle {
-                        open_time: b.time,
-                        open: b.open,
-                        high: b.high,
-                        low: b.low,
-                        close: b.close,
-                        volume: b.volume,
-                        quote_volume: None,
-                        taker_buy: self.candles.get(i).and_then(|c| c.taker_buy),
-                    })
-                })
-                .collect()
-        };
-
-        let use_1m = self
-            .frvp_sub_1m
+    /// Real per-price delta & volume coverage for active VPVR, session TPO sessions, and FRVP drawings.
+    #[allow(clippy::type_complexity)]
+    pub fn delta_coverage(
+        &self,
+    ) -> (
+        Option<muara_core::indicators::live_flow::Coverage>,
+        Vec<(i64, muara_core::indicators::live_flow::Coverage)>,
+        Vec<(Option<i64>, muara_core::indicators::live_flow::Coverage)>,
+    ) {
+        let vpvr = self
+            .studies
+            .iter()
+            .find(|s| s.kind == StudyKind::VisibleProfile && !self.hidden.contains(&s.id))
+            .and_then(|s| self.visible_profile(s))
+            .map(|p| p.coverage);
+        let session_tpo = self
+            .session_tpo_state()
+            .map(|(profiles, ..)| profiles.sessions.iter().filter_map(|s| s.volume.as_ref().map(|v| (s.start, v.coverage))).collect())
+            .unwrap_or_default();
+        let frvp = self
+            .panes
             .first()
-            .is_some_and(|first| t_a_ms >= first.open_time - 60_000 && span_sec <= 16.0 * 3600.0);
-        let mut klines = if use_1m {
-            slice_range(&self.frvp_sub_1m, 60_000)
-        } else {
-            slice_range(&self.frvp_sub_5m, 60_000)
-        };
-        if klines.is_empty() {
-            klines = fallback_candles(t_a_ms, t_b_ms);
-        } else if let Some(first_k) = klines.first() {
-            if first_k.open_time > t_a_ms + 900_000 {
-                let mut older = fallback_candles(t_a_ms, first_k.open_time - 1);
-                if !older.is_empty() {
-                    older.extend(klines);
-                    klines = older;
-                }
-            }
-        }
-
-        // Who traded at each price: the chart's own footprint first, bar by bar
-        // as the TPO reads it, so the two profiles say the same delta; the
-        // separate order-flow feed where the chart has no footprint bar; the
-        // sub-bar candles below only for the minutes neither covers.
-        let own: Vec<FrvpFlowBar> = self
-            .footprint
-            .iter()
-            .filter(|b| b.time >= t_a_ms && b.time <= t_b_ms && !b.levels.is_empty())
-            .map(|b| FrvpFlowBar { time: b.time, dur_ms: (self.timeframe.end(b.time) - b.time).max(60_000), levels: b.levels.iter().map(|&(p, buy, sell)| (p, p, buy, sell)).collect() })
-            .collect();
-        let owned = |t: i64| own.iter().any(|b| t >= b.time && t < b.time + b.dur_ms);
-        let flow_bars: Vec<&FrvpFlowBar> = own
-            .iter()
-            .chain(self.frvp_flow.iter().filter(|f| {
-                let dur = f.dur_ms.max(300_000);
-                f.time + dur > t_a_ms && f.time <= t_b_ms + 300_000 && !owned(f.time)
-            }))
-            .collect();
-
-        let (mut p_min0, mut p_max0) = (f64::INFINITY, f64::NEG_INFINITY);
-        for k in &klines {
-            if k.low.is_finite() && k.low < p_min0 {
-                p_min0 = k.low;
-            }
-            if k.high.is_finite() && k.high > p_max0 {
-                p_max0 = k.high;
-            }
-        }
-        for fb in &flow_bars {
-            for &(lo, hi, _, _) in &fb.levels {
-                if lo > 0.0 && lo < p_min0 {
-                    p_min0 = lo;
-                }
-                if hi > 0.0 && hi > p_max0 {
-                    p_max0 = hi;
-                }
-            }
-        }
-        if !(p_max0 > p_min0 && p_min0.is_finite() && p_max0.is_finite()) {
-            return None;
-        }
-
-        let style = &shape.style;
-        let tick = tpo::infer_tick(&self.candles, self.precision());
-        let row = match style.vp_grouping.unwrap_or_default() {
-            drawings::VpGrouping::Manual => {
-                let raw = tick.max(style.vp_manual_ticks.unwrap_or(100) as f64 * tick);
-                crate::visible_profile::clamp_row_size(raw, tick, p_min0, p_max0, MAX_VP_ROWS)
-            }
-            drawings::VpGrouping::Auto => crate::visible_profile::auto_row_size(tick, p_min0, p_max0, MAX_VP_ROWS),
-        };
-        if !(row.is_finite() && row > 0.0) {
-            return None;
-        }
-
-        let r0 = (p_min0 / row).floor() as i64;
-        let n = ((p_max0 / row).floor() as i64 - r0 + 1).max(1) as usize;
-        let at = |price: f64| ((price / row).floor() as i64 - r0).clamp(0, n as i64 - 1) as usize;
-        let mut buy_bins = vec![0.0f64; n];
-        let mut sell_bins = vec![0.0f64; n];
-        let mut flow_delta = vec![0.0f64; n];
-
-        let bar_taker_buy = |k: &Candle| -> f64 {
-            let v = k.volume.max(0.0);
-            match k.taker_buy {
-                Some(tb) => v.min(tb.max(0.0)),
-                None if k.high > k.low => v * ((k.close - k.low) / (k.high - k.low)).clamp(0.0, 1.0),
-                None => v * 0.5,
-            }
-        };
-
-        if !flow_bars.is_empty() {
-            let mut spans: Vec<(i64, i64)> = flow_bars
-                .iter()
-                .map(|fb| (fb.time, fb.time + fb.dur_ms.max(60_000)))
-                .collect();
-            spans.sort_unstable_by_key(|s| s.0);
-            let mut merged: Vec<(i64, i64)> = Vec::with_capacity(spans.len());
-            for (s, e) in spans {
-                if let Some(last) = merged.last_mut() {
-                    if s <= last.1 {
-                        last.1 = last.1.max(e);
-                        continue;
-                    }
-                }
-                merged.push((s, e));
-            }
-            let in_flow = |t: i64| -> bool {
-                let idx = merged.partition_point(|s| s.0 <= t);
-                idx > 0 && t < merged[idx - 1].1
-            };
-
-            let mut flow_overlap = 0.0f64;
-            let mut flow_kline_overlap = 0.0f64;
-            for k in &klines {
-                if in_flow(k.open_time) {
-                    flow_kline_overlap += k.volume.max(0.0);
-                }
-            }
-            for fb in &flow_bars {
-                for &(lo, hi, buy, sell) in &fb.levels {
-                    if !(lo > 0.0 && hi > 0.0 && buy + sell > 0.0) {
-                        continue;
-                    }
-                    flow_overlap += buy + sell;
-                    let (p_lo, p_hi) = (lo.min(hi), lo.max(hi));
-                    if p_hi - p_lo <= row * 1.05 {
-                        let r = at((p_lo + p_hi) * 0.5);
-                        buy_bins[r] += buy;
-                        sell_bins[r] += sell;
-                        flow_delta[r] += buy - sell;
-                    } else {
-                        let (r_lo, r_hi) = (at(p_lo), at(p_hi));
-                        let span = (p_hi - p_lo).max(1e-9);
-                        for r in r_lo..=r_hi {
-                            let rb = (r0 + r as i64) as f64 * row;
-                            let overlap = (p_hi.min(rb + row) - p_lo.max(rb)).max(0.0);
-                            if overlap > 0.0 {
-                                let w = overlap / span;
-                                buy_bins[r] += buy * w;
-                                sell_bins[r] += sell * w;
-                                flow_delta[r] += (buy - sell) * w;
-                            }
-                        }
-                    }
-                }
-            }
-            let vol_scale = if flow_kline_overlap > 0.0 && flow_overlap > 0.0 {
-                (flow_overlap / flow_kline_overlap).clamp(0.5, 25.0)
-            } else {
-                1.0
-            };
-            for k in &klines {
-                if in_flow(k.open_time) {
-                    continue;
-                }
-                let taker = bar_taker_buy(k);
-                let buy = taker * vol_scale;
-                let sell = (k.volume.max(0.0) - taker).max(0.0) * vol_scale;
-                let (r_lo, r_hi) = (at(k.low.min(k.high)), at(k.low.max(k.high)));
-                let share = 1.0 / (r_hi - r_lo + 1) as f64;
-                for r in r_lo..=r_hi {
-                    buy_bins[r] += buy * share;
-                    sell_bins[r] += sell * share;
-                }
-            }
-        } else {
-            for k in &klines {
-                if let Ok(fi) = self.footprint.binary_search_by_key(&k.open_time, |f| f.time) {
-                    for &(price, fb, fs) in &self.footprint[fi].levels {
-                        if fb + fs > 0.0 && price.is_finite() {
-                            let r = at(price);
-                            let fb = fb.max(0.0);
-                            let fs = fs.max(0.0);
-                            buy_bins[r] += fb;
-                            sell_bins[r] += fs;
-                            flow_delta[r] += fb - fs;
-                        }
-                    }
-                    continue;
-                }
-                let buy = bar_taker_buy(k);
-                let sell = (k.volume.max(0.0) - buy).max(0.0);
-                let (r_lo, r_hi) = (at(k.low.min(k.high)), at(k.low.max(k.high)));
-                let share = 1.0 / (r_hi - r_lo + 1) as f64;
-                for r in r_lo..=r_hi {
-                    buy_bins[r] += buy * share;
-                    sell_bins[r] += sell * share;
-                }
-            }
-        }
-
-        let mut cum_pv = 0.0f64;
-        let mut cum_v = 0.0f64;
-        let mut vwap = (p_min0 + p_max0) / 2.0;
-        let mut vwap_pts = Vec::with_capacity(klines.len());
-        for k in &klines {
-            let tp = (k.high + k.low + k.close) / 3.0;
-            let v = k.volume.max(0.0);
-            cum_pv += tp * v;
-            cum_v += v;
-            let cur_vwap = if cum_v > 0.0 { cum_pv / cum_v } else { tp };
-            if cur_vwap.is_finite() {
-                vwap = cur_vwap;
-                if let Some(logical) = time_to_logical(&self.times, k.open_time as f64) {
-                    let x = self.time.x(logical) as f32;
-                    let y = scale.y(cur_vwap) as f32;
-                    if x.is_finite() && y.is_finite() {
-                        vwap_pts.push((x, y));
-                    }
-                }
-            }
-        }
-
-        // Only the rows that traded, bottom up, as the kernel keeps them.
-        let traded: Vec<usize> = (0..n).filter(|&r| buy_bins[r] + sell_bins[r] > 0.0).collect();
-        let tot = |k: usize| buy_bins[traded[k]] + sell_bins[traded[k]];
-        let (mut total_vol, mut total_buy, mut total_sell, mut max_vol, mut max_abs_delta, mut poc) = (0.0, 0.0, 0.0, 0.0, 0.0f64, 0usize);
-        for (k, &r) in traded.iter().enumerate() {
-            total_vol += tot(k);
-            total_buy += buy_bins[r];
-            total_sell += sell_bins[r];
-            if tot(k) > max_vol {
-                max_vol = tot(k);
-                poc = k;
-            }
-            max_abs_delta = max_abs_delta.max(flow_delta[r].abs());
-        }
-        if total_vol <= 0.0 || max_vol <= 0.0 {
-            return None;
-        }
-
-        let pct = style.vp_va_pct.unwrap_or(70.0).clamp(30.0, 95.0);
-        let (mut va_lo, mut va_hi) = (poc, poc);
-        let target = total_vol * pct / 100.0;
-        let mut acc = tot(poc);
-        while acc < target && (va_lo > 0 || va_hi + 1 < traded.len()) {
-            let below = if va_lo > 0 { tot(va_lo - 1) } else { -1.0 };
-            let above = if va_hi + 1 < traded.len() { tot(va_hi + 1) } else { -1.0 };
-            if above >= below && va_hi + 1 < traded.len() {
-                va_hi += 1;
-                acc += tot(va_hi);
-            } else if va_lo > 0 {
-                va_lo -= 1;
-                acc += tot(va_lo);
-            } else {
-                break;
-            }
-        }
-        let price_of = |r: usize| (r0 + r as i64) as f64 * row;
-        let (poc_r, va_lo_r, va_hi_r) = (traded[poc], traded[va_lo], traded[va_hi]);
-        let poc_price = price_of(poc_r) + row / 2.0;
-        let val_price = price_of(va_lo_r);
-        let vah_price = price_of(va_hi_r) + row;
-
-        let rows = traded
-            .iter()
-            .map(|&r| VpRow {
-                top: scale.y(price_of(r) + row) as f32,
-                bottom: scale.y(price_of(r)) as f32,
-                vol: buy_bins[r] + sell_bins[r],
-                buy: buy_bins[r],
-                sell: sell_bins[r],
-                delta: flow_delta[r],
-                in_va: r >= va_lo_r && r <= va_hi_r,
-                is_poc: r == poc_r,
+            .map(|pane| {
+                self.drawings
+                    .iter()
+                    .filter(|d| d.kind == DrawingKind::VolumeProfile && d.points.len() >= 2)
+                    .filter_map(|d| self.compute_vprofile_with_coverage(d, &pane.scale).map(|(_, cov)| (d.id, cov)))
+                    .collect()
             })
-            .collect();
-
-        Some(VolumeProfileData {
-            rows,
-            y_top: scale.y(price_of(*traded.last()?) + row) as f32,
-            y_bot: scale.y(price_of(traded[0])) as f32,
-            y_poc: scale.y(poc_price) as f32,
-            y_vah: scale.y(vah_price) as f32,
-            y_val: scale.y(val_price) as f32,
-            poc_price,
-            vah_price,
-            val_price,
-            total_vol,
-            net_delta: total_buy - total_sell,
-            max_vol,
-            max_abs_delta,
-            vwap,
-            vwap_pts,
-        })
+            .unwrap_or_default();
+        (vpvr, session_tpo, frvp)
     }
 
     /// Regression trendlines fit, or the channels'.
@@ -6240,12 +6155,11 @@ fn candle_widths(bar_spacing: f64, dpr: f32) -> (f32, f32) {
     (body, dpr.floor().max(1.0) / dpr)
 }
 
-/// The most rows a fixed-range volume profile is cut into, however fine its rows are set.
-const MAX_VP_ROWS: usize = 2_000;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::frvp::MAX_VP_ROWS;
     use muara_core::time::HOUR;
 
     fn candles(n: usize) -> Vec<Candle> {
@@ -6261,7 +6175,7 @@ mod tests {
     fn a_trade_that_moves_only_hidden_volume_draws_nothing_and_the_view_says_where_it_starts() {
         let mut c = chart();
         let forming = candles(500)[499].open_time + HOUR;
-        let tick = |close: f64, volume: f64| Some(LiveBar { open_time: forming, open: 130.0, high: 131.0, low: 129.0, close, volume, closed: false });
+        let tick = |close: f64, volume: f64| Some(LiveBar { open_time: forming, open: 130.0, high: 131.0, low: 129.0, close, volume, taker_buy: None, closed: false });
         c.set_live(tick(130.0, 1.0));
         c.render(1_800_000_000_000);
         c.set_live(tick(130.0, 2.0));
@@ -6288,7 +6202,7 @@ mod tests {
         c.set_studies("oi:255:1:0,stochrsi:14:14:3:3");
         assert!(c.studies.iter().all(|s| s.lines.is_empty()), "hidden studies are not worked out");
         let forming = bars[499].open_time + HOUR;
-        let tick = |close: f64| LiveBar { open_time: forming, open: 130.0, high: 131.0, low: 129.0, close, volume: 1.0, closed: false };
+        let tick = |close: f64| LiveBar { open_time: forming, open: 130.0, high: 131.0, low: 129.0, close, volume: 1.0, taker_buy: None, closed: false };
         c.set_live(Some(tick(130.0)));
         c.set_hidden("stochrsi:14:14:3:3");
         assert!(!c.studies[0].lines.is_empty() && c.studies[1].lines.is_empty(), "shown again, worked out at once");
@@ -6366,10 +6280,10 @@ mod tests {
         let mut c = Chart::new(ChartTimeframe::Mo1);
         c.resize(1000.0, 600.0, 1.0);
         c.set_studies("bb,keltner,ichimoku,macd,volumedelta,vpvr,sessions,moon,vwap");
-        c.set_live(Some(LiveBar { open_time: 1_800_000_000_000, open: 10.0, high: 12.0, low: 9.0, close: 11.0, volume: 5.0, closed: false }));
+        c.set_live(Some(LiveBar { open_time: 1_800_000_000_000, open: 10.0, high: 12.0, low: 9.0, close: 11.0, volume: 5.0, taker_buy: None, closed: false }));
         c.render(1_800_000_000_000);
         // And a bar whose low stands over its high.
-        c.set_live(Some(LiveBar { open_time: 1_800_000_000_000, open: 10.0, high: 9.0, low: 12.0, close: 11.0, volume: 5.0, closed: false }));
+        c.set_live(Some(LiveBar { open_time: 1_800_000_000_000, open: 10.0, high: 9.0, low: 12.0, close: 11.0, volume: 5.0, taker_buy: None, closed: false }));
         c.render(1_800_000_000_000);
     }
 
@@ -6467,9 +6381,15 @@ mod tests {
         let (val, poc, vah) = (profile.level("val").unwrap(), profile.level("poc").unwrap(), profile.level("vah").unwrap());
         assert!(val <= poc && poc <= vah);
 
-        // Against the edge, in the reader's colours; the legend reads its levels.
+        // Against the edge, in the reader's colours; delta bars appear only once footprint data backs them.
         c.set_styles("vpvr:10:70:30:0/up=#00aaff,,;vpvr:10:70:30:0/down=#00aaff,,");
         let ink = Color::hex(0x00aaff);
+        let bare_frame = c.render(1_800_000_000_000).clone();
+        let bare_xs: Vec<f32> = bare_frame.positions.chunks(2).zip(bare_frame.colors.chunks(4)).filter(|(_, p)| *p == [ink.r, ink.g, ink.b, 0x90] || *p == [ink.r, ink.g, ink.b, 0x38]).map(|(xy, _)| xy[0]).collect();
+        assert!(bare_xs.is_empty(), "no delta bars drawn without footprint data");
+        assert!(bare_frame.texts.iter().any(|t| t.text.contains("\u{0394} needs trade data")));
+        let fp: Vec<footprint::Bar> = c.candles.iter().map(|b| footprint::Bar { time: b.open_time, levels: vec![(b.close, b.volume * 0.75, b.volume * 0.25)], step: 1.0, ..Default::default() }).collect();
+        c.set_footprint(fp, 1.0, true);
         let frame = c.render(1_800_000_000_000).clone();
         let w = c.panes[0].plot.w;
         let xs: Vec<f32> = frame.positions.chunks(2).zip(frame.colors.chunks(4)).filter(|(_, p)| *p == [ink.r, ink.g, ink.b, 0x90] || *p == [ink.r, ink.g, ink.b, 0x38]).map(|(xy, _)| xy[0]).collect();
@@ -6483,6 +6403,8 @@ mod tests {
     fn visible_range_profile_auto_moves_left_when_book_heatmap_profile_is_active() {
         let mut c = chart();
         c.set_hidden("ribbon,ema200,volume,liquidations");
+        let fp: Vec<footprint::Bar> = c.candles.iter().map(|b| footprint::Bar { time: b.open_time, levels: vec![(b.close, b.volume * 0.75, b.volume * 0.25)], step: 1.0, ..Default::default() }).collect();
+        c.set_footprint(fp, 1.0, true);
         let ink = Color::hex(0x00aaff);
         let bar_xs = |c: &mut Chart| -> Vec<f32> {
             let frame = c.render(1_800_000_000_000).clone();
@@ -6880,7 +6802,7 @@ mod tests {
         c.render(1_800_000_000_000);
         let before = c.tpo_profiles.as_ref().unwrap().list.last().unwrap().session.periods.len();
         let last = *c.candles().last().unwrap();
-        c.set_live(Some(LiveBar { open_time: last.open_time + HOUR, open: last.close, high: last.close + 5.0, low: last.close - 5.0, close: last.close, volume: 1.0, closed: false }));
+        c.set_live(Some(LiveBar { open_time: last.open_time + HOUR, open: last.close, high: last.close + 5.0, low: last.close - 5.0, close: last.close, volume: 1.0, taker_buy: None, closed: false }));
         c.render(1_800_000_000_000);
         let session = &c.tpo_profiles.as_ref().unwrap().list.last().unwrap().session;
         // The live hour opens a bracket in the current day, or starts the next day.
@@ -7385,7 +7307,7 @@ mod tests {
         c.set_candles(bars);
         c.render(1_800_000_000_000);
         // Then the forming bar leaps: the fast line crosses up on it, past the closed candles.
-        c.set_live(Some(LiveBar { open_time: forming, open: 701.0, high: 2000.0, low: 700.0, close: 2000.0, volume: 1.0, closed: false }));
+        c.set_live(Some(LiveBar { open_time: forming, open: 701.0, high: 2000.0, low: 700.0, close: 2000.0, volume: 1.0, taker_buy: None, closed: false }));
         c.settle_live(i64::MAX);
         assert!(c.engine.crosses.iter().any(|x| x.index == 300), "the cross is on the forming bar: {:?}", c.engine.crosses.iter().map(|x| x.index).collect::<Vec<_>>());
         c.render(1_800_000_000_000);
@@ -8547,12 +8469,12 @@ mod tests {
         let mut c = chart();
         c.set_log_scale(true);
         let last = *c.candles().last().unwrap();
-        c.set_live(Some(LiveBar { open_time: last.open_time + HOUR, open: 120.0, high: 125.0, low: 119.0, close: 124.0, volume: 3.0, closed: false }));
+        c.set_live(Some(LiveBar { open_time: last.open_time + HOUR, open: 120.0, high: 125.0, low: 119.0, close: 124.0, volume: 3.0, taker_buy: None, closed: false }));
         let frame = c.render(1_800_000_000_000);
         assert!(frame.vertex_count() > 0);
         assert!(c.panes[0].scale.y(125.0) < c.panes[0].scale.y(119.0));
         assert_eq!(c.legend().index, Some(500));
-        c.set_live(Some(LiveBar { open_time: last.open_time, open: 1.0, high: 1.0, low: 1.0, close: 1.0, volume: 1.0, closed: false }));
+        c.set_live(Some(LiveBar { open_time: last.open_time, open: 1.0, high: 1.0, low: 1.0, close: 1.0, volume: 1.0, taker_buy: None, closed: false }));
         assert!(c.live.is_none(), "a bar that is already stored is not forming");
     }
 
@@ -8565,7 +8487,7 @@ mod tests {
         assert_eq!(c.panes.iter().map(|p| p.group).collect::<Vec<_>>(), [Group::Price, Group::Delta, Group::Cvd]);
         let n = c.candles().len();
         let last = *c.candles().last().unwrap();
-        let tick = |close: f64| LiveBar { open_time: last.open_time + HOUR, open: 120.0, high: 130.0, low: 110.0, close, volume: 10.0, closed: false };
+        let tick = |close: f64| LiveBar { open_time: last.open_time + HOUR, open: 120.0, high: 130.0, low: 110.0, close, volume: 10.0, taker_buy: None, closed: false };
         let whole = |c: &Chart| compute_study_with(&c.study_specs[1], &c.bars, &c.study_inputs());
         for (at, close) in [(T, 130.0), (T + 1, 110.0), (T + SETTLE_MS, 110.0)] {
             c.set_live(Some(tick(close)));
@@ -8589,7 +8511,7 @@ mod tests {
         let n = c.candles().len();
         let last = *c.candles().last().unwrap();
         let closes: Vec<f64> = c.candles()[n - 2..].iter().map(|b| b.close).collect();
-        let tick = |close: f64| LiveBar { open_time: last.open_time + HOUR, open: close, high: close, low: close, close, volume: 1.0, closed: false };
+        let tick = |close: f64| LiveBar { open_time: last.open_time + HOUR, open: close, high: close, low: close, close, volume: 1.0, taker_buy: None, closed: false };
         c.set_live(Some(tick(200.0)));
         c.render(T);
         let sma = |c: &Chart| c.studies[0].lines[0].values.clone();
@@ -8617,7 +8539,7 @@ mod tests {
         c.set_candles(candles(6000));
         c.set_studies("ema:200,sma:50,bb:20:2,rsi:14,stochrsi:14:14:3:3,macd:12:26:9,atr:14,keltner:20:2:10,ichimoku:9:26:52:26,vwap:0:1:2:3");
         let last = *c.candles().last().unwrap();
-        let tick = |close: f64| LiveBar { open_time: last.open_time + HOUR, open: 400.0, high: 420.0, low: 380.0, close, volume: 50.0, closed: false };
+        let tick = |close: f64| LiveBar { open_time: last.open_time + HOUR, open: 400.0, high: 420.0, low: 380.0, close, volume: 50.0, taker_buy: None, closed: false };
         c.set_live(Some(tick(400.0)));
         c.render(0);
         for (k, close) in [410.0, 385.5, 419.0].into_iter().enumerate() {
@@ -8850,11 +8772,76 @@ mod tests {
         let b = Anchor { time: (t0 + 45 * 300_000) as f64, price: 59_800.0 };
         c.set_drawings(vec![DrawingShape::new(Some(1), DrawingKind::VolumeProfile, vec![a, b])]);
         let bare = c.place(&c.drawings[0], false).unwrap().vprofile.unwrap();
-        assert!(bare.total_vol > 0.0 && bare.net_delta < 0.0, "totals keep the candles' split");
+        assert!(bare.total_vol > 0.0 && bare.net_delta == 0.0, "candles without per-price flow contribute no delta");
         assert_eq!(bare.max_abs_delta, 0.0, "a candle does not say which price was bought");
+        // Rendering with no footprint draws no delta-colored rects and shows the coverage note.
+        c.set_hidden("volume,ribbon,ema200,liquidations");
+        let frame = c.render(0).clone();
+        let dpos = Color::hex(0x74ff79);
+        let dneg = Color::hex(0x8f4ffe);
+        assert!(!frame.colors.chunks(4).any(|v| (v[0] == dpos.r && v[1] == dpos.g && v[2] == dpos.b) || (v[0] == dneg.r && v[1] == dneg.g && v[2] == dneg.b)), "no delta rects without flow");
+        assert!(frame.texts.iter().any(|t| t.text.contains("\u{0394} needs trade data")), "FRVP coverage note present: {:?}", frame.texts);
         c.set_frvp_feed(vec![], vec![], vec![FrvpFlowBar { time: t0 + 25 * 300_000, dur_ms: 300_000, levels: vec![(59_875.0, 59_875.0, 100.0, 20.0)] }]);
         let fed = c.place(&c.drawings[0], false).unwrap().vprofile.unwrap();
         assert!((fed.max_abs_delta - 80.0).abs() < 1e-9, "{}", fed.max_abs_delta);
+        assert!((fed.net_delta - 80.0).abs() < 1e-9, "{}", fed.net_delta);
+    }
+
+    #[test]
+    fn the_fixed_range_summary_shows_no_delta_without_trades_and_reads_its_percent_over_real_volume() {
+        let mut c = Chart::new(ChartTimeframe::M5);
+        c.resize(1000.0, 600.0, 1.0);
+        let t0 = 1_700_000_000_000i64;
+        let candles: Vec<Candle> = (0..60)
+            .map(|i| {
+                let p = 60_000.0 - i as f64 * 5.0;
+                Candle { open_time: t0 + i * 300_000, open: p, high: p + 4.5, low: p - 7.5, close: p - 5.0, volume: 10.0, quote_volume: None, taker_buy: Some(4.0) }
+            })
+            .collect();
+        c.set_candles(candles);
+        c.render(0);
+        let a = Anchor { time: (t0 + 1 * 300_000) as f64, price: 60_000.0 };
+        let b = Anchor { time: (t0 + 58 * 300_000) as f64, price: 59_700.0 };
+        c.set_drawings(vec![DrawingShape::new(Some(1), DrawingKind::VolumeProfile, vec![a, b])]);
+        c.set_hidden("volume,ribbon,ema200,liquidations");
+        let bare = c.place(&c.drawings[0], false).unwrap().vprofile.unwrap();
+        assert!(!bare.has_delta && bare.real_vol == 0.0);
+        let frame = c.render(0).clone();
+        let pill = frame.texts.iter().find(|t| t.text.starts_with("Vol ")).unwrap_or_else(|| panic!("summary pill in {:?}", frame.texts.iter().map(|t| &t.text).collect::<Vec<_>>())).text.clone();
+        assert!(pill.contains("\u{0394} \u{2014}") && !pill.contains("+0"), "no delta, not a green zero: {pill}");
+        c.set_frvp_feed(vec![], vec![], vec![FrvpFlowBar { time: t0 + 25 * 300_000, dur_ms: 300_000, levels: vec![(59_875.0, 59_875.0, 100.0, 20.0)] }]);
+        let fed = c.place(&c.drawings[0], false).unwrap().vprofile.unwrap();
+        assert!(fed.has_delta && fed.real_vol > 0.0 && fed.real_vol < fed.total_vol, "partial coverage: {} of {}", fed.real_vol, fed.total_vol);
+        let frame = c.render(0).clone();
+        let pill = frame.texts.iter().find(|t| t.text.starts_with("Vol ")).unwrap_or_else(|| panic!("fed pill in {:?}", frame.texts.iter().map(|t| &t.text).collect::<Vec<_>>())).text.clone();
+        let over_real = format!("({:.1}%", fed.net_delta / fed.real_vol * 100.0);
+        let over_total = format!("({:.1}%", fed.net_delta / fed.total_vol * 100.0);
+        assert!(pill.contains(&over_real), "percent over real volume: {pill}");
+        assert!(!pill.contains(&over_total), "not over the estimated total: {pill}");
+    }
+
+    #[test]
+    fn the_fixed_range_note_slides_left_when_its_box_starts_near_the_right_edge() {
+        let mut c = Chart::new(ChartTimeframe::M5);
+        c.resize(1000.0, 600.0, 1.0);
+        let t0 = 1_700_000_000_000i64;
+        let candles: Vec<Candle> = (0..60)
+            .map(|i| {
+                let p = 60_000.0 - i as f64 * 5.0;
+                Candle { open_time: t0 + i * 300_000, open: p, high: p + 4.5, low: p - 7.5, close: p - 5.0, volume: 10.0, quote_volume: None, taker_buy: Some(4.0) }
+            })
+            .collect();
+        c.set_candles(candles);
+        c.render(0);
+        let a = Anchor { time: (t0 + 56 * 300_000) as f64, price: 59_800.0 };
+        let b = Anchor { time: (t0 + 59 * 300_000) as f64, price: 59_700.0 };
+        c.set_drawings(vec![DrawingShape::new(Some(1), DrawingKind::VolumeProfile, vec![a, b])]);
+        c.set_hidden("volume,ribbon,ema200,liquidations");
+        let frame = c.render(0).clone();
+        let note = frame.texts.iter().find(|t| t.text.starts_with("\u{0394} needs trade data")).expect("coverage note");
+        let right = c.panes.first().expect("a price pane").plot.right();
+        let w = note.text.chars().count() as f32 * (c.theme.font_px - 1.0).max(9.0) * 0.62;
+        assert!(note.x + w <= right, "the note at {} ({w} wide) ends inside the plot's right edge {right}", note.x);
     }
 
     #[test]
@@ -8866,7 +8853,7 @@ mod tests {
         };
         let live_open = closed_open + 300_000;
         let live_price = closed_close + 250.0;
-        c.set_live(Some(LiveBar { open_time: live_open, open: closed_close, high: live_price, low: closed_close, close: live_price, volume: 10.0, closed: false }));
+        c.set_live(Some(LiveBar { open_time: live_open, open: closed_close, high: live_price, low: closed_close, close: live_price, volume: 10.0, taker_buy: None, closed: false }));
         assert_eq!(c.close_at(closed_open), Some(closed_close));
         assert_eq!(c.close_at(live_open), Some(live_price));
         assert_eq!(c.close_at(i64::MAX), Some(live_price));
@@ -9131,5 +9118,425 @@ mod tests {
         c.set_wall_clock(clock);
         let set = c.book_walls();
         assert!(set.contains(&format!("\"now\":{clock}")), "wall clock used for now: {set}");
+    }
+
+    /// The bar forming after `chart()`'s 500, at 129 to 131.
+    fn forming(volume: f64, taker_buy: Option<f64>) -> LiveBar {
+        LiveBar { open_time: candles(500)[499].open_time + HOUR, open: 130.0, high: 131.0, low: 129.0, close: 130.5, volume, taker_buy, closed: false }
+    }
+
+    /// A fixed range profile over the last ten closed bars and the forming one.
+    fn over_the_end(c: &mut Chart) {
+        let end = candles(500)[499].open_time + HOUR;
+        let (a, b) = (Anchor { time: (end - 10 * HOUR) as f64, price: 120.0 }, Anchor { time: end as f64, price: 140.0 });
+        c.set_drawings(vec![DrawingShape::new(Some(1), DrawingKind::VolumeProfile, vec![a, b])]);
+    }
+
+    fn vprofile(c: &Chart) -> VolumeProfileData {
+        c.place(&c.drawings[0], false).expect("placed").vprofile.expect("a profile")
+    }
+
+    #[test]
+    fn a_live_bar_moves_the_fixed_range_profile_and_its_vwap_on_the_same_frame() {
+        let mut c = chart();
+        let now = 1_800_000_000_000;
+        c.set_hidden("volume,ribbon,ema200,liquidations");
+        c.set_live(Some(forming(100.0, Some(50.0))));
+        over_the_end(&mut c);
+        c.render(now);
+        let before = vprofile(&c);
+        let closed: f64 = candles(500)[490..].iter().map(|k| k.volume).sum();
+        assert!((before.total_vol - closed - 100.0).abs() < 1e-6, "{}", before.total_vol);
+        c.set_live(Some(forming(1_000.0, Some(50.0))));
+        assert!(c.needs_render(now), "a volume-only tick redraws a fixed range profile");
+        c.render(now);
+        let after = vprofile(&c);
+        assert!((after.total_vol - before.total_vol - 900.0).abs() < 1e-6);
+        assert_eq!((before.net_delta, after.net_delta), (0.0, 0.0), "without per-price trades, net_delta stays 0");
+        assert!(after.vwap != before.vwap);
+    }
+
+    /// The last value of each of the two delta studies.
+    fn deltas(c: &Chart) -> Vec<f64> {
+        c.studies.iter().map(|s| s.candles.last().and_then(|k| k.map(|k| k[3])).filter(|_| s.lines.is_empty()).unwrap_or_else(|| s.lines[0].values.last().copied().flatten().expect("a figure"))).collect()
+    }
+
+    #[test]
+    fn a_sell_lowers_the_live_delta_and_its_sum_on_the_next_frame() {
+        let now = 1_800_000_000_000;
+        // With the buyers on the bar, and with them only in the trades pushed.
+        for pushed in [false, true] {
+            let mut c = chart();
+            c.set_studies("cvd,volumedelta");
+            let at = forming(0.0, None).open_time;
+            let print = |qty: f64, buy: bool| Print { time: at + 1_000, price: 130.0, qty, buy };
+            if pushed {
+                c.set_live(Some(forming(10.0, None)));
+                c.push_trades(&[print(5.0, true), print(5.0, false)]);
+            } else {
+                c.set_live(Some(forming(10.0, Some(5.0))));
+            }
+            c.render(now);
+            let before = deltas(&c);
+            assert_eq!(before[1], 0.0, "five bought, five sold");
+            if pushed {
+                c.push_trades(&[print(5.0, false)]);
+                c.set_live(Some(forming(15.0, None)));
+            } else {
+                c.set_live(Some(forming(15.0, Some(5.0))));
+            }
+            // Within the throttle of the other studies.
+            c.render(now + 10);
+            let after = deltas(&c);
+            assert_eq!((after[0] - before[0], after[1]), (-5.0, -5.0), "pushed: {pushed}");
+        }
+    }
+
+    #[test]
+    fn the_session_profile_reads_the_bars_real_buyers() {
+        let mut c = chart();
+        let mut bars = candles(500);
+        for b in &mut bars {
+            b.taker_buy = Some(1.0);
+        }
+        c.set_candles(bars.clone());
+        c.set_studies("sessiontpo");
+        c.render(1_800_000_000_000);
+        let (profiles, ..) = c.session_tpo_state().expect("sessions");
+        let session = &profiles.sessions[profiles.sessions.len() - 2];
+        let volume = session.volume.as_ref().expect("a side profile");
+        assert_eq!((volume.sum_buy, volume.sum_sell, volume.max_delta), (0.0, 0.0, 0.0), "Source::Footprint with no footprint yields zero delta");
+        assert!(volume.sum_total > 0.0 && !volume.coverage.estimated_source);
+        // Explicitly selecting Source::Bars (param index 10 = 1) reads the bars' real buyers as a labelled estimate.
+        c.set_studies("sessiontpo:0:10:0:100:70:0:0:1:0:2:1");
+        c.render(1_800_000_000_000);
+        let (profiles, ..) = c.session_tpo_state().expect("sessions");
+        let session = &profiles.sessions[profiles.sessions.len() - 2];
+        let volume = session.volume.as_ref().expect("a side profile");
+        assert!(volume.coverage.estimated_source);
+        assert!((volume.sum_buy - session.periods as f64).abs() < 1e-6, "one bought a bar: {}", volume.sum_buy);
+    }
+
+    fn row_of(time: i64, price: f64, buy: f64, sell: f64) -> footprint::Bar {
+        footprint::Bar { time, levels: vec![(price, buy, sell)], step: 1.0, ..Default::default() }
+    }
+
+    fn visible(c: &Chart) -> crate::visible_profile::VisibleProfile {
+        let study = c.studies.iter().find(|s| s.kind == StudyKind::VisibleProfile).expect("vpvr").clone();
+        c.visible_profile(&study).expect("bars on screen")
+    }
+
+    #[test]
+    fn a_footprint_row_holding_a_coin_does_not_stand_for_the_forming_bar() {
+        let mut c = chart();
+        c.set_studies("vpvr");
+        let at = forming(0.0, None).open_time;
+        c.set_footprint(vec![row_of(at, 110.0, 1.0, 0.0)], 1.0, true);
+        c.set_live(Some(LiveBar { high: 150.5, low: 150.0, open: 150.0, close: 150.2, ..forming(100_000.0, None) }));
+        c.render(1_800_000_000_000);
+        let p = visible(&c);
+        let poc = p.level("poc").unwrap();
+        assert!((150.0..=150.6).contains(&poc), "in the live bar's range: {poc}");
+        assert!(p.total.iter().sum::<f64>() > 100_000.0);
+    }
+
+    #[test]
+    fn a_pushed_trade_is_in_every_profile_on_the_next_frame_and_counts_once() {
+        let now = 1_800_000_000_000;
+        let mut c = chart();
+        c.set_studies("vpvr,sessiontpo");
+        let at = forming(0.0, None).open_time;
+        c.set_live(Some(forming(7.0, None)));
+        over_the_end(&mut c);
+        c.render(now);
+        let session_sold = |c: &Chart| c.session_tpo_state().unwrap().0.sessions.last().unwrap().volume.as_ref().unwrap().sum_sell;
+        let session_sold_at = |c: &Chart, price: f64| {
+            let s = c.session_tpo_state().unwrap().0;
+            let v = s.sessions.last().unwrap().volume.as_ref().unwrap();
+            let k = ((price / s.row + 0.5).floor() as i64 - v.r_min) as usize;
+            v.sell[k]
+        };
+        let sold_at = |c: &Chart, price: f64| {
+            let p = visible(c);
+            p.down[p.row_of(price)]
+        };
+        let fr = vprofile(&c);
+        assert_eq!((session_sold(&c), sold_at(&c, 130.2), c.footprint_bar(at as f64)), (0.0, 0.0, String::new()));
+
+        let trade = Print { time: at + 1_000, price: 130.2, qty: 7.0, buy: false };
+        c.push_trades(&[trade]);
+        assert!(c.needs_render(now));
+        c.render(now);
+        assert_eq!((session_sold(&c), session_sold_at(&c, 130.2), sold_at(&c, 130.2)), (7.0, 7.0, 7.0));
+        assert_eq!(fr.net_delta, 0.0, "no per-price delta before trades arrive");
+        assert!((vprofile(&c).net_delta - fr.net_delta + 7.0).abs() < 1e-6, "0 real delta became -7 sold");
+        assert!(c.footprint_bar(at as f64).contains("\"sell\":7,"), "{}", c.footprint_bar(at as f64));
+        // Past what the candle has heard, the trade adds to the fixed range.
+        c.push_trades(&[Print { qty: 5.0, ..trade }]);
+        assert!((vprofile(&c).total_vol - fr.total_vol - 5.0).abs() < 1e-6);
+        c.clear_trades();
+        assert_eq!((session_sold(&c), c.footprint_bar(at as f64)), (0.0, String::new()));
+
+        // The history's row for the bar arrives holding the trade, and the join says so.
+        c.push_trades(&[trade]);
+        c.set_footprint(vec![row_of(at, 130.0, 0.0, 7.0)], 1.0, true);
+        c.set_trade_join(at + 2_000);
+        c.push_trades(&[trade]);
+        c.render(now);
+        assert_eq!((session_sold(&c), sold_at(&c, 130.0), sold_at(&c, 130.2)), (7.0, 7.0, 0.0), "once");
+        // A trade after the join adds to the row.
+        c.push_trades(&[Print { time: at + 3_000, qty: 2.0, ..trade }]);
+        assert_eq!(session_sold(&c), 9.0);
+        // A bar opening after the join is the tape's alone, whatever row arrives for it.
+        let next = at + HOUR;
+        c.set_live(Some(LiveBar { open_time: next, ..forming(3.0, None) }));
+        c.push_trades(&[Print { time: next + 10, qty: 3.0, ..trade }]);
+        c.set_footprint(vec![row_of(at, 130.0, 0.0, 7.0), row_of(next, 130.0, 0.0, 3.0)], 1.0, true);
+        let row = &c.footprint[c.footprint.len() - 1];
+        assert_eq!((row.time, row.levels.iter().map(|l| l.2).sum::<f64>()), (next, 3.0));
+    }
+
+    #[test]
+    fn packed_footprint_bars_are_read_only_from_the_first_that_changed() {
+        let mut c = chart();
+        let read = std::cell::RefCell::new(Vec::new());
+        let set = |c: &mut Chart, keys: &[(i64, u64)], grid: f64| {
+            read.borrow_mut().clear();
+            c.set_footprint_keyed(keys.to_vec(), grid, true, |i| {
+                read.borrow_mut().push(i);
+                Some(row_of(keys[i].0, 100.0, keys[i].1 as f64, 0.0))
+            });
+            read.borrow().clone()
+        };
+        let held = |c: &Chart| c.footprint.iter().map(|b| (b.time, b.levels[0].1)).collect::<Vec<_>>();
+        assert_eq!(set(&mut c, &[(1, 1), (2, 1), (3, 1)], 1.0), [0, 1, 2]);
+        assert_eq!(set(&mut c, &[(1, 1), (2, 1), (3, 2)], 1.0), [2]);
+        assert_eq!(set(&mut c, &[(1, 1), (2, 1), (3, 2), (4, 1)], 1.0), [3]);
+        assert_eq!(set(&mut c, &[(1, 1), (3, 2), (4, 1)], 1.0), [1, 2]);
+        assert_eq!(held(&c), [(1, 1.0), (3, 2.0), (4, 1.0)]);
+        assert_eq!(set(&mut c, &[(1, 1), (3, 2), (4, 1)], 2.0), [] as [usize; 0]);
+        assert_eq!(c.footprint_grid, 2.0);
+        // Set whole in between, the next packed call reads everything.
+        c.set_footprint(vec![row_of(9, 100.0, 1.0, 0.0)], 2.0, true);
+        assert_eq!(set(&mut c, &[(1, 1), (3, 2)], 2.0), [0, 1]);
+        assert_eq!(held(&c), [(1, 1.0), (3, 2.0)]);
+    }
+
+    fn pr(at: i64, qty: f64, buy: bool) -> Print { Print { time: at, price: 130.2, qty, buy } }
+
+    fn closed_at(at: i64, volume: f64) -> Candle {
+        Candle { open_time: at, open: 130.0, high: 131.0, low: 129.0, close: 130.5, volume, quote_volume: None, taker_buy: None }
+    }
+
+    fn row_at(time: i64, price: f64, buy: f64, sell: f64) -> footprint::Bar {
+        footprint::Bar { time, levels: vec![(price, buy, sell)], step: 1.0, ..Default::default() }
+    }
+
+    fn sold(bars: &[footprint::Bar], time: i64) -> f64 {
+        bars.iter().filter(|b| b.time == time).flat_map(|b| &b.levels).map(|l| l.2).sum()
+    }
+
+    #[test]
+    fn a_join_moved_on_without_a_newer_row_keeps_the_closed_bars_trades() {
+        let at = forming(0.0, None).open_time;
+        let next = at + HOUR;
+        // With no row for the bar, and with a row read before the tape began.
+        for held in [0.0, 1.0] {
+            let mut c = chart();
+            if held > 0.0 {
+                c.set_footprint(vec![row_at(at, 130.0, 0.0, held)], 1.0, true);
+                c.set_trade_join(at + 500);
+            }
+            c.set_live(Some(forming(5.0, None)));
+            c.push_trades(&[pr(at + 1_000, 5.0, false)]);
+            let mut bars = candles(500);
+            bars.push(closed_at(at, 5.0 + held));
+            c.set_candles(bars);
+            c.set_live(Some(LiveBar { open_time: next, ..forming(3.0, None) }));
+            c.push_trades(&[pr(next + 10, 3.0, false)]);
+            assert_eq!(sold(&c.footprint, at), 5.0 + held);
+            // The stream reconnects: the join moves on with no row read.
+            c.set_trade_join(next + 5_000);
+            assert_eq!((sold(&c.footprint, at), sold(&c.footprint, next)), (5.0 + held, 3.0), "held {held}");
+            // A read holding the whole closed bar stands for the tape's trades.
+            let rows = vec![row_at(at, 130.0, 0.0, 6.0)];
+            c.set_footprint_keyed(vec![(at, 7)], 1.0, true, |i| Some(rows[i].clone()));
+            c.set_trade_join(next + 6_000);
+            assert_eq!((sold(&c.footprint, at), sold(&c.footprint, next)), (6.0, 3.0), "held {held}");
+            assert!(c.footprint_tape.tape.bar(at).is_none());
+        }
+    }
+
+    #[test]
+    fn a_row_sent_again_for_a_bar_the_tape_heard_whole_takes_its_place_at_the_join_and_the_next_bar_stays_the_tapes() {
+        let at = forming(0.0, None).open_time;
+        let next = at + HOUR;
+        let flow = |bars: &[footprint::Bar], time: i64| -> (f64, f64) {
+            bars.iter().filter(|b| b.time == time).flat_map(|b| &b.levels).fold((0.0, 0.0), |(buy, sell), l| (buy + l.1, sell + l.2))
+        };
+        let mut c = chart();
+        c.set_live(Some(forming(5.0, None)));
+        // The tape joined before bar B opened: its first trade is in the bar before, so B is the tape's whole.
+        c.push_trades(&[pr(at - 1_000, 2.0, false)]);
+        c.push_trades(&[pr(at + 1_000, 5.0, false)]);
+        // The history's rows first reach the bar before B, then a keyed resend adds B's row (it holds B whole).
+        let rows = [row_at(at - HOUR, 130.0, 0.0, 2.0), row_at(at, 130.0, 1.0, 6.0)];
+        c.set_footprint_keyed(vec![(at - HOUR, 1)], 1.0, true, |i| Some(rows[i].clone()));
+        c.set_footprint_keyed(vec![(at - HOUR, 1), (at, 2)], 1.0, true, |i| Some(rows[i].clone()));
+        assert_eq!(flow(&c.footprint, at), (0.0, 5.0), "until the join says so, B is what the tape heard of it");
+        // B+1 opens: its trades are the tape's alone.
+        c.set_live(Some(LiveBar { open_time: next, ..forming(3.0, None) }));
+        c.push_trades(&[pr(next + 10, 3.0, false)]);
+        // The join moves to B+1's open: B's row stands in place of the tape's trades, once.
+        c.set_trade_join(next);
+        assert_eq!(flow(&c.footprint, at), (1.0, 6.0), "B is the history's row alone: no trade of the tape's counted over it");
+        assert_eq!(flow(&c.footprint, next), (0.0, 3.0), "B+1 stays the tape's alone");
+        assert!(c.footprint_tape.tape.bar(at).is_none(), "the tape's bar for B is let go");
+        assert!(c.footprint_tape.tape.bar(next).is_some());
+        // A trade after the join is added to B+1 only.
+        c.push_trades(&[pr(next + 20, 2.0, true)]);
+        assert_eq!((flow(&c.footprint, at), flow(&c.footprint, next)), ((1.0, 6.0), (2.0, 3.0)));
+    }
+
+    #[test]
+    fn a_bars_delta_stands_as_it_closes() {
+        let now = 1_800_000_000_000;
+        let mut c = chart();
+        let mut bars = candles(500);
+        for b in &mut bars {
+            b.taker_buy = None;
+        }
+        c.set_candles(bars.clone());
+        c.set_studies("volumedelta");
+        let at = forming(0.0, None).open_time;
+        c.set_live(Some(forming(10.0, None)));
+        c.push_trades(&[pr(at + 1_000, 10.0, false)]);
+        c.render(now);
+        let delta = |c: &Chart, back: usize| c.studies[0].lines[0].values.iter().rev().nth(back).copied().flatten();
+        assert_eq!(delta(&c, 0), Some(-10.0));
+        bars.push(closed_at(at, 10.0));
+        c.set_candles(bars.clone());
+        assert_eq!(delta(&c, 0), Some(-10.0), "closed: the row still says who sold");
+        // Rows read after the candles are read by them too.
+        let before = bars[499].open_time;
+        c.set_footprint(vec![row_at(before, 130.0, 0.0, bars[499].volume)], 1.0, true);
+        c.render(now + 1_000);
+        assert_eq!(delta(&c, 1), Some(-bars[499].volume));
+    }
+
+    #[test]
+    fn the_bubbles_bins_have_their_own_join() {
+        let mut c = chart();
+        let at = forming(0.0, None).open_time;
+        c.set_live(Some(forming(7.0, None)));
+        c.set_footprint(vec![], 1.0, true);
+        c.set_trade_join(at + 1_000);
+        c.push_trades(&[pr(at + 2_000, 7.0, false)]);
+        c.set_bubble_bins(vec![row_at(at - HOUR, 130.0, 0.0, 1.0), row_at(at, 130.0, 0.0, 7.0)], 1.0);
+        c.set_bubble_join(at + 3_000);
+        assert_eq!(sold(&c.bubble_bins, at), 7.0, "one trade, counted once");
+        assert_eq!(sold(&c.footprint, at), 7.0, "the footprint's tape is as it was");
+        c.push_trades(&[pr(at + 4_000, 2.0, false)]);
+        assert_eq!((sold(&c.bubble_bins, at), sold(&c.footprint, at)), (9.0, 9.0));
+    }
+
+    #[test]
+    fn a_row_set_before_the_first_trade_never_replaces_the_tape_at_a_later_join() {
+        let at = forming(0.0, None).open_time;
+        let next = at + HOUR;
+        let mut c = chart();
+        c.set_live(Some(forming(5.0, None)));
+        c.set_footprint(vec![row_at(at, 130.0, 0.0, 1.0)], 1.0, true);
+        c.set_bubble_bins(vec![row_at(at, 130.0, 0.0, 1.0)], 1.0);
+        // No join set: the first trade is where the tape begins, after those rows.
+        c.push_trades(&[pr(at + 1_000, 5.0, false)]);
+        assert_eq!((sold(&c.footprint, at), sold(&c.bubble_bins, at)), (6.0, 6.0));
+        let mut bars = candles(500);
+        bars.push(closed_at(at, 6.0));
+        c.set_candles(bars);
+        c.set_live(Some(LiveBar { open_time: next, ..forming(3.0, None) }));
+        c.push_trades(&[pr(next + 10, 3.0, false)]);
+        // The stream reconnects: both joins move on with no row read.
+        c.set_trade_join(next + 5_000);
+        c.set_bubble_join(next + 5_000);
+        assert_eq!((sold(&c.footprint, at), sold(&c.bubble_bins, at)), (6.0, 6.0));
+    }
+
+    #[test]
+    fn buyers_that_are_not_a_number_of_coins_count_as_unknown() {
+        let at = forming(0.0, None).open_time;
+        for bad in [f64::INFINITY, f64::NAN, -3.0] {
+            let mut c = chart();
+            c.set_studies("volumedelta");
+            c.set_footprint(vec![row_at(at, 130.0, 0.0, 10.0)], 1.0, true);
+            c.set_live(Some(forming(10.0, Some(bad))));
+            c.render(1_800_000_000_000);
+            let delta = c.studies[0].lines[0].values.iter().rev().next().copied().flatten();
+            assert_eq!(delta, Some(-10.0), "taker_buy {bad}");
+        }
+    }
+
+    #[test]
+    fn a_tiny_trade_does_not_put_the_order_flow_feed_out_of_its_bar() {
+        let mut c = chart();
+        let at = forming(0.0, None).open_time;
+        let mut bars = candles(500);
+        bars.push(Candle { open_time: at, open: 130.0, high: 150.0, low: 100.0, close: 130.0, volume: 100_000.0, quote_volume: None, taker_buy: None });
+        let flow: Vec<FrvpFlowBar> = (0..12).map(|i| FrvpFlowBar { time: at + i * 300_000, dur_ms: 300_000, levels: vec![(120.0, 120.0, 100_000.0 / 12.0, 0.0)] }).collect();
+        c.set_live(Some(LiveBar { open_time: at + HOUR, ..forming(1.0, None) }));
+        c.set_candles(bars);
+        c.set_frvp_feed(vec![], vec![], flow);
+        over_the_end(&mut c);
+        c.render(1_800_000_000_000);
+        let before = vprofile(&c);
+        c.push_trades(&[Print { time: at + HOUR - 1_000, price: 130.0, qty: 0.001, buy: true }]);
+        let after = vprofile(&c);
+        assert_eq!(before.poc_price, after.poc_price);
+        assert!((before.total_vol - after.total_vol).abs() < 1.0, "{} {}", before.total_vol, after.total_vol);
+    }
+
+    #[test]
+    fn a_feed_holding_part_of_a_bar_does_not_rescale_the_profile() {
+        let mut c = chart();
+        c.set_live(Some(forming(100.0, None)));
+        over_the_end(&mut c);
+        c.render(1_800_000_000_000);
+        let plain = vprofile(&c).total_vol;
+        let bar = candles(500)[495];
+        let flow: Vec<FrvpFlowBar> = (0..6).map(|i| FrvpFlowBar { time: bar.open_time + i * 300_000, dur_ms: 300_000, levels: vec![(bar.close, bar.close, bar.volume / 12.0, 0.0)] }).collect();
+        c.set_frvp_feed(vec![], vec![], flow);
+        let fed = vprofile(&c).total_vol;
+        assert!((fed - plain).abs() < 1e-6, "{plain} {fed}");
+    }
+
+    #[test]
+    fn a_feed_bar_straddling_the_ranges_start_is_taken_in_part() {
+        const M: i64 = 60_000;
+        let base = 20_000 * DAY;
+        let bars: Vec<Candle> = (0..12).map(|i| Candle { open_time: base + i * M, open: 130.0, high: 131.0, low: 129.0, close: 130.0, volume: 100.0, quote_volume: None, taker_buy: Some(50.0) }).collect();
+        let mut c = Chart::new(ChartTimeframe::M1);
+        c.resize(1000.0, 600.0, 1.0);
+        c.set_candles(bars);
+        c.set_live(Some(LiveBar { open_time: base + 12 * M, open: 130.0, high: 131.0, low: 129.0, close: 130.0, volume: 3_000.0, taker_buy: None, closed: false }));
+        let (a, b) = (Anchor { time: (base + 4 * M) as f64, price: 120.0 }, Anchor { time: (base + 12 * M) as f64, price: 140.0 });
+        c.set_drawings(vec![DrawingShape::new(Some(1), DrawingKind::VolumeProfile, vec![a, b])]);
+        c.render(base + 13 * M);
+        let plain = vprofile(&c).total_vol;
+        assert!((plain - 3_800.0).abs() < 1e-6, "{plain}");
+        let flow: Vec<FrvpFlowBar> = (0..2).map(|i| FrvpFlowBar { time: base + i * 5 * M, dur_ms: 5 * M, levels: vec![(130.0, 130.0, 250.0, 250.0)] }).collect();
+        c.set_frvp_feed(vec![], vec![], flow);
+        let fed = vprofile(&c).total_vol;
+        assert!((fed - 3_800.0).abs() < 1e-6, "{fed}");
+    }
+
+    #[test]
+    fn the_tapes_cap_takes_its_oldest_bars_off_the_rows_too() {
+        use muara_core::indicators::live_flow::MAX_BARS;
+        let mut c = chart();
+        let at = forming(0.0, None).open_time;
+        let prints: Vec<Print> = (0..MAX_BARS as i64 + 5).map(|i| pr(at + i * HOUR + 1, 1.0, false)).collect();
+        c.push_trades(&prints);
+        assert_eq!(c.footprint_tape.tape.opens().count(), MAX_BARS);
+        assert_eq!((c.footprint.len(), c.footprint_tape.under.len()), (MAX_BARS, MAX_BARS));
     }
 }

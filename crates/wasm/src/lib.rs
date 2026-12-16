@@ -12,6 +12,7 @@ mod text;
 use js_sys::{Array, Object};
 use muara_codec::TickCandles;
 use muara_core::chart::{engine_series, profile_overlay, profile_spec_for};
+use muara_core::indicators::live_flow::decode_prints;
 use muara_core::indicators::profile::ProfileBasis;
 use muara_core::indicators::{rsi, stoch_rsi};
 use muara_core::live::{Kline, LiveBar, LiveFeed};
@@ -154,8 +155,50 @@ impl ChartEngine {
         self.chart.set_level_bars(daily, candles(time, open, high, low, close, volume));
     }
 
+    /// The forming bar with its buyers unknown: they are read off its footprint row, else estimated.
     pub fn set_live(&mut self, open_time: f64, open: f64, high: f64, low: f64, close: f64, volume: f64) {
-        self.chart.set_live(Some(LiveBar { open_time: open_time as i64, open, high, low, close, volume, closed: false }));
+        self.set_live_taker(open_time, open, high, low, close, volume, -1.0);
+    }
+
+    /// The forming bar with what market buyers took of its volume; below 0 where unknown.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_live_taker(&mut self, open_time: f64, open: f64, high: f64, low: f64, close: f64, volume: f64, taker_buy: f64) {
+        self.chart.set_live(Some(LiveBar { open_time: open_time as i64, open, high, low, close, volume, taker_buy: (taker_buy.is_finite() && taker_buy >= 0.0).then_some(taker_buy), closed: false }));
+    }
+
+    /// Live trades for the tape, as `[time_ms, price, qty, buy (1 the taker bought, 0 sold), …]`, oldest
+    /// first; qty in coins. A trade with any other side value (or a time that is not finite) is skipped. They go into the footprint's rows at once, so the footprint, the visible,
+    /// session and fixed range profiles and the forming bar's delta read them on the next frame. A
+    /// trade before the join (`set_trade_join`, else the first trade ever pushed) is the history's and
+    /// is left out. Nothing tells one trade from another: push each once. The candle itself (price,
+    /// volume) still comes from `set_live`.
+    pub fn push_trades(&mut self, flat: &[f64]) {
+        self.chart.push_trades(&decode_prints(flat));
+    }
+
+    /// The footprint history covers every trade before `time_ms`. Call with the time the history was
+    /// read (never earlier than the trade stream began), after its rows are set; again after each read
+    /// and after the stream reconnects. A bar the tape holds is let go (all of it once closed, else its
+    /// trades before `time_ms`) only where a row new or holding more volume was set for it since the
+    /// last call; otherwise the tape keeps it. The join moves forward only. It does not touch the
+    /// bubbles' own bins: see `set_bubble_join`.
+    pub fn set_trade_join(&mut self, time_ms: f64) {
+        if time_ms.is_finite() && time_ms > 0.0 {
+            self.chart.set_trade_join(time_ms as i64);
+        }
+    }
+
+    /// `set_trade_join` for the bins of `set_bubble_bins`, which are fetched apart from the footprint:
+    /// call with the time those bins were read, after they are set.
+    pub fn set_bubble_join(&mut self, time_ms: f64) {
+        if time_ms.is_finite() && time_ms > 0.0 {
+            self.chart.set_bubble_join(time_ms as i64);
+        }
+    }
+
+    /// Forgets the tape and its joins: another market's trades follow.
+    pub fn clear_trades(&mut self) {
+        self.chart.clear_trades();
     }
 
     pub fn clear_live(&mut self) {
@@ -667,34 +710,58 @@ impl ChartEngine {
         self.chart.set_bubble_bins(footprint_bars(flat), bin);
     }
 
+    /// Only the bars from the first that differs from the last call are read again.
     pub fn set_footprint(&mut self, flat: &[f64], grid: f64, fitted: bool) {
-        self.chart.set_footprint(footprint_bars(flat), grid, fitted);
+        let (keys, at) = bar_marks(flat, 4, 3);
+        self.chart.set_footprint_keyed(keys, grid, fitted, |i| plain_bar(one_bar(flat, &at, i)));
     }
 }
 
-/// Footprint bars from `[time, count, max delta, min delta, then price, bought, sold a level…]` a bar.
-fn footprint_bars(flat: &[f64]) -> Vec<muara_render::footprint::Bar> {
-    {
-        let mut bars = Vec::new();
-        let mut i = 0usize;
-        while i + 3 < flat.len() {
-            let time = flat[i] as i64;
-            let count = flat[i + 1].max(0.0) as usize;
-            let (max_delta, min_delta) = (finite_or_zero(flat[i + 2]), finite_or_zero(flat[i + 3]));
-            i += 4;
-            let end = (i + count * 3).min(flat.len());
-            let levels = flat[i..end]
-                .chunks_exact(3)
-                .filter(|c| c[0].is_finite() && c[0] > 0.0 && c[1].is_finite() && c[2].is_finite())
-                .map(|c| (c[0], c[1], c[2]))
-                .collect::<Vec<_>>();
-            i = end;
-            if !levels.is_empty() {
-                bars.push(muara_render::footprint::Bar { time, levels, max_delta, min_delta, ..Default::default() });
-            }
-        }
-        bars
+/// Where each packed bar sits, and its `(time, hash)`: `header` numbers, the second the count of
+/// levels, then `per` numbers a level.
+fn bar_marks(flat: &[f64], header: usize, per: usize) -> (Vec<(i64, u64)>, Vec<(usize, usize)>) {
+    let (mut keys, mut at) = (Vec::new(), Vec::new());
+    let seed = ((header as u64) << 8) ^ (per as u64);
+    let mut i = 0usize;
+    while i + header <= flat.len() {
+        let count = flat[i + 1].max(0.0) as usize;
+        let end = count.saturating_mul(per).saturating_add(i + header).min(flat.len());
+        let hash = flat[i..end].iter().fold(seed, |h, v| (h.rotate_left(5) ^ v.to_bits()).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95));
+        keys.push((flat[i] as i64, hash));
+        at.push((i, end));
+        i = end;
     }
+    (keys, at)
+}
+
+fn one_bar<'a>(flat: &'a [f64], at: &[(usize, usize)], i: usize) -> &'a [f64] {
+    let (start, end) = at[i];
+    &flat[start..end]
+}
+
+/// A footprint bar from `[time, count, max delta, min delta, then price, bought, sold a level…]`; none with no level.
+fn plain_bar(one: &[f64]) -> Option<muara_render::footprint::Bar> {
+    let levels: Vec<(f64, f64, f64)> = one[4..].chunks_exact(3).filter(|c| c[0].is_finite() && c[0] > 0.0 && c[1].is_finite() && c[2].is_finite()).map(|c| (c[0], c[1], c[2])).collect();
+    (!levels.is_empty()).then(|| muara_render::footprint::Bar { time: one[0] as i64, levels, max_delta: finite_or_zero(one[2]), min_delta: finite_or_zero(one[3]), ..Default::default() })
+}
+
+/// A footprint bar from `[time, count, max delta, min delta, row height, then price, buy, sell, buy usd, sell usd, buy count, sell count a level…]`.
+fn ext_bar(one: &[f64]) -> Option<muara_render::footprint::Bar> {
+    let mut levels = Vec::with_capacity((one.len() - 5) / 7);
+    let mut level_extra = Vec::with_capacity(levels.capacity());
+    for c in one[5..].chunks_exact(7) {
+        if c[0].is_finite() && c[0] > 0.0 && c[1].is_finite() && c[2].is_finite() {
+            levels.push((c[0], c[1], c[2]));
+            level_extra.push((finite_or_zero(c[3]), finite_or_zero(c[4]), finite_or_zero(c[5]), finite_or_zero(c[6])));
+        }
+    }
+    (!levels.is_empty()).then(|| muara_render::footprint::Bar { time: one[0] as i64, levels, level_extra, max_delta: finite_or_zero(one[2]), min_delta: finite_or_zero(one[3]), step: finite_or_zero(one[4]).max(0.0) })
+}
+
+/// Footprint bars packed as `plain_bar` reads them, one after another.
+fn footprint_bars(flat: &[f64]) -> Vec<muara_render::footprint::Bar> {
+    let (_, at) = bar_marks(flat, 4, 3);
+    (0..at.len()).filter_map(|i| plain_bar(one_bar(flat, &at, i))).collect()
 }
 
 #[wasm_bindgen]
@@ -704,29 +771,8 @@ impl ChartEngine {
     /// min_delta, row_height]` (row height 0 where unknown), then 7 numbers per
     /// level `[price, buy, sell, buy_usd, sell_usd, buy_cnt, sell_cnt]`.
     pub fn set_footprint_ext(&mut self, flat: &[f64], grid: f64, fitted: bool) {
-        let mut bars = Vec::new();
-        let mut i = 0usize;
-        while i + 4 < flat.len() {
-            let time = flat[i] as i64;
-            let count = flat[i + 1].max(0.0) as usize;
-            let (max_delta, min_delta) = (finite_or_zero(flat[i + 2]), finite_or_zero(flat[i + 3]));
-            let step = finite_or_zero(flat[i + 4]).max(0.0);
-            i += 5;
-            let end = (i + count * 7).min(flat.len());
-            let mut levels = Vec::with_capacity(count);
-            let mut level_extra = Vec::with_capacity(count);
-            for c in flat[i..end].chunks_exact(7) {
-                if c[0].is_finite() && c[0] > 0.0 && c[1].is_finite() && c[2].is_finite() {
-                    levels.push((c[0], c[1], c[2]));
-                    level_extra.push((finite_or_zero(c[3]), finite_or_zero(c[4]), finite_or_zero(c[5]), finite_or_zero(c[6])));
-                }
-            }
-            i = end;
-            if !levels.is_empty() {
-                bars.push(muara_render::footprint::Bar { time, levels, level_extra, max_delta, min_delta, step });
-            }
-        }
-        self.chart.set_footprint(bars, grid, fitted);
+        let (keys, at) = bar_marks(flat, 5, 7);
+        self.chart.set_footprint_keyed(keys, grid, fitted, |i| ext_bar(one_bar(flat, &at, i)));
     }
 
     pub fn set_footprint_config(&mut self, raw: &str) {
@@ -922,6 +968,46 @@ impl ChartEngine {
         self.chart.set_frvp_feed(pack(k1_time, k1_high, k1_low, k1_close, k1_vol, k1_buy), pack(k5_time, k5_high, k5_low, k5_close, k5_vol, k5_buy), flow);
     }
 
+    /// Real per-price delta & volume coverage for active profiles:
+    /// `{ vpvr: Coverage | null, sessionTpo: [{ start, ...Coverage }], frvp: [{ id, ...Coverage }] }`
+    /// where `Coverage` is `{ barsCovered, barsTotal, volumeCovered, volumeTotal, estimatedSource }`.
+    pub fn delta_coverage(&self) -> JsValue {
+        let pack = |c: muara_core::indicators::live_flow::Coverage| {
+            let o = obj();
+            set(&o, "barsCovered", c.bars_covered as f64);
+            set(&o, "barsTotal", c.bars_total as f64);
+            set(&o, "volumeCovered", c.volume_covered);
+            set(&o, "volumeTotal", c.volume_total);
+            set(&o, "estimatedSource", c.estimated_source);
+            o
+        };
+        let (vpvr, session_tpo, frvp) = self.chart.delta_coverage();
+        let out = obj();
+        match vpvr {
+            Some(c) => set(&out, "vpvr", pack(c)),
+            None => set(&out, "vpvr", JsValue::NULL),
+        }
+        let sessions: Array = session_tpo
+            .into_iter()
+            .map(|(start, c)| {
+                let o = pack(c);
+                set(&o, "start", start as f64);
+                JsValue::from(o)
+            })
+            .collect();
+        set(&out, "sessionTpo", sessions);
+        let frvps: Array = frvp
+            .into_iter()
+            .map(|(id, c)| {
+                let o = pack(c);
+                set(&o, "id", opt(id.map(|v| v as f64)));
+                JsValue::from(o)
+            })
+            .collect();
+        set(&out, "frvp", frvps);
+        out.into()
+    }
+
     pub fn studies(&self) -> Array {
         self.chart
             .studies_meta()
@@ -1093,14 +1179,25 @@ impl LiveFeedEngine {
 
     #[allow(clippy::too_many_arguments)]
     pub fn apply_kline(&mut self, open_time: f64, open: f64, high: f64, low: f64, close: f64, volume: f64, last_trade_id: f64, closed: bool) -> bool {
-        self.feed.apply_kline(Kline { open_time: open_time as i64, open, high, low, close, volume, last_trade_id: last_trade_id as i64, closed })
+        self.apply_kline_taker(open_time, open, high, low, close, volume, last_trade_id, closed, -1.0)
+    }
+
+    /// `apply_kline` with what market buyers took of the volume; below 0 where the stream does not say.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_kline_taker(&mut self, open_time: f64, open: f64, high: f64, low: f64, close: f64, volume: f64, last_trade_id: f64, closed: bool, taker_buy: f64) -> bool {
+        self.feed.apply_kline(Kline { open_time: open_time as i64, open, high, low, close, volume, taker_buy: (taker_buy >= 0.0).then_some(taker_buy), last_trade_id: last_trade_id as i64, closed })
     }
 
     pub fn apply_trade(&mut self, time: f64, price: f64, qty: f64, last_trade_id: f64) -> bool {
         self.feed.apply_trade(time as i64, price, qty, last_trade_id as i64)
     }
 
-    /// `{time, open, high, low, close, volume, closed}` or null.
+    /// `apply_trade` for a trade whose taker bought (`buy`) or sold, keeping the bar's buyers.
+    pub fn apply_trade_side(&mut self, time: f64, price: f64, qty: f64, buy: bool, last_trade_id: f64) -> bool {
+        self.feed.apply_trade_side(time as i64, price, qty, buy, last_trade_id as i64)
+    }
+
+    /// `{time, open, high, low, close, volume, buy, closed}` or null; `buy` is -1 where unknown.
     pub fn bar(&self) -> JsValue {
         match self.feed.current() {
             None => JsValue::NULL,
@@ -1112,6 +1209,7 @@ impl LiveFeedEngine {
                 set(&o, "low", b.low);
                 set(&o, "close", b.close);
                 set(&o, "volume", b.volume);
+                set(&o, "buy", b.taker_buy.unwrap_or(-1.0));
                 set(&o, "closed", b.closed);
                 o.into()
             }

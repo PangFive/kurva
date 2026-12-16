@@ -28,7 +28,8 @@ import { LevelFeed } from './vwap-levels';
 import { describeFormula, formulaModule, formulaReady, runFormula, type FormulaBars } from './formula';
 import { labelOf, othersOf } from './formula-meta';
 import { OtherMarkets } from './others';
-import { holdDepth } from '../lib/book-depth-stream';
+import { BOOK_SOURCE, bookSourceOf, holdDepth } from '../lib/book-depth-stream';
+import { ChartTradeTape, streamCarriesSidedTrades, watchChartTrades } from '../lib/orderflow';
 
 /** Closed bars a chart opens with: enough for EMA 200 to settle, with room to scroll. */
 const CHART_BARS = 1_500;
@@ -125,8 +126,8 @@ function withBar(k: FormulaBars, b: Bar): FormulaBars {
     out[c.length] = v;
     return out;
   };
-  // The forming bar's buyers come only as it closes: estimated until then.
-  return { time: add(k.time, b.time), open: add(k.open, b.open), high: add(k.high, b.high), low: add(k.low, b.low), close: add(k.close, b.close), volume: add(k.volume, b.volume), buy: add(k.buy ?? new Float64Array(k.time.length).fill(-1), -1) };
+  const liveBuy = b.buy !== undefined && Number.isFinite(b.buy) && b.buy >= 0 ? b.buy : -1;
+  return { time: add(k.time, b.time), open: add(k.open, b.open), high: add(k.high, b.high), low: add(k.low, b.low), close: add(k.close, b.close), volume: add(k.volume, b.volume), buy: add(k.buy ?? new Float64Array(k.time.length).fill(-1), liveBuy) };
 }
 /** An alert line's style as the engine reads it: see `set_alerts`. */
 const DASHES: Record<string, number> = { solid: 1, dashed: 2, dotted: 3 };
@@ -264,11 +265,13 @@ function combiner(timeframe: string, history: Cols): (k: KlineMsg) => KlineMsg |
       parts.clear();
       for (let i = lowerBound(history.time, start); i < history.time.length; i += 1) {
         const t = history.time[i]!;
-        parts.set(t, { kind: 'kline', openTime: t, open: history.open[i]!, high: history.high[i]!, low: history.low[i]!, close: history.close[i]!, volume: history.volume[i]!, lastTradeId: 0, closed: true });
+        const buy = history.buy[i]!;
+        parts.set(t, { kind: 'kline', openTime: t, open: history.open[i]!, high: history.high[i]!, low: history.low[i]!, close: history.close[i]!, volume: history.volume[i]!, ...(Number.isFinite(buy) && buy >= 0 ? { buy } : {}), lastTradeId: 0, closed: true });
       }
     }
     parts.set(k.openTime, k);
     const list = [...parts.values()].sort((a, b) => a.openTime - b.openTime);
+    const hasBuy = list.every((p) => typeof p.buy === 'number' && Number.isFinite(p.buy) && p.buy >= 0);
     return {
       kind: 'kline',
       openTime: open,
@@ -277,6 +280,7 @@ function combiner(timeframe: string, history: Cols): (k: KlineMsg) => KlineMsg |
       low: Math.min(...list.map((p) => p.low)),
       close: list[list.length - 1]!.close,
       volume: list.reduce((sum, p) => sum + p.volume, 0),
+      ...(hasBuy ? { buy: list.reduce((sum, p) => sum + p.buy!, 0) } : {}),
       lastTradeId: 0,
       closed: false,
     };
@@ -285,6 +289,7 @@ function combiner(timeframe: string, history: Cols): (k: KlineMsg) => KlineMsg |
 
 class Slot {
   readonly engine: ChartEngine;
+  readonly tape: ChartTradeTape;
   /** What market buyers took in the bars the stream is on, by their open. */
   private readonly takers = new Map<number, number>();
   private market = '';
@@ -439,6 +444,11 @@ class Slot {
       schedule();
     }, { signal });
     this.engine = new ChartEngine(gl, textCanvas, feedCanvas, '1h', flat);
+    this.tape = new ChartTradeTape(this.engine, () => {
+      if (this.freed) return;
+      this.metaDirty = true;
+      schedule();
+    });
     // The page draws the mark, to move it (components/ChartMark); a capture paints its own.
     this.engine.set_page_mark(true);
     for (const [key, value] of theme) this.engine.set_theme_value(key, value);
@@ -689,6 +699,8 @@ class Slot {
   }
 
   private syncBookDepth(): void {
+    // The source label follows the studies. While a market loads, its own status carries it.
+    if (!this.freed && this.status.market === this.market) this.setStatus({});
     let sym = '';
     if (!this.freed && this.market && !isIdxMarket(this.market) && !ratioLegs(this.market) && this.replayAt === null) {
       const raw = filterIdxStudies(this.studies);
@@ -759,6 +771,7 @@ class Slot {
     this.depthOff = null;
     this.depthKey = '';
     this.detach();
+    this.tape.setPaused(true);
     this.engine.free();
   }
 
@@ -863,6 +876,7 @@ class Slot {
     this.detach();
     const gen = this.gen;
     this.reached = 0;
+    const sameTape = market === this.market && timeframe === this.timeframe;
     // The pinned book belongs to the market it was set on; a timeframe or bar-count change keeps it.
     if (market !== this.market) this.engine.pin_book(0);
     this.market = market;
@@ -891,6 +905,9 @@ class Slot {
     this.live = this.liveBar = null;
     this.price = Number.NaN;
     this.markPrice();
+    // Loaded again as it is (more bars, a retry), the trades heard are still lost with the socket's listener.
+    if (sameTape) this.tapeGap();
+    else this.tape.clear();
     this.engine.clear_live();
     this.engine.set_days(EMPTY, EMPTY, EMPTY, EMPTY, EMPTY);
     this.syncLevels();
@@ -963,9 +980,16 @@ class Slot {
         const high = Math.max(...rows.map((r) => r[2]!));
         const low = Math.min(...rows.map((r) => r[3]!));
         const volume = rows.reduce((sum, r) => sum + r[5]!, 0);
-        if (feed.apply_kline(start, rows[0]![1]!, high, low, rows[rows.length - 1]![4]!, volume, -1, false)) this.onLive(feed.bar() as Bar | null);
+        const takerBuy = rows.every((r) => typeof r[6] === 'number' && Number.isFinite(r[6]) && r[6] >= 0) ? rows.reduce((sum, r) => sum + r[6]!, 0) : -1;
+        if (feed.apply_kline_taker(start, rows[0]![1]!, high, low, rows[rows.length - 1]![4]!, volume, -1, false, takerBuy)) this.onLive(feed.bar() as Bar | null);
       })
       .catch(() => undefined);
+  }
+
+  /** The live tape emptied with the market unchanged: said, so the page reads the history again and joins it. */
+  private tapeGap(): void {
+    this.tape.clear();
+    this.setStatus({ tapeGap: (this.status.tapeGap ?? 0) + 1 });
   }
 
   loadFailed(e: unknown): void {
@@ -1084,10 +1108,26 @@ class Slot {
     else if (k.time.length > 0) this.setPrice(k.close[k.time.length - 1]!);
   }
 
+  /**
+   * The bars closed since the newest held, asked for, and the status told which
+   * way they came: a read that brings no new bar changes no candle, so nothing
+   * else would say that history is direct again.
+   */
+  private readTail(force = false): void {
+    const series = this.series;
+    if (!series) return;
+    void series
+      .refreshTail(force)
+      .then(() => {
+        if (!this.freed && series === this.series) this.setStatus({ historyRelayed: seriesHistoryRelayed(series, this.market) });
+      })
+      .catch(() => undefined);
+  }
+
   private startLive(gen: number, tf: TfInfo): void {
     // Back from a lock: the bars that closed while the phone slept are asked
     // for at once, before the stream has even found its feet again.
-    this.cleanup.push(onWake(() => void this.series?.refreshTail(true).catch(() => undefined)));
+    this.cleanup.push(onWake(() => this.readTail(true)));
     const legs = ratioLegs(this.market);
     if (legs && this.series?.source === 'ratio') {
       this.startRatioLive(gen, tf, legs, this.series as RatioSeries);
@@ -1096,7 +1136,7 @@ class Slot {
     const ref = parseMarket(this.market);
     if (!ref) {
       this.setStatus({ live: 'off', latency: undefined });
-      const timer = setInterval(() => void this.series?.refreshTail(), POLL_MS);
+      const timer = setInterval(() => this.readTail(), POLL_MS);
       this.cleanup.push(() => clearInterval(timer));
       return;
     }
@@ -1111,11 +1151,18 @@ class Slot {
         let changed: boolean;
         if (m.kind === 'kline') {
           const k = combine ? combine(m) : m;
-          // A bar folded from shorter ones hears only the last of them: the exchange's history says it.
-          if (!combine && m.buy !== undefined) this.takers.set(m.openTime, m.buy);
-          changed = k !== null && feed.apply_kline(k.openTime, k.open, k.high, k.low, k.close, k.volume, k.lastTradeId, k.closed);
+          const takerBuy = k !== null && typeof k.buy === 'number' && Number.isFinite(k.buy) && k.buy >= 0 ? k.buy : -1;
+          if (k !== null && takerBuy >= 0) this.takers.set(k.openTime, takerBuy);
+          changed = k !== null && feed.apply_kline_taker(k.openTime, k.open, k.high, k.low, k.close, k.volume, k.lastTradeId, k.closed, takerBuy);
+        } else if (m.kind === 'trade') {
+          if (typeof m.buy === 'boolean') {
+            this.tape.push(m.time, m.price, m.qty, m.buy);
+            changed = feed.apply_trade_side(m.time, m.price, m.qty, m.buy, m.lastTradeId);
+          } else {
+            changed = feed.apply_trade(m.time, m.price, m.qty, m.lastTradeId);
+          }
         } else {
-          changed = m.kind === 'trade' && feed.apply_trade(m.time, m.price, m.qty, m.lastTradeId);
+          changed = false;
         }
         if (changed) this.onLive(feed.bar() as Bar | null);
       },
@@ -1123,10 +1170,24 @@ class Slot {
         if (gen !== this.gen) return;
         const was = this.status.live;
         this.setStatus({ live: state, relayed, latency });
-        // Back from an outage: bars that closed meanwhile come from REST.
-        if (state === 'live' && (was === 'retrying' || was === 'stalled')) void this.series?.refreshTail().catch(() => undefined);
+        // Back from an outage: bars that closed meanwhile come from REST, and gapped tape trades are cleared.
+        if (state === 'live' && (was === 'retrying' || was === 'stalled')) {
+          if (streamCarriesSidedTrades(ref.venue)) this.tapeGap();
+          this.readTail();
+        }
       },
     };
+    if (!streamCarriesSidedTrades(ref.venue)) {
+      // These venues' klines carry no trade id (`lastTradeId` 0), so a print from the separate trade socket
+      // cannot be ordered against a kline snapshot: folded in, a trade the snapshot already holds is counted
+      // twice, and a stale snapshot rewinds close and volume. The kline owns the forming bar's OHLCV; the
+      // prints go to the tape (footprint and delta) only.
+      this.cleanup.push(
+        watchChartTrades(this.market, this.tape, undefined, () => {
+          if (gen === this.gen) this.tapeGap();
+        }),
+      );
+    }
     let off = false;
     this.cleanup.push(() => {
       off = true;
@@ -1160,14 +1221,14 @@ class Slot {
           if (gen !== this.gen || m.kind !== 'kline') return;
           const k = combine ? combine(m) : m;
           const r = k && series.join(i as 0 | 1, k);
-          if (r && feed.apply_kline(r.openTime, r.open, r.high, r.low, r.close, 0, 0, r.closed)) this.onLive(feed.bar() as Bar | null);
+          if (r && feed.apply_kline_taker(r.openTime, r.open, r.high, r.low, r.close, 0, 0, r.closed, -1)) this.onLive(feed.bar() as Bar | null);
         },
         state: (state: SocketState, viaRelay: boolean, latency) => {
           if (gen !== this.gen) return;
           const was = this.status.live;
           const [worst, relayed] = series.stream(i as 0 | 1, state, viaRelay);
           this.setStatus({ live: worst, relayed, ...(latency ? { latency } : {}) });
-          if (worst === 'live' && (was === 'retrying' || was === 'stalled')) void this.series?.refreshTail().catch(() => undefined);
+          if (worst === 'live' && (was === 'retrying' || was === 'stalled')) this.readTail();
         },
       };
       void nativeOf(leg).then((symbol) => {
@@ -1184,7 +1245,8 @@ class Slot {
     if (prev && bar.time > prev.time) {
       // The previous bar is final. Keep it until stored history or REST covers it.
       if (prev.time > this.lastClosedTime()) {
-        const done = { ...prev, closed: true, buy: this.takers.get(prev.time) };
+        const buy = prev.buy !== undefined && Number.isFinite(prev.buy) && prev.buy >= 0 ? prev.buy : this.takers.get(prev.time);
+        const done = { ...prev, closed: true, buy };
         this.extra.push(done);
         if (this.candlesIn) {
           this.closed = concatCols([this.closed, barCols([done])]);
@@ -1234,7 +1296,7 @@ class Slot {
     this.owedTimer = undefined;
     const series = this.series;
     if (!series || this.foldedLast >= this.owed) return;
-    void series.refreshTail(true).catch(() => undefined);
+    this.readTail(true);
     this.owedTimer = setTimeout(() => this.ask(), ASK_MS[Math.min(this.asks, ASK_MS.length - 1)]);
     this.asks += 1;
   }
@@ -1242,12 +1304,15 @@ class Slot {
   private pushLive(): void {
     if (this.replayAt !== null) {
       const r = this.replayBar();
-      if (r) this.engine.set_live(r.time, r.open, r.high, r.low, r.close, r.volume);
+      if (r) this.engine.set_live_taker(r.time, r.open, r.high, r.low, r.close, r.volume, r.buy !== undefined && Number.isFinite(r.buy) && r.buy >= 0 ? r.buy : -1);
       else this.engine.clear_live();
       this.liveBar = r;
     } else {
       const b = this.live;
-      if (b && b.time > this.lastClosedTime()) this.engine.set_live(b.time, b.open, b.high, b.low, b.close, b.volume);
+      if (b && b.time > this.lastClosedTime()) {
+        const buy = b.buy !== undefined && Number.isFinite(b.buy) && b.buy >= 0 ? b.buy : (this.takers.get(b.time) ?? -1);
+        this.engine.set_live_taker(b.time, b.open, b.high, b.low, b.close, b.volume, buy);
+      }
       this.liveBar = b && b.time > this.lastClosedTime() ? b : null;
     }
     this.formulasDue();
@@ -1266,13 +1331,16 @@ class Slot {
     const from = lowerBound(c.time, time);
     const to = lowerBound(c.time, this.replayAt);
     if (from >= to) return null;
-    let [high, low, volume] = [c.high[from]!, c.low[from]!, 0];
+    let [high, low, volume, buy, buyKnown] = [c.high[from]!, c.low[from]!, 0, 0, true];
     for (let i = from; i < to; i += 1) {
       high = Math.max(high, c.high[i]!);
       low = Math.min(low, c.low[i]!);
       volume += c.volume[i]!;
+      const tb = c.buy[i]!;
+      if (Number.isFinite(tb) && tb >= 0) buy += tb;
+      else buyKnown = false;
     }
-    return { time, open: c.open[from]!, high, low, close: c.close[to - 1]!, volume, closed: false };
+    return { time, open: c.open[from]!, high, low, close: c.close[to - 1]!, volume, buy: buyKnown ? buy : -1, closed: false };
   }
 
   /** The base bars a chart must also hold to reach back to a replay's cursor: a market or timeframe chosen during one. */
@@ -1318,6 +1386,7 @@ class Slot {
     if (keepView && anchor !== null) this.engine.pin_view(this.newestAt(anchor));
     this.replayAt = at;
     this.engine.set_replay(at !== null);
+    if (this.tape.setPaused(at !== null) && at === null) this.tapeGap();
     this.syncBookDepth();
     if (at === null) {
       this.engine.clear_live();
@@ -1383,7 +1452,7 @@ class Slot {
 
   private setStatus(patch: Partial<ChartStatus>): void {
     // A market loaded while the graphics are gone is still not drawn: the word stays.
-    const next = { ...this.status, ...patch, ...(this.gpuGone && !patch.error ? { error: GPU_GONE } : {}), market: this.market, timeframe: this.timeframe };
+    const next = { ...this.status, ...patch, ...(this.gpuGone && !patch.error ? { error: GPU_GONE } : {}), market: this.market, timeframe: this.timeframe, bookSource: bookSourceOf(this.market, this.studies, this.hiddenLayers) };
     const keys = Object.keys(next) as (keyof ChartStatus)[];
     if (keys.every((k) => next[k] === this.status[k])) return;
     this.status = next;
@@ -1448,8 +1517,13 @@ class Slot {
     }
   }
 
+  wallSource(): ChartStatus['bookSource'] {
+    return this.status.bookSource ?? (this.depthKey ? BOOK_SOURCE : undefined);
+  }
+
   /** The forming bar as trades last moved it, into the engine: once a frame, and before a picture. */
   flushLive(): void {
+    this.tape.flush();
     if (!this.liveDue) return;
     this.liveDue = false;
     this.pushLive();
@@ -1586,10 +1660,13 @@ const calls: Handlers = {
     }
   },
   bookWalls: ({ id }) => {
-    const raw = slots.get(id)?.engine.book_walls();
+    const slot = slots.get(id);
+    const raw = slot?.engine.book_walls();
     if (!raw) return null;
     try {
-      return JSON.parse(raw);
+      const parsed = JSON.parse(raw);
+      const bookSource = slot!.wallSource();
+      return bookSource ? { ...parsed, bookSource } : parsed;
     } catch {
       return null;
     }
@@ -1917,13 +1994,16 @@ function handle(msg: ToWorker): void {
       slot.engine.set_alerts(Float64Array.from(msg.list.flatMap((a) => [a.id, a.price, rgba(a.style?.color), DASHES[a.style?.dash ?? ''] ?? 0, a.style?.width ?? 0])));
       break;
     case 'footprint': {
+      slot.tape.flush();
       const f = new Float64Array((msg.keep ??= 0) + msg.flat.length);
       f.set(slot.fp.subarray(0, msg.keep));
       f.set(msg.flat, msg.keep);
       slot.engine.set_footprint((slot.fp = f), msg.grid, msg.fitted);
+      slot.tape.joinFootprint(msg.readAt);
       break;
     }
     case 'footprintExt': {
+      slot.tape.flush();
       // The numbers the page says stay, then what it sent, in a buffer kept from one to the next.
       const keep = Math.min(msg.keep ?? 0, slot.fpExtLen);
       const need = keep + msg.flat.length;
@@ -1935,6 +2015,7 @@ function handle(msg: ToWorker): void {
       slot.fpExt.set(msg.flat, keep);
       slot.fpExtLen = need;
       slot.engine.set_footprint_ext(slot.fpExt.subarray(0, need), msg.grid, msg.fitted);
+      slot.tape.joinFootprint(msg.readAt);
       break;
     }
     case 'footprintShown':
@@ -1962,7 +2043,9 @@ function handle(msg: ToWorker): void {
       slot.engine.set_live_book(msg.tick, msg.reach, msg.flat);
       break;
     case 'bubbleBins':
+      slot.tape.flush();
       slot.engine.set_bubble_bins(msg.flat, msg.bin);
+      slot.tape.joinBubbles(msg.readAt);
       break;
     case 'replayPick':
       slot.replayPick(msg.x);

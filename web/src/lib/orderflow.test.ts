@@ -167,7 +167,7 @@ Deno.test('the coins in a contract, however each exchange says it', () => {
   assertEquals(coinsPerContract('okx-perp', { data: [{ ctVal: '0.01' }] }), 0.01);
   assertEquals(coinsPerContract('gate-perp', { name: 'BTC_USDT', quanto_multiplier: '0.0001' }), 0.0001);
   assertEquals(coinsPerContract('htx-perp', { data: [{ amount: 4.082, vol: 4082 }] }), 0.001, 'a bar says both');
-  assertEquals(coinsPerContract('htx-perp', { data: [{ amount: 0, vol: 0 }] }), 1, 'a bar nothing traded in says neither');
-  assertEquals(coinsPerContract('gate-perp', {}), 1);
+  assert(Number.isNaN(coinsPerContract('htx-perp', { data: [{ amount: 0, vol: 0 }] })), 'a bar nothing traded in says neither');
+  assert(Number.isNaN(coinsPerContract('gate-perp', {})));
   assertEquals(coinsPerContract('binance-perp', { quanto_multiplier: '0.5' }), 1, 'coins already');
 });

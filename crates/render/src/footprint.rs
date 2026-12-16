@@ -357,15 +357,11 @@ pub fn row_low(bar: &Bar, price: f64, step: f64) -> f64 {
     }
 }
 
-/// The busiest level's index, the lowest where two tie, as the reference picks it.
+/// The busiest level's index; of several, the one nearest the middle, as every
+/// profile picks its point of control.
 pub fn busiest(levels: &[(f64, f64, f64)]) -> Option<usize> {
-    let mut best: Option<(usize, f64)> = None;
-    for (i, (_, buy, sell)) in levels.iter().enumerate() {
-        if best.is_none_or(|(_, most)| buy + sell > most) {
-            best = Some((i, buy + sell));
-        }
-    }
-    best.map(|(i, _)| i)
+    let weights: Vec<f64> = levels.iter().map(|(_, buy, sell)| buy + sell).collect();
+    (!weights.is_empty()).then(|| muara_core::value_area::poc_centered(&weights))
 }
 
 /// A bar's levels added up onto rows of `step`, lowest first.
@@ -945,25 +941,12 @@ fn value_area(levels: &[(f64, f64, f64)]) -> Option<(usize, usize)> {
 /// The rows holding share of a bar's volume, grown from the busiest level outwards.
 pub fn value_area_at(levels: &[(f64, f64, f64)], share: f64) -> Option<(usize, usize)> {
     let share = if share > 0.0 && share <= 1.0 { share } else { VALUE_AREA };
-    let total: f64 = levels.iter().map(|(_, buy, sell)| buy + sell).sum();
-    if total <= 0.0 {
+    let weights: Vec<f64> = levels.iter().map(|(_, buy, sell)| buy + sell).collect();
+    if weights.iter().copied().sum::<f64>() <= 0.0 {
         return None;
     }
-    let at = |i: usize| levels[i].1 + levels[i].2;
     let poc = busiest(levels)?;
-    let (mut low, mut high, mut held) = (poc, poc, at(poc));
-    while held < total * share && (low > 0 || high + 1 < levels.len()) {
-        let below = if low > 0 { at(low - 1) } else { f64::MIN };
-        let above = if high + 1 < levels.len() { at(high + 1) } else { f64::MIN };
-        if above >= below {
-            high += 1;
-            held += above;
-        } else {
-            low -= 1;
-            held += below;
-        }
-    }
-    Some((low, high))
+    Some(muara_core::value_area::value_area(&weights, poc, share))
 }
 
 /// Runs of STACKED or more imbalances on the same side, as index ranges.

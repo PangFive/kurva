@@ -13,6 +13,10 @@ use muara_venues::{
 };
 
 const TTL: Duration = Duration::from_secs(30 * 60);
+/// A venue's list is fetched again, for a symbol it lacks, no oftener than this.
+const MISS_REFETCH: Duration = Duration::from_secs(5 * 60);
+/// How long a caller waits on that fetch.
+const MISS_FETCH_LIMIT: Duration = Duration::from_secs(10);
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -25,6 +29,8 @@ pub struct Catalog {
     binance_spot_rest: String,
     state: Mutex<Option<Cached>>,
     refreshing: Mutex<()>,
+    /// When each venue was last fetched for a symbol missing from its list.
+    missed: std::sync::Mutex<Vec<(Venue, Instant)>>,
 }
 
 struct Cached {
@@ -82,6 +88,7 @@ impl Catalog {
             binance_spot_rest,
             state: Mutex::new(None),
             refreshing: Mutex::new(()),
+            missed: std::sync::Mutex::new(Vec::new()),
         })
     }
 
@@ -385,6 +392,105 @@ impl Catalog {
         body
     }
 
+    /// Whether `venue` lists `symbol`, by the list the server holds now: `None` when it
+    /// holds none for that venue (offline, or not fetched yet), so nothing waits on the network.
+    pub async fn lists(&self, venue: Venue, symbol: &str) -> Option<bool> {
+        let state = self.state.lock().await;
+        let products = &state.as_ref()?.by_venue.iter().find(|(v, _)| *v == venue)?.1;
+        (!products.is_empty()).then(|| products.iter().any(|p| p.symbol == symbol))
+    }
+
+    /// `lists`, and when the symbol is not in the list held, the venue's list is
+    /// fetched again first (once per venue per five minutes, for no longer than ten
+    /// seconds) and asked again: a market listed since the last full refresh, up
+    /// to half an hour ago, is not turned away.
+    pub async fn lists_or_refetch(&self, venue: Venue, symbol: &str) -> Option<bool> {
+        self.lists_or_else(venue, symbol, |venue| self.fetch(venue)).await
+    }
+
+    async fn lists_or_else<F, Fut>(&self, venue: Venue, symbol: &str, fetch: F) -> Option<bool>
+    where
+        F: FnOnce(Venue) -> Fut,
+        Fut: std::future::Future<Output = Result<Vec<Product>, String>>,
+    {
+        let held = self.lists(venue, symbol).await;
+        if held != Some(false) || !self.may_refetch(venue) {
+            return held;
+        }
+        match tokio::time::timeout(MISS_FETCH_LIMIT, fetch(venue)).await {
+            Ok(Ok(products)) if !products.is_empty() => self.put_venue(venue, products).await,
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => tracing::warn!(venue = venue.id(), error = %e, "list refetch for a missing symbol failed"),
+            Err(_) => tracing::warn!(venue = venue.id(), "list refetch for a missing symbol timed out"),
+        }
+        self.lists(venue, symbol).await
+    }
+
+    /// Whether `venue` may be fetched for a missing symbol now: once per `MISS_REFETCH`,
+    /// counted from the attempt, so a venue that is down is not tried by every request.
+    fn may_refetch(&self, venue: Venue) -> bool {
+        let mut missed = self.missed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = Instant::now();
+        match missed.iter_mut().find(|(v, _)| *v == venue) {
+            Some((_, at)) if now.duration_since(*at) < MISS_REFETCH => false,
+            Some((_, at)) => {
+                *at = now;
+                true
+            }
+            None => {
+                missed.push((venue, now));
+                true
+            }
+        }
+    }
+
+    /// Put `products` in as the list `venue` has, leaving the rest of what is held as it is.
+    async fn put_venue(&self, venue: Venue, products: Vec<Product>) {
+        let mut state = self.state.lock().await;
+        let Some(cached) = state.as_mut() else { return };
+        match cached.by_venue.iter_mut().find(|(v, _)| *v == venue) {
+            Some(slot) => slot.1 = products,
+            None => cached.by_venue.push((venue, products)),
+        }
+    }
+
+    #[cfg(test)]
+    fn products_for_test(venue: Venue, symbols: &[&str]) -> Vec<Product> {
+        symbols
+            .iter()
+            .map(|symbol| Product {
+                market: format!("{}:{symbol}", venue.id()),
+                venue: venue.id(),
+                symbol: (*symbol).to_string(),
+                base: String::new(),
+                quote: String::new(),
+                kind: "perp",
+                native: None,
+                name: None,
+                price_decimals: None,
+                quote_volume_24h: None,
+                last_price: None,
+                change_pct: None,
+                class: None,
+            })
+            .collect()
+    }
+
+    /// Put `symbols` in as the list `venue` has, as a fetch would.
+    #[cfg(test)]
+    pub async fn hold_for_test(&self, venue: Venue, symbols: &[&str]) {
+        let products = Self::products_for_test(venue, symbols);
+        let mut state = self.state.lock().await;
+        let cached = state.get_or_insert_with(|| Cached {
+            at: Instant::now(),
+            body: Arc::new(Bytes::new()),
+            wire: Wire { json: Bytes::new(), brotli: Bytes::new() },
+            by_venue: Vec::new(),
+        });
+        cached.by_venue.retain(|(v, _)| *v != venue);
+        cached.by_venue.push((venue, products));
+    }
+
     #[allow(dead_code)]
     pub fn last_price_of(&self, _venue: Venue, _sym: &str) -> Option<f64> {
         let _ = HashMap::<String, f64>::new();
@@ -439,4 +545,58 @@ fn compress(plain: &[u8]) -> Vec<u8> {
     };
     let _ = brotli::BrotliCompress(&mut std::io::Cursor::new(plain), &mut out, &params);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn catalog() -> Catalog {
+        Catalog::new(binance::SPOT_REST.to_string(), &crate::dns::Doh::new().unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_symbol_missing_from_the_list_looks_for_a_new_one_once_in_five_minutes() {
+        let catalog = catalog();
+        let venue = Venue::BybitPerp;
+        let calls = AtomicUsize::new(0);
+        let fetch = |symbols: &'static [&'static str]| {
+            let calls = &calls;
+            move |venue: Venue| async move {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok::<_, String>(Catalog::products_for_test(venue, symbols))
+            }
+        };
+
+        // No list held: nothing to look for, nothing fetched.
+        assert_eq!(catalog.lists_or_else(venue, "NEWUSDT", fetch(&["NEWUSDT"])).await, None);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        catalog.hold_for_test(venue, &["BTCUSDT"]).await;
+        assert_eq!(catalog.lists_or_else(venue, "BTCUSDT", fetch(&["BTCUSDT"])).await, Some(true), "in the list: no fetch");
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        // A new listing is found by the one fetch, and the list keeps it.
+        assert_eq!(catalog.lists_or_else(venue, "NEWUSDT", fetch(&["BTCUSDT", "NEWUSDT"])).await, Some(true));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(catalog.lists(venue, "NEWUSDT").await, Some(true));
+
+        // Another that is not listed: the venue was fetched a moment ago, so it is refused as it stood.
+        assert_eq!(catalog.lists_or_else(venue, "NOPEUSDT", fetch(&["BTCUSDT", "NEWUSDT", "NOPEUSDT"])).await, Some(false));
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "once per venue per five minutes");
+
+        // Another venue is its own.
+        catalog.hold_for_test(Venue::BinancePerp, &["ETHUSDT"]).await;
+        assert_eq!(catalog.lists_or_else(Venue::BinancePerp, "LATEUSDT", fetch(&["ETHUSDT", "LATEUSDT"])).await, Some(true));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+        // Five minutes on, it is looked for again; a fetch that fails leaves the list as it was.
+        catalog.missed.lock().unwrap().iter_mut().for_each(|(_, at)| *at = Instant::now().checked_sub(MISS_REFETCH + Duration::from_secs(1)).unwrap());
+        let failing = |_: Venue| async { Err::<Vec<Product>, String>("down".into()) };
+        assert_eq!(catalog.lists_or_else(venue, "NOPEUSDT", failing).await, Some(false));
+        assert_eq!(catalog.lists(venue, "NEWUSDT").await, Some(true), "the list held stands");
+        assert_eq!(catalog.lists_or_else(venue, "NOPEUSDT", fetch(&["NOPEUSDT"])).await, Some(false), "and the failed try counts as the five minutes' one");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
 }

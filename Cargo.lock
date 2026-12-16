@@ -1464,6 +1464,7 @@ dependencies = [
  "muara-codec",
  "muara-core",
  "muara-frost-script",
+ "muara-rules-wasm",
  "muara-venues",
  "reqwest",
  "serde",
@@ -1497,6 +1498,16 @@ name = "muara-render"
 version = "0.9.1"
 dependencies = [
  "muara-core",
+]
+
+[[package]]
+name = "muara-rules-wasm"
+version = "0.9.1"
+dependencies = [
+ "muara-core",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]

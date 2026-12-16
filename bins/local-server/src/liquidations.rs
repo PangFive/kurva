@@ -107,7 +107,7 @@ impl LiquidationStore {
                 }
                 match this
                     .doh
-                    .connect_ws("wss://fstream.binance.com/ws/!forceOrder@arr")
+                    .connect_ws("wss://fstream.binance.com/market/ws/!forceOrder@arr")
                     .await
                 {
                     Ok(mut stream) => {

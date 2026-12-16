@@ -39,7 +39,7 @@ export const TPO_SECTIONS: readonly TpoSection[] = [
   {
     title: 'General',
     fields: [
-      { key: 'rowTicks', label: 'Ticks per row', kind: 'ticks', default: 0, hint: 'How much price a row holds. Auto cuts a median day into about fifty rows; MMT uses 500–750 on BTC' },
+      { key: 'rowTicks', label: 'Ticks per row', kind: 'ticks', default: 0, hint: 'How much price a row holds. Auto cuts a median day into about fifty rows; 500–750 is common on BTC' },
       color('profileColor', 'Profile Color', 'Blocks outside the value area'),
       choice(
         'blockMode',

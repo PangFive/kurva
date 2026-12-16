@@ -7,7 +7,7 @@
  * so it tests as plain code; panels draw from it on their own frames.
  */
 import { OrderFlowHub, bookFromRest, depthUrl, wholeBook, type FlowKind } from '../engine/orderflow-streams';
-import { block, isBlocked, reached } from '../engine/reach';
+import { isBlocked, noteRestFailure, noteRestSuccess, restKey } from '../engine/reach';
 import type { BookMsg, PrintMsg, SocketState } from '../engine/streams';
 import { parseMarket, type Venue } from './markets';
 import { nativeOf } from './native';
@@ -164,13 +164,52 @@ export class Book {
   /** Between the best bid and ask, as of the last change: where pulls are kept around. */
   private mid = 0;
 
-  constructor(readonly keep = Number.POSITIVE_INFINITY) {}
+  /** The prices the last snapshot ran between. */
+  private span: { low: number; high: number } | null = null;
+
+  constructor(
+    readonly keep = Number.POSITIVE_INFINITY,
+    /**
+     * The snapshot is only the top of a deeper book (Binance's REST depth):
+     * past it, changes bring just the levels that happened to move.
+     */
+    private readonly partial = false,
+  ) {}
+
+  /**
+   * How far the book is held whole from its middle, on the shorter side, as a
+   * share of the middle. A lone change far away does not widen a partial book.
+   */
+  reach(): number {
+    let bid = Number.NEGATIVE_INFINITY;
+    let low = Number.POSITIVE_INFINITY;
+    for (const p of this.bids.keys()) {
+      if (p > bid) bid = p;
+      if (p < low) low = p;
+    }
+    let ask = Number.POSITIVE_INFINITY;
+    let high = Number.NEGATIVE_INFINITY;
+    for (const p of this.asks.keys()) {
+      if (p < ask) ask = p;
+      if (p > high) high = p;
+    }
+    const hasBids = this.bids.size > 0;
+    const hasAsks = this.asks.size > 0;
+    const mid = hasBids && hasAsks ? (bid + ask) / 2 : hasBids ? bid : hasAsks ? ask : 0;
+    if (!(mid > 0)) return 0;
+    const span = this.partial ? this.span : null;
+    const down = Math.max(0, (mid - Math.max(low, span?.low ?? low)) / mid);
+    const up = Math.max(0, (Math.min(high, span?.high ?? high) - mid) / mid);
+    return !hasBids ? up : !hasAsks ? down : Math.min(down, up);
+  }
 
   reset(msg: Pick<BookMsg, 'bids' | 'asks' | 'last'>): void {
     this.bids.clear();
     this.asks.clear();
     for (const [p, q] of msg.bids) if (q > 0) this.bids.set(p, q);
     for (const [p, q] of msg.asks) if (q > 0) this.asks.set(p, q);
+    const prices = [...this.bids.keys(), ...this.asks.keys()];
+    this.span = prices.length > 0 ? { low: prices.reduce((a, b) => Math.min(a, b)), high: prices.reduce((a, b) => Math.max(a, b)) } : null;
     this.seq = msg.last;
     this.synced = true;
     this.cachedTick = 0;
@@ -293,6 +332,7 @@ export class Book {
     this.asks.clear();
     this.synced = false;
     this.seq = undefined;
+    this.span = null;
     this.cachedTick = 0;
   }
 }
@@ -372,15 +412,15 @@ export class BookSync {
 /** An answer from an exchange, through the Muara server where this network blocks it. */
 async function rest(url: string): Promise<unknown> {
   const host = new URL(url).host;
-  if (!isBlocked(host)) {
+  if (!isBlocked(restKey(host))) {
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(7_000) });
-      if (!res.url.includes('/proxy/http')) reached(host);
+      if (!res.url.includes('/proxy/http')) noteRestSuccess(host);
       if (!res.ok) throw new Error(`${host} answered ${res.status}`);
       return await res.json();
     } catch (e) {
       if (!(e instanceof TypeError) && !(e instanceof DOMException)) throw e;
-      block(host);
+      noteRestFailure(host);
     }
   }
   const res = await fetch(`/api/relay/rest?url=${encodeURIComponent(url)}`, { signal: AbortSignal.timeout(20_000) });
@@ -399,21 +439,21 @@ const fromKit = (size: ContractSize) => ({ url: size.url, coins: (body: never, n
 const CONTRACT: Partial<Record<Venue, { url(native: string): string; coins(body: never, native: string): unknown }>> = {
   'okx-perp': {
     url: (native) => `https://www.okx.com/api/v5/public/instruments?instType=SWAP&instId=${encodeURIComponent(native)}`,
-    coins: (body: { data?: { ctVal?: string }[] }) => body.data?.[0]?.ctVal,
+    coins: (body: { data?: { ctVal?: string | number }[] } | null) => body?.data?.[0]?.ctVal,
   },
   'blofin-perp': {
     url: (native) => `https://openapi.blofin.com/api/v1/market/instruments?instType=SWAP&instId=${encodeURIComponent(native)}`,
-    coins: (body: { data?: { contractValue?: string }[] }) => body.data?.[0]?.contractValue,
+    coins: (body: { data?: { contractValue?: string | number }[] } | null) => body?.data?.[0]?.contractValue,
   },
   'gate-perp': {
     url: (native) => `https://api.gateio.ws/api/v4/futures/usdt/contracts/${encodeURIComponent(native)}`,
-    coins: (body: { quanto_multiplier?: string }) => body.quanto_multiplier,
+    coins: (body: { quanto_multiplier?: string | number } | null) => body?.quanto_multiplier,
   },
   'htx-perp': {
     url: (native) => `https://api.hbdm.com/linear-swap-ex/market/history/kline?contract_code=${encodeURIComponent(native)}&period=1mon&size=1`,
-    coins: (body: { data?: { amount: number; vol: number }[] }) => {
-      const bar = body.data?.[0];
-      return bar && bar.vol > 0 ? (bar.amount / bar.vol).toPrecision(6) : undefined;
+    coins: (body: { data?: { amount: number; vol: number }[] } | null) => {
+      const bar = body?.data?.[0];
+      return bar && bar.vol > 0 && bar.amount > 0 ? (bar.amount / bar.vol).toPrecision(6) : undefined;
     },
   },
   'kucoin-perp': fromKit(kucoin.contractSize),
@@ -422,10 +462,28 @@ const CONTRACT: Partial<Record<Venue, { url(native: string): string; coins(body:
   'poloniex-perp': fromKit(poloniex.contractSize),
 };
 
-/** The coins in one contract, as an exchange's answer says: 1 if it does not. */
-export const coinsPerContract = (venue: Venue, body: unknown, native = ''): number => Number(CONTRACT[venue]?.coins(body as never, native)) || 1;
+const CONTRACT_RETRY_MS = [1_000, 3_000, 5_000, 10_000, 30_000] as const;
+
+/**
+ * The coins in one contract, as an exchange's answer says (1 for coin-sized
+ * venues; `NaN` when a contract-sized venue's answer is missing or invalid —
+ * never silently defaulting to 1).
+ */
+export const coinsPerContract = (venue: Venue, body: unknown, native = ''): number => {
+  const entry = CONTRACT[venue];
+  if (!entry) return 1;
+  const raw = entry.coins(body as never, native);
+  const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : Number.NaN;
+  return Number.isFinite(n) && n > 0 ? n : Number.NaN;
+};
 
 const contracts = new Map<string, Promise<number>>();
+
+/** Clears cached contract sizes (for tests). */
+export function clearContractSizes(): void {
+  contracts.clear();
+}
+
 function contractSize(venue: Venue, native: string): Promise<number> {
   const contract = CONTRACT[venue];
   if (!contract) return Promise.resolve(1);
@@ -433,10 +491,16 @@ function contractSize(venue: Venue, native: string): Promise<number> {
   let size = contracts.get(key);
   if (!size) {
     size = rest(contract.url(native))
-      .then((body) => coinsPerContract(venue, body, native))
-      .catch(() => {
+      .then((body) => {
+        const n = coinsPerContract(venue, body, native);
+        if (!(Number.isFinite(n) && n > 0)) {
+          throw new Error(`missing contract size for ${key}`);
+        }
+        return n;
+      })
+      .catch((err) => {
         contracts.delete(key);
-        return 1;
+        throw err;
       });
     contracts.set(key, size);
   }
@@ -457,7 +521,8 @@ export class Flow {
   readonly tallies = new Map<string, Tally>();
   private offs: (() => void)[] = [];
   private native = '';
-  private size = 1;
+  private size = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
   private readonly sync: BookSync;
   private loading = false;
@@ -469,9 +534,10 @@ export class Flow {
     feed?: (flow: Flow) => () => void,
   ) {
     this.venue = parseMarket(market)?.venue ?? null;
-    this.book = new Book(this.venue ? KEEP[this.venue] : undefined);
+    this.book = new Book(this.venue ? KEEP[this.venue] : undefined, !!this.venue && bookFromRest(this.venue));
     this.sync = new BookSync(this.book, !!this.venue && wholeBook(this.venue));
     if (feed) {
+      this.size = 1;
       this.state = { prints: 'none', book: 'connecting' };
       this.offs.push(feed(this));
       return;
@@ -485,8 +551,10 @@ export class Flow {
 
   private async open(venue: Venue): Promise<void> {
     this.native = await nativeOf(this.market);
-    this.size = await contractSize(venue, this.native);
     if (this.closed || this.native === '') return;
+    const size = await this.resolveContractSize(venue, this.native);
+    if (this.closed || !(size > 0)) return;
+    this.size = size;
     this.offs.push(this.listen(venue, 'prints'));
     this.offs.push(this.listen(venue, 'book'));
     if (bookFromRest(venue)) {
@@ -494,6 +562,43 @@ export class Flow {
       // The stream first, so no change between the two is missed.
       setTimeout(() => void this.snapshot(), 500);
     }
+  }
+
+  private resolveContractSize(venue: Venue, native: string): Promise<number> {
+    if (!CONTRACT[venue]) return Promise.resolve(1);
+    return new Promise<number>((resolve) => {
+      let attempt = 0;
+      const tryLoad = (): void => {
+        if (this.closed) {
+          resolve(0);
+          return;
+        }
+        contractSize(venue, native).then(
+          (n) => {
+            if (this.closed) {
+              resolve(0);
+              return;
+            }
+            resolve(n);
+          },
+          () => {
+            if (this.closed) {
+              resolve(0);
+              return;
+            }
+            this.state = { prints: 'retrying', book: 'retrying' };
+            this.version += 1;
+            const delay = CONTRACT_RETRY_MS[Math.min(attempt, CONTRACT_RETRY_MS.length - 1)]!;
+            attempt += 1;
+            this.retryTimer = setTimeout(() => {
+              this.retryTimer = undefined;
+              tryLoad();
+            }, delay);
+          },
+        );
+      };
+      tryLoad();
+    });
   }
 
   private listen(venue: Venue, kind: FlowKind): () => void {
@@ -520,7 +625,7 @@ export class Flow {
 
   /** Trades a message brought, put in time order: a snapshot on subscribing can come newest first. */
   private print(msg: PrintMsg): void {
-    if (!(msg.qty > 0) || !(msg.price > 0)) return;
+    if (!(this.size > 0) || !(msg.qty > 0) || !(msg.price > 0)) return;
     if (this.batch.push(msg) > 1) return;
     queueMicrotask(() => {
       const batch = this.batch.sort((a, b) => a.time - b.time);
@@ -539,6 +644,7 @@ export class Flow {
   }
 
   private onBook(msg: BookMsg): void {
+    if (!(this.size > 0)) return;
     const scale = (levels: [number, number][]) => levels.map(([p, q]): [number, number] => [p, q * this.size]);
     const m = this.size === 1 ? msg : { ...msg, bids: scale(msg.bids), asks: scale(msg.asks) };
     const now = Date.now();
@@ -606,6 +712,8 @@ export class Flow {
 
   close(): void {
     this.closed = true;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
     for (const off of this.offs) off();
     this.offs = [];
   }
@@ -626,22 +734,185 @@ export function listenPrints(market: string, listener: { print(time: number, pri
   const venue = parseMarket(market)?.venue;
   if (!venue || venue === 'index' || venue === 'idx') return () => {};
   let off: (() => void) | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
   void (async () => {
     const native = await nativeOf(market);
-    const size = await contractSize(venue, native);
     if (closed || native === '') return;
-    off = hub.subscribe(venue, 'prints', native, {
-      message: (msg) => {
-        if (msg.kind === 'print' && msg.qty > 0 && msg.price > 0) listener.print(msg.time || Date.now(), msg.price, msg.qty * size, msg.buy);
-      },
-      state: (state) => listener.state(state),
-    });
+    let attempt = 0;
+    const subscribeWithSize = (size: number): void => {
+      if (closed || !(size > 0)) return;
+      off = hub.subscribe(venue, 'prints', native, {
+        message: (msg) => {
+          if (msg.kind === 'print' && msg.qty > 0 && msg.price > 0) listener.print(msg.time || Date.now(), msg.price, msg.qty * size, msg.buy);
+        },
+        state: (state) => listener.state(state),
+      });
+    };
+    const trySize = (): void => {
+      if (closed) return;
+      contractSize(venue, native).then(
+        subscribeWithSize,
+        () => {
+          if (closed) return;
+          listener.state('retrying');
+          const delay = CONTRACT_RETRY_MS[Math.min(attempt, CONTRACT_RETRY_MS.length - 1)]!;
+          attempt += 1;
+          retryTimer = setTimeout(() => {
+            retryTimer = undefined;
+            trySize();
+          }, delay);
+        },
+      );
+    };
+    trySize();
   })();
   return () => {
     closed = true;
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
     off?.();
   };
+}
+
+const SIDED_CHART_TRADE_VENUES = new Set<Venue>([
+  'binance-spot',
+  'binance-perp',
+  'bithumb-spot',
+  'upbit-spot',
+  'cryptocom-spot',
+  'cryptocom-perp',
+  'hashkey-spot',
+  'hashkey-perp',
+  'kucoin-spot',
+  'kucoin-perp',
+  'mexc-perp',
+  'nado-perp',
+  'poloniex-spot',
+  'poloniex-perp',
+  'woofi-perp',
+]);
+
+/** Whether the chart's own `StreamHub` socket already emits sided `TradeMsg` fills in coins. */
+export const streamCarriesSidedTrades = (venue: Venue): boolean => SIDED_CHART_TRADE_VENUES.has(venue);
+
+/** Whether the chart's own `StreamHub` socket already folds unsided `TradeMsg` volume into `LiveFeedEngine`. */
+export const streamCarriesUnsidedTrades = (venue: Venue): boolean =>
+  venue === 'coinbase-spot' || venue === 'bitstamp-spot' || venue === 'bitstamp-perp';
+
+/** The WASM `ChartEngine` trade-tape surface wired per chart slot. */
+export interface TradeTapeTarget {
+  push_trades(flat: Float64Array): void;
+  set_trade_join(time_ms: number): void;
+  set_bubble_join(time_ms: number): void;
+  clear_trades(): void;
+}
+
+/**
+ * Batches live coin-sized trades per message / microtask (and before joins or frames)
+ * into `ChartEngine.push_trades([time_ms, price, qty_coins, buy(1|0), …])`, oldest first.
+ */
+export class ChartTradeTape {
+  private batch: { time: number; price: number; qty: number; buy: boolean }[] = [];
+  private queued = false;
+  private paused = false;
+
+  constructor(
+    private readonly engine: TradeTapeTarget,
+    private readonly onFlushed?: () => void,
+  ) {}
+
+  push(time: number, price: number, qty: number, buy: boolean): void {
+    if (this.paused) return;
+    if (!(Number.isFinite(time) && time > 0 && Number.isFinite(price) && price > 0 && Number.isFinite(qty) && qty > 0)) return;
+    this.batch.push({ time, price, qty, buy });
+    if (this.queued) return;
+    this.queued = true;
+    queueMicrotask(() => this.flush());
+  }
+
+  flush(): boolean {
+    this.queued = false;
+    if (this.batch.length === 0) return false;
+    const list = this.batch;
+    this.batch = [];
+    if (list.length > 1) list.sort((a, b) => a.time - b.time);
+    const flat = new Float64Array(list.length * 4);
+    for (let i = 0; i < list.length; i++) {
+      const t = list[i]!;
+      const o = i * 4;
+      flat[o] = t.time;
+      flat[o + 1] = t.price;
+      flat[o + 2] = t.qty;
+      flat[o + 3] = t.buy ? 1 : 0;
+    }
+    this.engine.push_trades(flat);
+    this.onFlushed?.();
+    return true;
+  }
+
+  /**
+   * Call immediately AFTER `set_footprint` or `set_footprint_ext` with the history read time (`ms`).
+   * Nothing is pushed here: rows, then the join, then trades, or a trade the rows hold counts twice.
+   */
+  joinFootprint(readAt: number | undefined): void {
+    if (readAt !== undefined && Number.isFinite(readAt) && readAt > 0) {
+      this.engine.set_trade_join(readAt);
+    }
+  }
+
+  /** Call immediately AFTER `set_bubble_bins` with the bubble-bins read time (`ms`). */
+  joinBubbles(readAt: number | undefined): void {
+    if (readAt !== undefined && Number.isFinite(readAt) && readAt > 0) {
+      this.engine.set_bubble_join(readAt);
+    }
+  }
+
+  clear(): void {
+    this.batch = [];
+    this.queued = false;
+    this.engine.clear_trades();
+  }
+
+  /** Stops or restarts the tape, emptying it; whether anything changed. */
+  setPaused(paused: boolean): boolean {
+    if (this.paused === paused) return false;
+    this.paused = paused;
+    this.clear();
+    return true;
+  }
+}
+
+/**
+ * Streams a market's live trades (contract-scaled to coins) into `tape`. Back
+ * from a reconnect gap `onGap` clears it, so partial pre-gap bars are never
+ * treated as whole.
+ */
+export function watchChartTrades(
+  market: string,
+  tape: ChartTradeTape,
+  onPrint?: (time: number, price: number, qty: number, buy: boolean) => void,
+  onGap: () => void = () => tape.clear(),
+): () => void {
+  let wasLive = false;
+  let gapped = false;
+  return listenPrints(market, {
+    print(time, price, qty, buy) {
+      tape.push(time, price, qty, buy);
+      onPrint?.(time, price, qty, buy);
+    },
+    state(state) {
+      if (state === 'live') {
+        if (gapped) {
+          gapped = false;
+          onGap();
+        }
+        wasLive = true;
+      } else if (wasLive && (state === 'retrying' || state === 'stalled')) {
+        gapped = true;
+      }
+    },
+  });
 }
 
 const flows = new Map<string, Entry>();

@@ -70,6 +70,22 @@ function tally() {
 }
 
 /**
+ * A tally for each socket: one opened after a drop, or tried beside the one in
+ * use, has been asked for nothing yet.
+ */
+function tallies() {
+  const bySocket = new WeakMap<object, ReturnType<typeof tally>>();
+  const anySocket = {};
+  return (on: object = anySocket): ReturnType<typeof tally> => {
+    let held = bySocket.get(on);
+    if (!held) bySocket.set(on, (held = tally()));
+    return held;
+  };
+}
+
+const CONTRACT_RETRY_MS = [1_000, 3_000, 5_000, 10_000, 30_000] as const;
+
+/**
  * A chart socket from a trade socket. `last` reads a market's last two bars
  * from REST; `coins` how many coins one of its contracts is, where sizes are
  * contracts (a trade's size counts once that is known).
@@ -77,29 +93,81 @@ function tally() {
 export function tradeCandles(socket: TradeSocket, last: (symbol: string, interval: string) => Promise<Row[]>, coins?: (symbol: string) => Promise<number>): Protocol {
   const charts = new Set<string>();
   const sizes = new Map<string, number>();
-  const { now, step } = tally();
+  const loading = new Set<string>();
+  const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const tallyOf = tallies();
   const parts = (topic: string) => topic.split('|') as [string, string];
   const ask = barAsker(charts, (topic) => last(...parts(topic)));
+  const stillWanted = (symbol: string): boolean => {
+    for (const t of charts) if (parts(t)[0] === symbol) return true;
+    return false;
+  };
+  const scheduleRetry = (symbol: string, attempt: number): void => {
+    if (!stillWanted(symbol) || retryTimers.has(symbol)) return;
+    const delay = CONTRACT_RETRY_MS[Math.min(attempt, CONTRACT_RETRY_MS.length - 1)]!;
+    retryTimers.set(
+      symbol,
+      setTimeout(() => {
+        retryTimers.delete(symbol);
+        ensureSize(symbol, attempt + 1);
+      }, delay),
+    );
+  };
+  const ensureSize = (symbol: string, attempt = 0): void => {
+    if ((sizes.get(symbol) ?? 0) > 0 || loading.has(symbol) || !stillWanted(symbol)) return;
+    if (!coins) {
+      sizes.set(symbol, 1);
+      return;
+    }
+    loading.add(symbol);
+    coins(symbol).then(
+      (n) => {
+        loading.delete(symbol);
+        if (Number.isFinite(n) && n > 0) {
+          clearTimeout(retryTimers.get(symbol));
+          retryTimers.delete(symbol);
+          sizes.set(symbol, n);
+          return;
+        }
+        scheduleRetry(symbol, attempt);
+      },
+      () => {
+        loading.delete(symbol);
+        scheduleRetry(symbol, attempt);
+      },
+    );
+  };
   return {
     urls: socket.urls,
     quiet: true,
     topic: (spec) => (spec.kind === 'kline' ? `${spec.symbol}|${spec.interval}` : ''),
-    frames: (op, topics) =>
-      topics.flatMap((topic) => {
+    frames: (op, topics, on) => {
+      const { now, step } = tallyOf(on);
+      return topics.flatMap((topic) => {
         const [symbol] = parts(topic);
-        if (op === 'subscribe') charts.add(topic);
-        else charts.delete(topic);
-        if (op === 'subscribe' && !sizes.has(symbol)) {
-          sizes.set(symbol, coins ? 0 : 1);
-          coins?.(symbol).then((n) => sizes.set(symbol, n), () => sizes.delete(symbol));
+        if (!symbol) return [];
+        if (op === 'subscribe') {
+          charts.add(topic);
+          ensureSize(symbol);
+        } else {
+          charts.delete(topic);
+          if (!stillWanted(symbol)) {
+            clearTimeout(retryTimers.get(symbol));
+            retryTimers.delete(symbol);
+          }
         }
         return step(op, 'trades', symbol) ? socket.frames(op, 'trades', symbol, now()) : [];
-      }),
+      });
+    },
     read(m, emit) {
       const heard = socket.read(m);
-      for (const fill of heard?.fills ?? []) {
-        const size = sizes.get(heard!.symbol) ?? 0;
-        for (const topic of charts) if (parts(topic)[0] === heard!.symbol) emit(topic, { kind: 'trade', time: fill.time, price: fill.price, qty: fill.qty * size, lastTradeId: 1 });
+      if (heard) {
+        const size = sizes.get(heard.symbol) ?? 0;
+        if (Number.isFinite(size) && size > 0) {
+          for (const fill of heard.fills ?? []) {
+            for (const topic of charts) if (parts(topic)[0] === heard.symbol) emit(topic, { kind: 'trade', time: fill.time, price: fill.price, qty: fill.qty * size, buy: fill.buy, lastTradeId: 1 });
+          }
+        }
       }
       ask(emit);
     },
@@ -112,15 +180,18 @@ export function tradeCandles(socket: TradeSocket, last: (symbol: string, interva
 
 /** A DOM and tape socket from a trade socket: sizes as the exchange sends them (lib/orderflow makes contracts coins). */
 export function tradeFlow(socket: TradeSocket): Protocol {
-  const { now, step } = tally();
+  const tallyOf = tallies();
   return {
     urls: socket.urls,
     topic: (spec) => (spec.kind === 'book' ? (socket.books ? `book|${spec.symbol}` : '') : `trades|${spec.symbol}`),
-    frames: (op, topics) =>
-      topics.flatMap((topic) => {
+    frames: (op, topics, on) => {
+      const { now, step } = tallyOf(on);
+      return topics.flatMap((topic) => {
         const [what, symbol] = topic.split('|') as ['trades' | 'book', string];
+        if ((what !== 'trades' && what !== 'book') || !symbol) return [];
         return step(op, what, symbol) ? socket.frames(op, what, symbol, now()) : [];
-      }),
+      });
+    },
     read(m, emit) {
       const heard = socket.read(m);
       if (!heard) return;

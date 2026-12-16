@@ -9,13 +9,14 @@
 //! periods touched, and take the larger neighbour a row at a time. What is
 //! worked out here is only numbers; `muara-render` places them.
 
+use crate::indicators::live_flow::{row_key, uncovered, uncovered_volume, COVERED_SHARE};
+pub use crate::indicators::live_flow::Coverage;
 use crate::time::DAY;
 use crate::{Candle, ChartTimeframe};
 
 /// More rows than this in one session means a row size that was set far too fine.
 const MAX_ROWS: i64 = 4_000;
-/// A flow recording has to span this share of a session's bars to stand for the session.
-const COVERAGE: f64 = 0.9;
+
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Period {
@@ -54,9 +55,11 @@ pub enum Side {
 /// Where the volume by price comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
-    /// The footprint the chart holds, where it spans the session; the bars where it does not.
+    /// Per-price buy/sell from footprint rows / live tape (delta comes only from real rows);
+    /// uncovered volume is completed from bars as a labelled estimate.
     Footprint,
-    /// Each bar's volume spread over the rows it touched, bought if it closed up, sold if down.
+    /// Explicit bar estimate: each bar's volume spread over the rows it touched, split by its
+    /// buyers where reported, else bought if it closed up, sold if down; labelled as estimated.
     Bars,
 }
 
@@ -93,21 +96,25 @@ pub struct Flow<'a> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Volume {
     pub r_min: i64,
+    /// Real per-price bought volume per row (or bar-estimated when `coverage.estimated_source` is true).
     pub buy: Vec<f64>,
+    /// Real per-price sold volume per row (or bar-estimated when `coverage.estimated_source` is true).
     pub sell: Vec<f64>,
+    /// Total volume per row (real per-price volume plus estimated volume from uncovered bars).
     pub total: Vec<f64>,
     pub max_total: f64,
     pub max_delta: f64,
     pub sum_buy: f64,
     pub sum_sell: f64,
+    pub sum_total: f64,
     pub poc: i64,
     pub va_lo: i64,
     pub va_hi: i64,
     pub poc_price: f64,
     pub vah: f64,
     pub val: f64,
-    /// Read from the footprint, not estimated from the bars.
-    pub from_footprint: bool,
+    /// Bar-count and volume coverage of real per-price data.
+    pub coverage: Coverage,
 }
 
 /// Order of `Session::touch`.
@@ -136,6 +143,8 @@ pub struct Session {
     pub volume: Option<Volume>,
     /// When price first came back to each level after the session closed, in `TOUCH_KEYS` order.
     pub touch: [Option<i64>; 6],
+    /// What it was worked out from, to take it again while that stands.
+    key: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -148,11 +157,12 @@ pub struct Profiles {
     pub max_total: f64,
     pub max_delta: f64,
     pub sessions: Vec<Session>,
+    /// The bars' length and options it was built with.
+    built: (i64, Options),
 }
 
 struct Block {
     time: i64,
-    open: f64,
     high: f64,
     low: f64,
     close: f64,
@@ -204,45 +214,14 @@ fn row_hi(high: f64, row: f64, lo: i64) -> i64 {
     lo.max((high / row - 1e-7).ceil() as i64 - 1)
 }
 
-/// The row with the most weight (the one nearest the middle on a tie), and the range around it that holds `pct` of the total:
-/// the larger neighbour is taken a row at a time, the upper one on a tie that is not nearer the middle, and the area stops
-/// before a row that would take it past the target.
+/// The row with the most weight (the one nearest the middle on a tie), and the range around it that holds at least `pct`
+/// percent of the total: the larger immediate neighbour is taken a row at a time (ties upward) until `>= pct%`.
 pub fn value_area(weights: &[f64], pct: f64) -> (usize, usize, usize) {
-    let n = weights.len();
-    if n == 0 {
+    if weights.is_empty() {
         return (0, 0, 0);
     }
-    let total: f64 = weights.iter().sum();
-    let mid = (n as f64 - 1.0) / 2.0;
-    let mut poc = 0;
-    let mut best = f64::NEG_INFINITY;
-    for (i, &w) in weights.iter().enumerate() {
-        if w > best || (w == best && (i as f64 - mid).abs() < (poc as f64 - mid).abs()) {
-            best = w;
-            poc = i;
-        }
-    }
-    let (mut lo, mut hi) = (poc, poc);
-    let mut held = weights[poc];
-    let target = total * pct / 100.0;
-    loop {
-        let up = if hi + 1 < n { weights[hi + 1] } else { -1.0 };
-        let down = if lo >= 1 { weights[lo - 1] } else { -1.0 };
-        if up < 0.0 && down < 0.0 {
-            break;
-        }
-        let go_up = up > down || (up == down && hi - poc <= poc - lo);
-        if held + if go_up { up } else { down } > target {
-            break;
-        }
-        if go_up {
-            hi += 1;
-            held += up;
-        } else {
-            lo -= 1;
-            held += down;
-        }
-    }
+    let poc = crate::value_area::poc_centered(weights);
+    let (lo, hi) = crate::value_area::value_area(weights, poc, pct / 100.0);
     (poc, lo, hi)
 }
 
@@ -280,18 +259,21 @@ fn session_rows(lows: &[f64], highs: &[f64], row: f64) -> Option<Rows> {
     Some(Rows { r_min, count, per })
 }
 
-fn finish_volume(r_min: i64, buy: Vec<f64>, sell: Vec<f64>, row: f64, pct: f64, from_footprint: bool) -> Option<Volume> {
-    let total: Vec<f64> = buy.iter().zip(&sell).map(|(b, s)| b + s).collect();
+fn finish_volume(r_min: i64, buy: Vec<f64>, sell: Vec<f64>, total: Vec<f64>, row: f64, pct: f64, coverage: Coverage) -> Option<Volume> {
     let max_total = total.iter().copied().fold(0.0, f64::max);
     if !(max_total > 0.0) {
         return None;
     }
     let max_delta = buy.iter().zip(&sell).map(|(b, s)| (b - s).abs()).fold(0.0, f64::max);
     let (poc, lo, hi) = value_area(&total, pct);
+    let sum_buy: f64 = buy.iter().sum();
+    let sum_sell: f64 = sell.iter().sum();
+    let sum_total: f64 = total.iter().sum();
     Some(Volume {
         r_min,
-        sum_buy: buy.iter().sum(),
-        sum_sell: sell.iter().sum(),
+        sum_buy,
+        sum_sell,
+        sum_total,
         max_total,
         max_delta,
         poc: r_min + poc as i64,
@@ -303,62 +285,140 @@ fn finish_volume(r_min: i64, buy: Vec<f64>, sell: Vec<f64>, row: f64, pct: f64, 
         buy,
         sell,
         total,
-        from_footprint,
+        coverage,
     })
 }
 
-/// Each bar's volume spread evenly over the rows it touched: bought if it closed up, sold if down, half and half if flat.
-fn volume_from_blocks(blocks: &[Block], row: f64, pct: f64) -> Option<Volume> {
-    if blocks.is_empty() {
-        return None;
-    }
+/// The session's volume by price, a bar at a time:
+/// - In `Source::Footprint`, `buy` and `sell` (and therefore row delta) come ONLY from real
+///   per-price footprint rows; uncovered bar volume is added ONLY to `total` as a labelled estimate.
+/// - In `Source::Bars`, the user explicitly asked for bar-estimated buy/sell split, flagged via
+///   `coverage.estimated_source = true`.
+fn volume_from_bars(bars: &[Candle], flow: &[&Flow<'_>], row: f64, pct: f64, source: Source) -> Option<Volume> {
+    // Footprint levels are lower edges of their rows, so they floor into the same rows the estimate is spread over.
+    let round = |p: f64| row_key(p, row);
+    let priced = |l: &&(f64, f64, f64)| l.0.is_finite() && l.0 > 0.0;
     let (mut r_min, mut r_max) = (i64::MAX, i64::MIN);
-    for b in blocks {
+    for b in bars.iter().filter(|b| b.volume > 0.0) {
         let lo = row_lo(b.low, row);
         r_min = r_min.min(lo);
         r_max = r_max.max(row_hi(b.high, row, lo));
     }
-    if r_max - r_min + 1 > MAX_ROWS {
+    if source == Source::Footprint {
+        for l in flow.iter().flat_map(|f| f.levels).filter(priced) {
+            r_min = r_min.min(round(l.0));
+            r_max = r_max.max(round(l.0));
+        }
+    }
+    if r_min > r_max || r_max - r_min + 1 > MAX_ROWS {
         return None;
     }
     let len = (r_max - r_min + 1) as usize;
-    let (mut buy, mut sell) = (vec![0.0; len], vec![0.0; len]);
-    for b in blocks {
-        if !(b.volume > 0.0) {
+    let (mut buy, mut sell, mut total) = (vec![0.0; len], vec![0.0; len], vec![0.0; len]);
+    let held = |f: &Flow<'_>, buy: &mut [f64], sell: &mut [f64], total: &mut [f64]| {
+        let mut had = (0.0, 0.0);
+        for &(price, bought, sold) in f.levels.iter().filter(priced) {
+            let k = (round(price) - r_min) as usize;
+            let bought = if bought.is_finite() && bought > 0.0 { bought } else { 0.0 };
+            let sold = if sold.is_finite() && sold > 0.0 { sold } else { 0.0 };
+            buy[k] += bought;
+            sell[k] += sold;
+            total[k] += bought + sold;
+            had = (had.0 + bought, had.1 + sold);
+        }
+        had
+    };
+    let mut at = 0;
+    let mut bars_covered = 0usize;
+    let mut volume_covered = 0.0f64;
+    let mut volume_total = 0.0f64;
+    for (i, b) in bars.iter().enumerate() {
+        let next = bars.get(i + 1).map_or(i64::MAX, |n| n.open_time);
+        let (mut had_buy, mut had_sell) = (0.0, 0.0);
+        if source == Source::Footprint {
+            while let Some(f) = flow.get(at).filter(|f| f.time < next) {
+                let had = held(f, &mut buy, &mut sell, &mut total);
+                volume_covered += had.0 + had.1;
+                volume_total += had.0 + had.1;
+                // A row before the first bar has no bar to be part of.
+                if f.time >= b.open_time {
+                    (had_buy, had_sell) = (had_buy + had.0, had_sell + had.1);
+                }
+                at += 1;
+            }
+            // A bar counts as covered only where real per-price rows hold nearly all (>= 90%) of its volume.
+            let held = had_buy + had_sell;
+            if held > 0.0 && (!(b.volume > 0.0 && b.volume.is_finite()) || held >= b.volume * COVERED_SHARE) {
+                bars_covered += 1;
+            }
+        }
+        if !(b.volume > 0.0 && b.volume.is_finite()) {
             continue;
         }
         let lo = row_lo(b.low, row);
         let hi = row_hi(b.high, row, lo);
-        let per = b.volume / (hi - lo + 1) as f64;
-        let up = if b.close > b.open { 1.0 } else if b.close < b.open { 0.0 } else { 0.5 };
-        for r in lo..=hi {
-            let k = (r - r_min) as usize;
-            buy[k] += per * up;
-            sell[k] += per * (1.0 - up);
+        let rows = (hi - lo + 1) as f64;
+        match source {
+            Source::Footprint => {
+                let rest = uncovered_volume(b.volume, had_buy, had_sell);
+                if !(rest > 0.0) {
+                    continue;
+                }
+                let share = rest / rows;
+                for r in lo..=hi {
+                    let k = (r - r_min) as usize;
+                    total[k] += share;
+                }
+                volume_total += rest;
+            }
+            Source::Bars => {
+                let up = if b.close > b.open { 1.0 } else if b.close < b.open { 0.0 } else { 0.5 };
+                let (bought, sold) = uncovered(b.volume, b.taker_buy, up);
+                if !(bought + sold > 0.0) {
+                    continue;
+                }
+                let buy_share = bought / rows;
+                let sell_share = sold / rows;
+                for r in lo..=hi {
+                    let k = (r - r_min) as usize;
+                    buy[k] += buy_share;
+                    sell[k] += sell_share;
+                    total[k] += buy_share + sell_share;
+                }
+                volume_total += bought + sold;
+            }
         }
     }
-    finish_volume(r_min, buy, sell, row, pct, false)
+    let coverage = Coverage {
+        bars_covered,
+        bars_total: bars.len(),
+        volume_covered,
+        volume_total,
+        estimated_source: source == Source::Bars,
+    };
+    finish_volume(r_min, buy, sell, total, row, pct, coverage)
 }
 
-/// Levels `(price, bought, sold)` put on the grid: a level goes to the row its price is nearest.
-fn volume_from_levels(levels: &[(f64, f64, f64)], row: f64, pct: f64) -> Option<Volume> {
-    if levels.is_empty() {
-        return None;
+/// A word of `value` folded into `hash`.
+fn mix(hash: u64, value: u64) -> u64 {
+    (hash.rotate_left(5) ^ value).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95)
+}
+
+/// What a session is made from: its bars, its footprint rows, and whether it still grows.
+fn session_key(bars: &[Candle], flow: &[&Flow<'_>], developing: bool) -> u64 {
+    let mut h = mix(0, u64::from(developing));
+    for b in bars {
+        for v in [b.open_time as u64, b.open.to_bits(), b.high.to_bits(), b.low.to_bits(), b.close.to_bits(), b.volume.to_bits(), b.taker_buy.map_or(u64::MAX, f64::to_bits)] {
+            h = mix(h, v);
+        }
     }
-    let round = |p: f64| (p / row + 0.5).floor() as i64;
-    let r_min = levels.iter().map(|l| round(l.0)).min()?;
-    let r_max = levels.iter().map(|l| round(l.0)).max()?;
-    if r_max - r_min + 1 > MAX_ROWS {
-        return None;
+    for f in flow {
+        h = mix(h, f.time as u64);
+        for &(price, buy, sell) in f.levels {
+            h = mix(mix(mix(h, price.to_bits()), buy.to_bits()), sell.to_bits());
+        }
     }
-    let len = (r_max - r_min + 1) as usize;
-    let (mut buy, mut sell) = (vec![0.0; len], vec![0.0; len]);
-    for &(price, bought, sold) in levels {
-        let k = (round(price) - r_min) as usize;
-        buy[k] += if bought.is_nan() { 0.0 } else { bought };
-        sell[k] += if sold.is_nan() { 0.0 } else { sold };
-    }
-    finish_volume(r_min, buy, sell, row, pct, true)
+    h
 }
 
 /// The time of the first bar from `from` on that traded through `price`.
@@ -372,7 +432,7 @@ fn blocks_of(bars: &[Candle], chart_ms: i64, want: Option<i64>) -> (Vec<Block>, 
         Some(w) if w > chart_ms && w % chart_ms == 0 => w,
         _ => chart_ms,
     };
-    let plain = |c: &Candle| Block { time: c.open_time, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume };
+    let plain = |c: &Candle| Block { time: c.open_time, high: c.high, low: c.low, close: c.close, volume: c.volume };
     if ms == chart_ms {
         return (bars.iter().map(plain).collect(), ms);
     }
@@ -400,6 +460,12 @@ fn span(blocks: &[Block]) -> f64 {
 
 /// Profiles for the last `options.sessions` sessions the bars hold. `chart_ms` is the bars' own length, `tick` the price tick.
 pub fn build(bars: &[Candle], chart_ms: i64, tick: f64, flow: &[Flow<'_>], options: &Options) -> Option<Profiles> {
+    build_reusing(bars, chart_ms, tick, flow, options, None)
+}
+
+/// `build`, taking from `previous` each session whose bars and footprint rows stand as they did: on a
+/// live tick only the forming session is worked out again. `flow` is oldest first.
+pub fn build_reusing(bars: &[Candle], chart_ms: i64, tick: f64, flow: &[Flow<'_>], options: &Options, previous: Option<&Profiles>) -> Option<Profiles> {
     if bars.is_empty() || chart_ms <= 0 || !(tick > 0.0) {
         return None;
     }
@@ -435,46 +501,38 @@ pub fn build(bars: &[Candle], chart_ms: i64, tick: f64, flow: &[Flow<'_>], optio
     let times: Vec<i64> = blocks.iter().map(|b| b.time).collect();
     let highs: Vec<f64> = blocks.iter().map(|b| b.high).collect();
     let lows: Vec<f64> = blocks.iter().map(|b| b.low).collect();
+    let previous = previous.filter(|p| p.row == row && p.built.0 == chart_ms && p.built.1 == *options);
 
     let skip = groups.len().saturating_sub(options.sessions.max(1));
     let mut sessions = Vec::new();
     for (g, &(start, a, b)) in groups.iter().enumerate().skip(skip) {
         let blk = &blocks[a..b];
+        let end = tf.end(start);
+        let developing = g == last;
+        let between = |t: i64| t >= start && t < end;
+        let own = &bars[bars.partition_point(|c| c.open_time < start)..bars.partition_point(|c| c.open_time < end)];
+        let held: Vec<&Flow<'_>> = if options.side != Side::Off && options.source == Source::Footprint {
+            flow[flow.partition_point(|f| f.time < start)..].iter().take_while(|f| between(f.time)).filter(|f| !f.levels.is_empty()).collect()
+        } else {
+            Vec::new()
+        };
+        let key = session_key(own, &held, developing);
+        if let Some(kept) = previous.and_then(|p| p.sessions.iter().find(|s| s.start == start && s.key == key)) {
+            let mut session = kept.clone();
+            session.touch = touches(&session, &times, &highs, &lows, end);
+            sessions.push(session);
+            continue;
+        }
         let Some(rows) = session_rows(&lows[a..b], &highs[a..b], row) else { continue };
         let counts: Vec<f64> = rows.count.iter().map(|c| *c as f64).collect();
         let (poc, lo, hi) = value_area(&counts, options.value_area);
-        let end = tf.end(start);
-        let developing = g == last;
-        let in_session = |t: i64| t >= start && t < end;
-        let volume = if options.side == Side::Off {
-            None
-        } else {
-            let held = flow.iter().filter(|f| in_session(f.time) && !f.levels.is_empty()).collect::<Vec<_>>();
-            let bars_in = bars.iter().filter(|c| in_session(c.open_time)).count().max(1);
-            let recorded = options.source == Source::Footprint && held.len() as f64 >= COVERAGE * bars_in as f64;
-            let from_flow = recorded.then(|| {
-                let levels: Vec<(f64, f64, f64)> = held.iter().flat_map(|f| f.levels.iter().copied()).collect();
-                volume_from_levels(&levels, row, options.value_area)
-            });
-            from_flow.flatten().or_else(|| volume_from_blocks(blk, row, options.value_area))
-        };
+        let volume = if options.side == Side::Off { None } else { volume_from_bars(own, &held, row, options.value_area, options.source) };
         let r_min = rows.r_min;
         let r_max = r_min + counts.len() as i64 - 1;
         let tpoc = ((r_min + poc as i64) as f64 + 0.5) * row;
         let tvah = ((r_min + hi as i64) as f64 + 1.0) * row;
         let tval = (r_min + lo as i64) as f64 * row;
-        let mut touch = [None; 6];
-        if !developing {
-            let from = times.partition_point(|t| *t < end);
-            let mut levels = vec![tpoc, tvah, tval];
-            if let Some(v) = &volume {
-                levels.extend([v.poc_price, v.vah, v.val]);
-            }
-            for (k, price) in levels.into_iter().enumerate() {
-                touch[k] = touch_hit(&times, &highs, &lows, from, price);
-            }
-        }
-        sessions.push(Session {
+        let mut session = Session {
             start,
             first: blk[0].time,
             last: blk[blk.len() - 1].time,
@@ -492,8 +550,11 @@ pub fn build(bars: &[Candle], chart_ms: i64, tick: f64, flow: &[Flow<'_>], optio
             tval,
             developing,
             volume,
-            touch,
-        });
+            touch: [None; 6],
+            key,
+        };
+        session.touch = touches(&session, &times, &highs, &lows, end);
+        sessions.push(session);
     }
     if sessions.is_empty() {
         return None;
@@ -502,7 +563,20 @@ pub fn build(bars: &[Candle], chart_ms: i64, tick: f64, flow: &[Flow<'_>], optio
     let median_periods = if closed.is_empty() { options.period.nominal_ms() as f64 / block_ms as f64 } else { median(&closed) };
     let max_total = sessions.iter().filter_map(|s| s.volume.as_ref()).map(|v| v.max_total).fold(0.0, f64::max);
     let max_delta = sessions.iter().filter_map(|s| s.volume.as_ref()).map(|v| v.max_delta).fold(0.0, f64::max);
-    Some(Profiles { row, row_ticks, block_ms, median_periods: median_periods.max(1.0), max_total, max_delta, sessions })
+    Some(Profiles { row, row_ticks, block_ms, median_periods: median_periods.max(1.0), max_total, max_delta, sessions, built: (chart_ms, options.clone()) })
+}
+
+/// When price first came back to each of a closed session's levels, in `TOUCH_KEYS` order.
+fn touches(s: &Session, times: &[i64], highs: &[f64], lows: &[f64], end: i64) -> [Option<i64>; 6] {
+    let mut touch = [None; 6];
+    if !s.developing {
+        let from = times.partition_point(|t| *t < end);
+        let side = s.volume.as_ref().map(|v| [v.poc_price, v.vah, v.val]);
+        for (k, price) in [s.tpoc, s.tvah, s.tval].into_iter().chain(side.into_iter().flatten()).enumerate() {
+            touch[k] = touch_hit(times, highs, lows, from, price);
+        }
+    }
+    touch
 }
 
 #[cfg(test)]
@@ -529,13 +603,15 @@ mod tests {
 
     #[test]
     fn value_area_prefers_the_row_nearest_the_middle_on_ties() {
-        assert_eq!(value_area(&[5.0, 5.0, 5.0, 5.0], 70.0), (1, 1, 2));
+        assert_eq!(value_area(&[5.0, 5.0, 5.0, 5.0], 70.0), (1, 1, 3));
     }
 
     #[test]
-    fn value_area_grows_toward_the_heavier_neighbour_and_stops_short_of_the_target() {
-        // total 20, target 70% = 14: poc 6 (index 2), then 5 (index 1) = 11, then 4 (index 3) would make 15, so it stops.
-        assert_eq!(value_area(&[1.0, 5.0, 6.0, 4.0, 4.0], 70.0), (2, 1, 2));
+    fn value_area_grows_toward_the_heavier_neighbour_until_at_least_target() {
+        // total 100, target 70: poc 40 (index 1), then 25 (index 2) = 65, then 25 (index 0) = 90 >= 70.
+        assert_eq!(value_area(&[25.0, 40.0, 25.0, 10.0], 70.0), (1, 0, 2));
+        // total 20, target 70% = 14: poc 6 (index 2), then 5 (index 1) = 11, then 4 (index 3) = 15 >= 14.
+        assert_eq!(value_area(&[1.0, 5.0, 6.0, 4.0, 4.0], 70.0), (2, 1, 3));
         // a flat profile holds the whole of itself at 100%
         assert_eq!(value_area(&[3.0, 3.0, 3.0], 100.0), (1, 0, 2));
         assert_eq!(value_area(&[], 70.0), (0, 0, 0));
@@ -594,9 +670,18 @@ mod tests {
     #[test]
     fn the_estimated_profile_holds_all_the_volume_and_follows_the_candle_colour() {
         let bars = hourly(2);
+        // Under default Source::Footprint with no footprint, volume is completed from bars while delta stays 0.
         let p = build(&bars, HOUR, 1.0, &[], &Options { row_ticks: 5.0, ..Options::default() }).unwrap();
         let v = p.sessions[0].volume.as_ref().unwrap();
-        assert!(!v.from_footprint);
+        assert!(!v.coverage.has_real_delta() && !v.coverage.estimated_source);
+        assert_eq!((v.coverage.bars_covered, v.coverage.bars_total), (0, 24));
+        assert!((v.sum_total - 24.0 * 10.0).abs() < 1e-6);
+        assert_eq!((v.sum_buy, v.sum_sell, v.max_delta), (0.0, 0.0, 0.0));
+        assert!(v.va_lo <= v.poc && v.poc <= v.va_hi);
+        // Explicitly picking Source::Bars estimates buy/sell by candle colour and flags estimated_source.
+        let p = build(&bars, HOUR, 1.0, &[], &Options { row_ticks: 5.0, source: Source::Bars, ..Options::default() }).unwrap();
+        let v = p.sessions[0].volume.as_ref().unwrap();
+        assert!(v.coverage.estimated_source);
         assert!((v.sum_buy + v.sum_sell - 24.0 * 10.0).abs() < 1e-6);
         assert!((v.sum_buy - v.sum_sell).abs() < 1e-6, "twelve up bars and twelve down bars of the same size");
         assert!(v.va_lo <= v.poc && v.poc <= v.va_hi);
@@ -605,21 +690,158 @@ mod tests {
     #[test]
     fn a_footprint_stands_for_a_session_only_where_it_spans_it() {
         let bars = hourly(2);
-        let levels = [(100.0, 4.0, 1.0), (105.0, 1.0, 3.0)];
+        // the levels hold each bar's whole volume of ten
+        let levels = [(100.0, 4.0, 1.0), (105.0, 2.0, 3.0)];
         let day0: Vec<Flow> = bars.iter().filter(|c| c.open_time < 20_001 * DAY).map(|c| Flow { time: c.open_time, levels: &levels }).collect();
         let options = Options { row_ticks: 5.0, ..Options::default() };
         let p = build(&bars, HOUR, 1.0, &day0, &options).unwrap();
         let (first, second) = (p.sessions[0].volume.as_ref().unwrap(), p.sessions[1].volume.as_ref().unwrap());
-        assert!(first.from_footprint, "every bar of the first day has levels");
-        assert_eq!(first.sum_buy, 24.0 * 5.0);
+        assert_eq!((first.coverage.bars_covered, first.coverage.bars_total), (24, 24));
+        assert!((first.coverage.volume_share() - 1.0).abs() < 1e-9, "every bar of the first day has full levels");
+        assert_eq!(first.sum_buy, 24.0 * 6.0);
         assert_eq!(first.sum_sell, 24.0 * 4.0);
-        assert!(!second.from_footprint, "the second day has none, so it is estimated");
-        // asking for the bars' estimate ignores the footprint
+        assert!(!second.coverage.has_real_delta(), "the second day has no footprint, so zero real delta");
+        assert_eq!((second.coverage.bars_covered, second.coverage.bars_total, second.max_delta), (0, 24, 0.0));
+        assert!((second.sum_total - 240.0).abs() < 1e-9);
+        // asking for the bars' estimate ignores the footprint and marks estimated_source
         let p = build(&bars, HOUR, 1.0, &day0, &Options { source: Source::Bars, ..options }).unwrap();
-        assert!(!p.sessions[0].volume.as_ref().unwrap().from_footprint);
+        let bars_vol = p.sessions[0].volume.as_ref().unwrap();
+        assert!(bars_vol.coverage.estimated_source && !bars_vol.coverage.has_real_delta());
         // and nothing is built when the side profile is off
         let p = build(&bars, HOUR, 1.0, &day0, &Options { side: Side::Off, ..Options::default() }).unwrap();
         assert!(p.sessions.iter().all(|s| s.volume.is_none()));
+    }
+
+    #[test]
+    fn only_what_the_footprint_misses_is_estimated_and_by_the_real_buyers() {
+        let mut bars = hourly(2);
+        for (i, b) in bars.iter_mut().enumerate() {
+            b.taker_buy = Some((i % 7) as f64);
+        }
+        let taken: f64 = bars.iter().take(24).map(|c| c.taker_buy.unwrap()).sum();
+        let options = Options { row_ticks: 5.0, ..Options::default() };
+        // Under Source::Footprint with no footprint rows, taker_buy never invents per-price delta.
+        let p = build(&bars, HOUR, 1.0, &[], &options).unwrap();
+        let v = p.sessions[0].volume.as_ref().unwrap();
+        assert_eq!((v.sum_buy, v.sum_sell, v.max_delta), (0.0, 0.0, 0.0));
+        assert!((v.sum_total - 240.0).abs() < 1e-9);
+        assert_eq!((v.coverage.bars_covered, v.coverage.bars_total), (0, 24));
+        assert_eq!(v.coverage.volume_covered, 0.0);
+        // Under explicit Source::Bars, taker_buy splits the bar estimate and is flagged estimated_source.
+        let pb = build(&bars, HOUR, 1.0, &[], &Options { source: Source::Bars, ..options }).unwrap();
+        let vb = pb.sessions[0].volume.as_ref().unwrap();
+        assert!(vb.coverage.estimated_source);
+        assert!((vb.sum_buy - taken).abs() < 1e-9 && (vb.sum_sell - (240.0 - taken)).abs() < 1e-9);
+        // Twelve bars with full rows (3 buy, 7 sell), one with 1 buy coin: delta comes ONLY from those 13 rows,
+        // while uncovered volume completes total volume to 240 and is reflected in coverage.
+        let full = [(100.0, 3.0, 7.0)];
+        let coin = [(100.0, 1.0, 0.0)];
+        let flow: Vec<Flow> = bars.iter().take(13).enumerate().map(|(i, c)| Flow { time: c.open_time, levels: if i == 12 { &coin } else { &full } }).collect();
+        let p = build(&bars, HOUR, 1.0, &flow, &options).unwrap();
+        let v = p.sessions[0].volume.as_ref().unwrap();
+        assert!((v.sum_buy - 37.0).abs() < 1e-9, "12*3 + 1 real bought, got {}", v.sum_buy);
+        assert!((v.sum_sell - 84.0).abs() < 1e-9, "12*7 real sold, got {}", v.sum_sell);
+        assert!((v.sum_total - 240.0).abs() < 1e-9, "total volume stays 240, got {}", v.sum_total);
+        assert_eq!((v.coverage.bars_covered, v.coverage.bars_total), (12, 24), "the one-coin bar holds 1 of 10, under 90%, so it is not a covered bar");
+        assert!((v.coverage.volume_covered - 121.0).abs() < 1e-9);
+        assert!((v.coverage.volume_share() - 121.0 / 240.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn no_footprint_with_taker_buy_leaves_zero_delta_and_keeps_bar_volume() {
+        let base = 20_000 * DAY;
+        let bars = vec![
+            Candle { open_time: base, open: 100.0, high: 110.0, low: 100.0, close: 108.0, volume: 50.0, quote_volume: None, taker_buy: Some(40.0) },
+            Candle { open_time: base + HOUR, open: 108.0, high: 115.0, low: 105.0, close: 106.0, volume: 30.0, quote_volume: None, taker_buy: Some(5.0) },
+        ];
+        let p = build(&bars, HOUR, 1.0, &[], &Options { row_ticks: 5.0, ..Options::default() }).unwrap();
+        let v = p.sessions[0].volume.as_ref().unwrap();
+        assert!(v.buy.iter().zip(&v.sell).all(|(b, s)| *b == 0.0 && *s == 0.0), "every row delta must be 0");
+        assert_eq!(v.max_delta, 0.0);
+        assert!((v.total.iter().sum::<f64>() - 80.0).abs() < 1e-9, "bar volume preserved");
+        assert_eq!((v.coverage.bars_covered, v.coverage.bars_total), (0, 2));
+        assert_eq!(v.coverage.volume_covered, 0.0);
+        assert!((v.coverage.volume_total - 80.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn one_of_two_bars_covered_reports_covered_delta_only_and_coverage_share() {
+        let base = 20_000 * DAY;
+        let bars = vec![
+            Candle { open_time: base, open: 100.0, high: 110.0, low: 100.0, close: 108.0, volume: 40.0, quote_volume: None, taker_buy: Some(30.0) },
+            Candle { open_time: base + HOUR, open: 108.0, high: 120.0, low: 110.0, close: 112.0, volume: 60.0, quote_volume: None, taker_buy: Some(55.0) },
+        ];
+        let levels = [(100.0, 25.0, 5.0), (105.0, 2.0, 8.0)];
+        let flow = [Flow { time: base, levels: &levels }];
+        let p = build(&bars, HOUR, 1.0, &flow, &Options { row_ticks: 5.0, ..Options::default() }).unwrap();
+        let v = p.sessions[0].volume.as_ref().unwrap();
+        // Bar 0 covered: row 20 (100) delta = +20, row 21 (105) delta = -6; bar 1 uncovered: all other rows delta = 0.
+        let row_delta = |price: f64| {
+            let k = ((price / 5.0 + 0.5).floor() as i64 - v.r_min) as usize;
+            v.buy[k] - v.sell[k]
+        };
+        assert!((row_delta(100.0) - 20.0).abs() < 1e-9);
+        assert!((row_delta(105.0) - (-6.0)).abs() < 1e-9);
+        assert!((row_delta(110.0)).abs() < 1e-9);
+        assert!((row_delta(115.0)).abs() < 1e-9);
+        assert!((v.sum_buy - v.sum_sell - 14.0).abs() < 1e-9);
+        assert!((v.sum_total - 100.0).abs() < 1e-9);
+        assert_eq!((v.coverage.bars_covered, v.coverage.bars_total), (1, 2));
+        assert!((v.coverage.volume_covered - 40.0).abs() < 1e-9);
+        assert!((v.coverage.volume_share() - 0.4).abs() < 1e-9);
+        assert!((v.coverage.estimated_pct() - 60.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_footprint_level_goes_to_the_row_its_lower_edge_floors_into_with_the_estimate() {
+        let base = 20_000 * DAY;
+        let candle = |t: i64| Candle { open_time: t, open: 100.0, high: 110.0, low: 100.0, close: 108.0, volume: 10.0, quote_volume: None, taker_buy: None };
+        let bars = vec![candle(base), candle(base + HOUR)];
+        // 103 sits in row [100, 105) = row 20, the row the estimate of an uncovered bar starts in (a nearest-row
+        // rounding would have put the ten coins in row 21).
+        let levels = [(103.0, 10.0, 0.0)];
+        let flow = [Flow { time: base, levels: &levels }];
+        let p = build(&bars, HOUR, 1.0, &flow, &Options { row_ticks: 5.0, ..Options::default() }).unwrap();
+        let v = p.sessions[0].volume.as_ref().unwrap();
+        let k = |row: i64| (row - v.r_min) as usize;
+        assert!((v.buy[k(20)] - 10.0).abs() < 1e-9, "real coins in row 20, got {:?}", v.buy);
+        assert_eq!(v.buy[k(21)], 0.0, "none in row 21");
+        // row 20: 10 real + 5 of the uncovered bar; row 21: 5 of the uncovered bar
+        assert!((v.total[k(20)] - 15.0).abs() < 1e-9 && (v.total[k(21)] - 5.0).abs() < 1e-9, "{:?}", v.total);
+        assert_eq!(v.poc, 20);
+    }
+
+    #[test]
+    fn a_bar_counts_as_covered_only_where_the_rows_hold_nine_tenths_of_it() {
+        let base = 20_000 * DAY;
+        let bars = vec![Candle { open_time: base, open: 100.0, high: 110.0, low: 100.0, close: 108.0, volume: 10.0, quote_volume: None, taker_buy: None }];
+        let options = Options { row_ticks: 5.0, ..Options::default() };
+        let one = [(100.0, 1.0, 0.0)];
+        let p = build(&bars, HOUR, 1.0, &[Flow { time: base, levels: &one }], &options).unwrap();
+        let v = p.sessions[0].volume.as_ref().unwrap();
+        assert_eq!(v.coverage.bars_covered, 0, "1 coin of 10 is not a covered bar");
+        assert!(v.coverage.has_real_delta() && (v.coverage.volume_share() - 0.1).abs() < 1e-9, "its volume still counts, exactly");
+        let nine = [(100.0, 6.0, 3.0)];
+        let p = build(&bars, HOUR, 1.0, &[Flow { time: base, levels: &nine }], &options).unwrap();
+        assert_eq!(p.sessions[0].volume.as_ref().unwrap().coverage.bars_covered, 1, "9 of 10 is");
+    }
+
+    #[test]
+    fn a_session_is_taken_again_only_while_its_bars_and_rows_stand() {
+        let mut bars = hourly(3);
+        let options = Options { row_ticks: 5.0, ..Options::default() };
+        let first = build(&bars, HOUR, 1.0, &[], &options).unwrap();
+        let last = bars.len() - 1;
+        bars[last].volume += 5.0;
+        let again = build_reusing(&bars, HOUR, 1.0, &[], &options, Some(&first)).unwrap();
+        assert_eq!(again, build(&bars, HOUR, 1.0, &[], &options).unwrap());
+        assert_eq!(again.sessions[..2], first.sessions[..2]);
+        assert_ne!(again.sessions[2], first.sessions[2]);
+        bars[0].volume += 5.0;
+        let levels = [(100.0, 1.0, 1.0)];
+        let flow = [Flow { time: bars[24].open_time, levels: &levels }];
+        let edited = build_reusing(&bars, HOUR, 1.0, &flow, &options, Some(&again)).unwrap();
+        assert_eq!(edited, build(&bars, HOUR, 1.0, &flow, &options).unwrap(), "a closed session's bar or row changed");
     }
 
     #[test]
@@ -675,7 +897,7 @@ mod tests {
                 let lo = (s.va_lo - s.r_min) as usize;
                 let hi = (s.va_hi - s.r_min) as usize;
                 let (held, total): (i64, i64) = (s.count[lo..=hi].iter().sum(), s.count.iter().sum());
-                assert!(held as f64 <= (total as f64 * 0.7).max(s.max_count as f64), "the value area holds no more than its share");
+                assert!(held as f64 + 1e-9 >= total as f64 * 0.7, "the value area holds at least its share");
                 let v = s.volume.as_ref().unwrap();
                 assert!(v.va_lo <= v.poc && v.poc <= v.va_hi);
                 assert!(v.val <= v.poc_price && v.poc_price <= v.vah, "{} {} {}", v.val, v.poc_price, v.vah);

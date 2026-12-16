@@ -1,0 +1,17 @@
+// SMA Cross
+// A fast and a slow simple average of the close, and a mark where they cross:
+// Golden where the fast one goes above the slow one, Death where it goes below
+// (50 and 200, the usual pair, to start with). Each cross is an alert(…) too,
+// so the script can be an alert of its own: Alerts, Script, then this script.
+input fast = 50 min 2 max 500 "Fast"
+input slow = 200 min 2 max 1000 "Slow"
+fastLine = sma(close, fast)
+slowLine = sma(close, slow)
+golden = crossover(fastLine, slowLine)
+death = crossunder(fastLine, slowLine)
+plot(fastLine, "Fast SMA", blue)
+plot(slowLine, "Slow SMA", orange)
+mark(golden, "Golden", below, lime)
+mark(death, "Death", above, red)
+alert(golden, "SMA " + str(fast) + " crossed above SMA " + str(slow) + " at " + str(close))
+alert(death, "SMA " + str(fast) + " crossed below SMA " + str(slow) + " at " + str(close))

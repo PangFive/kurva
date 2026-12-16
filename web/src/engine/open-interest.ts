@@ -29,7 +29,13 @@ interface Response {
   high: number[];
   low: number[];
   close: number[];
+  /** The exchanges summed, and those asked for that did not answer. */
+  venues?: string[];
+  missing?: string[];
 }
+
+/** Which exchanges a series sums: two series that differ in it do not join. */
+const summed = (r: Response): string => (r.venues ? [...r.venues].sort().join(',') : '');
 
 /** The `oi` study's venue bits, or null when the chart does not show it. */
 export function oiVenues(studies: string): number | null {
@@ -81,7 +87,15 @@ export class OpenInterestFeed {
         const res = await fetch(query(since));
         if (!res.ok || req !== this.request || key !== this.key) return;
         const got = (await res.json()) as Response;
-        this.steps = tail ? merge(this.steps, got) : got;
+        // Nothing in the answer (no exchange reached): what is held stays.
+        if (got.time.length === 0 && this.steps.time.length > 0) return;
+        // A tail summing other exchanges than the series would draw a jump that
+        // never happened: the whole series is asked for again instead.
+        if (tail && summed(got) !== summed(this.steps)) {
+          await load(from, false);
+          return;
+        }
+        this.steps = tail ? { ...merge(this.steps, got), venues: this.steps.venues } : got;
         this.apply({
           time: Float64Array.from(this.steps.time),
           open: Float64Array.from(this.steps.open),

@@ -107,6 +107,11 @@ if (typeof document !== 'undefined') {
 
 /** The section Settings opens on: Appearance by default (or account/trading when asked). */
 export const [settingsSection, setSettingsSection] = createSignal('appearance');
+/** Opens Settings straight on Admin, the recorder's dashboard. */
+export const openAdmin = (): void => {
+  setSettingsSection('admin');
+  setOverlay({ kind: 'settings' });
+};
 
 /** The chart whose layers panel is open, by id. */
 export const [layersOpen, setLayersOpen] = createSignal<string | null>(null);

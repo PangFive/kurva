@@ -20,16 +20,18 @@ import { Icon } from '../lib/icons';
 import { bestAsk, bestBid, holdFlow, releaseFlow, Tally, type Flow, type FlowState, type Where } from '../lib/orderflow';
 import { readJson } from '../lib/prefs';
 import type { Order } from '../training/model';
-import { symbolOf } from '../lib/markets';
+import { parseMarket, symbolOf, venueLabel } from '../lib/markets';
 import type { DomPanelState } from '../workspace/model';
 import { doc, marketOf, patchPanel } from '../workspace/store';
 import { MarketButton } from './common';
 import { compact, MIN_USD, minLabel, palette, sized, stepDecimals, useCanvas, type Palette } from './flow-canvas';
 import type { DomTrade } from './DomTrade';
 import { message } from './TapePanel';
-import { tl } from '../lib/i18n';
+import { tl, tlf } from '../lib/i18n';
 import { tradeOn } from '../trade/present';
-import { setWallPickReq, wallFeedFor } from '../app/ui';
+import { setWallPickReq, wallFeedFor, type WallFeedState } from '../app/ui';
+import type { ChartStatus } from '../engine/protocol';
+import { BOOK_SOURCE } from '../lib/book-depth-stream';
 
 const ROW = 16;
 const HEAD = 18;
@@ -89,6 +91,23 @@ export function autoTicks(tick: number, price: number): number {
 function boundAccount(panelId: string): { account: string; testnet: boolean } | null {
   const v = readJson(`domAccount:${panelId}`) as { account?: unknown; testnet?: unknown } | null;
   return v && typeof v.account === 'string' ? { account: v.account, testnet: v.testnet === true } : null;
+}
+
+/**
+ * Source label for the DOM wall tabs when the DOM's venue differs from the book
+ * providing the walls (e.g. "Walls: Binance perp" on a Bybit DOM), using the
+ * `bookSource` field from `ChartStatus` / `BookWallsSnapshot` in `protocol.ts`.
+ */
+export function domWallSourceLabel(
+  domMarket: string,
+  feed: (WallFeedState & Pick<ChartStatus, 'bookSource'>) | undefined,
+): string | undefined {
+  if (!feed) return undefined;
+  const ref = parseMarket(domMarket);
+  if (!ref || ref.venue === 'idx' || ref.venue === 'index') return undefined;
+  const source = feed.bookSource ?? BOOK_SOURCE;
+  if (!source || venueLabel(domMarket).toLowerCase() === source.toLowerCase()) return undefined;
+  return tlf('Walls: {0}', source);
 }
 
 const STATE_LABEL: Partial<Record<FlowState, string>> = { connecting: 'Connecting', stalled: 'Stalled', retrying: 'Reconnecting' };
@@ -616,10 +635,12 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
   };
   const fmtWallUsd = (v: number) => (v >= 1e9 ? `${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `${(v / 1e6).toFixed(2)}M` : v >= 1e3 ? `${(v / 1e3).toFixed(0)}K` : v.toFixed(0));
   const activeWalls = () => {
-    const wf = wallFeedFor(symbolOf(market()));
+    const wf = wallFeedFor(symbolOf(market())) as (WallFeedState & Pick<ChartStatus, 'bookSource'>) | undefined;
+    const sourceLabel = domWallSourceLabel(market(), wf);
     if (!wf) {
       return {
         hasFeed: false,
+        sourceLabel,
         threshold: 0,
         step: 0,
         nowMs: wallNow(),
@@ -631,6 +652,7 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
     const nowMs = Math.max(wf.now > 0 ? wf.now : 0, wallNow());
     return {
       hasFeed: true,
+      sourceLabel,
       threshold: wf.threshold,
       step: wf.step ?? 0,
       nowMs,
@@ -707,6 +729,7 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
       <Show when={domTab() === 'walls'}>
         <div class="dom-walls-wrap">
           <div class="dom-walls-summary">
+            <Show when={activeWalls().sourceLabel}>{(label) => <span>{label()} · </span>}</Show>
             {activeWalls().rows.length} walls within ±3% of the price: {activeWalls().rows.filter((r) => r.side === 'bid').length} bid, {activeWalls().rows.filter((r) => r.side === 'ask').length} ask.{activeWalls().hasFeed ? ` Threshold ${fmtWallUsd(activeWalls().threshold)}` : ''}
           </div>
           <div class="dom-walls-head">
@@ -740,6 +763,9 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
       </Show>
       <Show when={domTab() === 'events'}>
         <div class="dom-walls-wrap">
+          <Show when={activeWalls().sourceLabel}>
+            {(label) => <div class="dom-walls-summary">{label()}</div>}
+          </Show>
           <div class="dom-walls-head ev">
             <span>Time</span>
             <span>Event</span>

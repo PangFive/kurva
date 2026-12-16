@@ -5,17 +5,19 @@
  * The browser watches prices — it holds the exchanges' streams already — so an
  * alert fires the moment a chart sees it. One tab watches (the one holding the
  * `muara-alerts` lock); the others follow its changes over a BroadcastChannel,
- * so two tabs never fire one alert twice. The server watches too, for the alerts
- * nobody has open, and refuses a second trigger of one that already stopped —
- * which is why every tab reads the list again now and then, watching or not.
+ * so two tabs never fire one alert twice. When a price alert is due is the Rust
+ * engine's to say (./rules-engine). The browser watches its own price alerts and
+ * the server those marked `server`, never both; every tab reads the list again
+ * now and then, and the watching one tells what the server logged meanwhile.
  */
 import { createEffect, createRoot, createSignal } from 'solid-js';
 import { createStore, produce } from 'solid-js/store';
 import { api, catalog, errorText, type Alert, type AlertCondition, type AlertLog, type AlertStyle, type Catalog } from './api';
-import { alertTitle, fires, rose } from './alert-rules';
+import { alertTitle, rose, tvName } from './alert-rules';
 import { watchDay } from './day-feed';
 import { formatPrice, marketPriceDecimals } from './format';
 import { readJson, writePref } from './prefs';
+import { loadRulesEngine, priceStep, rulesEngineReady, type PriceState } from './rules-engine';
 import { toast } from './toasts';
 import { activate, addPanel, newPanel, tabsOf } from '../workspace/model';
 import { doc, setPanelMarket, targetChart, update } from '../workspace/store';
@@ -71,7 +73,8 @@ const changed = () => channel?.postMessage('changed');
 export async function loadAlerts(): Promise<void> {
   try {
     const { alerts, log } = await api.alerts();
-    setState({ alerts, log, loaded: true, error: null });
+    setState({ alerts, log, loaded: true, error: engineDown ? ENGINE_FAILED : null });
+    announceServerFired(alerts, log);
   } catch (e) {
     setState({ loaded: true, error: errorText(e) });
   }
@@ -99,16 +102,16 @@ function lastStyle(): AlertStyle | undefined {
   return s && typeof s === 'object' && !Array.isArray(s) ? (s as AlertStyle) : undefined;
 }
 
-export async function createAlert(market: string, condition: AlertCondition, price: number, message: string | null = null, atPrice?: number): Promise<Alert> {
+export async function createAlert(market: string, condition: AlertCondition, price: number, message: string | null = null, atPrice?: number, opts: { repeat?: boolean; server?: boolean } = {}): Promise<Alert> {
   askNotifications();
-  const { alert } = await api.createAlert({ market, condition, price, message, atPrice, style: lastStyle() });
+  const { alert } = await api.createAlert({ market, condition, price, message, atPrice, repeat: opts.repeat ?? false, server: opts.server, style: lastStyle() });
   ensurePanel();
   upsert(alert);
   changed();
   return alert;
 }
 
-export async function editAlert(id: number, patch: { price?: number; condition?: AlertCondition; message?: string | null; atPrice?: number }): Promise<void> {
+export async function editAlert(id: number, patch: { price?: number; condition?: AlertCondition; message?: string | null; atPrice?: number; repeat?: boolean; server?: boolean }): Promise<void> {
   const { alert } = await api.updateAlert(id, patch);
   upsert(alert);
   changed();
@@ -201,35 +204,20 @@ function askNotifications(): void {
   void Notification.requestPermission().catch(() => {});
 }
 
-let audio: AudioContext | null = null;
-/** Two short tones, as TradingView's default alert sound. */
-function chime(): void {
-  try {
-    audio ??= new AudioContext();
-    const ctx = audio;
-    for (const [at, freq] of [[0, 880], [0.18, 1175]] as const) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.frequency.value = freq;
-      gain.gain.setValueAtTime(0.0001, ctx.currentTime + at);
-      gain.gain.exponentialRampToValueAtTime(0.15, ctx.currentTime + at + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + at + 0.16);
-      osc.connect(gain).connect(ctx.destination);
-      osc.start(ctx.currentTime + at);
-      osc.stop(ctx.currentTime + at + 0.17);
-    }
-  } catch {
-    // No sound where the browser has none to give.
-  }
+/** The sound picked for alerts in Settings; the synth loads the first time one fires. */
+function ring(): void {
+  void import('./sounds').then((m) => m.alertSound()).catch(() => {});
 }
 
 function announce(a: Alert, value: number, from: number | null): void {
-  const title = titleOf(a);
+  // A rule's or a script's alert has no level to be named by.
+  const priced = (a.kind ?? 'price') === 'price';
+  const title = priced ? titleOf(a) : `${tvName(a.market)} ${a.kind === 'rule' ? 'Rule' : 'Script'} alert`;
   // Without the price it was set from, the price it came from says the way.
-  const way = rose(a.condition, a.price, a.startPrice ?? from);
-  const body = `${a.message ? `${a.message} · ` : ''}price ${formatPrice(value, digitsFor(a.market, value))}`;
+  const way = priced ? rose(a.condition, a.price, a.startPrice ?? from) : null;
+  const body = [a.message, Number.isFinite(value) ? `price ${formatPrice(value, digitsFor(a.market, value))}` : null].filter(Boolean).join(' · ');
   toast({ tone: 'alert', title, body, way, action: () => openMarket(a.market) }, 30_000);
-  chime();
+  ring();
   // A notice from the system too when the page is out of sight.
   if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
     try {
@@ -245,39 +233,125 @@ function announce(a: Alert, value: number, from: number | null): void {
   }
 }
 
-const last = new Map<string, number>();
-const firing = new Set<number>();
+/** Whether this tab is the one watching: only it speaks up. */
+let watching = false;
 
-function onPrice(market: string, cur: number): void {
-  const prev = last.get(market) ?? null;
-  last.set(market, cur);
-  for (const a of state.alerts) {
-    if (!a.active || a.market !== market || firing.has(a.id) || !fires(a.condition, a.price, prev, cur)) continue;
-    firing.add(a.id);
-    upsert({ ...a, active: false, triggeredAt: Date.now(), triggerPrice: cur });
-    announce(a, cur, prev);
-    api.triggerAlert(a.id, cur, prev).then(
-      ({ alert, log }) => {
-        upsert(alert);
-        if (log) setState('log', (list) => [log, ...list]);
-        changed();
-      },
-      () => {},
-    ).finally(() => firing.delete(a.id));
+/** A log line from before the page was opened is not news. */
+const openedAt = Date.now();
+/** Log lines met already; null until the first list is in. */
+let seenRows: Set<number> | null = null;
+
+/** Tells what the server logged for its own alerts since the last reading. */
+function announceServerFired(alerts: Alert[], log: AlertLog[]): void {
+  if (!seenRows) {
+    seenRows = new Set(log.map((l) => l.id));
+    return;
+  }
+  // The log is newest first; they are told in the order they happened.
+  for (const row of [...log].reverse()) {
+    if (seenRows.has(row.id)) continue;
+    seenRows.add(row.id);
+    if (!watching || row.time <= openedAt) continue;
+    const a = alerts.find((x) => x.id === row.alertId);
+    if (a?.server !== true) continue;
+    announce({ ...a, market: row.market, condition: row.condition, price: row.price, message: row.message, startPrice: row.startPrice }, row.value, null);
   }
 }
 
-/** One stream per market with an active alert, while this tab is the one watching. */
+const ENGINE_FAILED = 'alert engine failed to load';
+const RETRY_MIN_MS = 1_500;
+const RETRY_MAX_MS = 60_000;
+let engineDown = false;
+let engineLoading = false;
+let retryMs = 0;
+let retryAt = 0;
+
+/** Loads the engine where it is not: after a failure, later and later. */
+function wantEngine(): void {
+  if (rulesEngineReady() || engineLoading || Date.now() < retryAt) return;
+  engineLoading = true;
+  loadRulesEngine()
+    .then(
+      () => {
+        engineDown = false;
+        retryMs = 0;
+        if (state.error === ENGINE_FAILED) setState('error', null);
+      },
+      () => {
+        retryMs = Math.min(retryMs ? retryMs * 2 : RETRY_MIN_MS, RETRY_MAX_MS);
+        retryAt = Date.now() + retryMs;
+        if (engineDown) return;
+        engineDown = true;
+        setState('error', ENGINE_FAILED);
+        toast({ tone: 'warn', title: ENGINE_FAILED, body: 'Price alerts are not watched until it loads; trying again.' });
+      },
+    )
+    .finally(() => {
+      engineLoading = false;
+    });
+}
+
+/** The browser's to watch: its own price alerts. The server has the rest. */
+const watched = (a: Alert): boolean => a.active && a.server !== true && (a.kind ?? 'price') === 'price';
+
+/** What the engine keeps for each watched alert, and what it was kept for. */
+const steps = new Map<number, { sig: string; state: PriceState }>();
+/**
+ * A change here starts the alert afresh. `triggeredAt` tells a one-time alert
+ * that was started again; one firing every time moves it on each firing, so it
+ * is left out there (a stop drops the state in any case).
+ */
+const sigOf = (a: Alert): string => `${a.condition}|${a.price}|${a.repeat === true}|${a.repeat ? '' : (a.triggeredAt ?? '')}`;
+/** With nothing kept (a reload, another tab took over), an every-time alert that has fired goes on disarmed, not fired again. */
+const firstState = (a: Alert): PriceState | null =>
+  a.repeat === true && a.triggeredAt != null ? { last: null, armed: false, firedAt: a.triggeredAt, done: false } : null;
+const firing = new Set<number>();
+
+function fire(a: Alert, value: number, from: number | null): void {
+  firing.add(a.id);
+  upsert({ ...a, active: a.repeat === true, triggeredAt: Date.now(), triggerPrice: value });
+  announce(a, value, from);
+  api.triggerAlert(a.id, value, from).then(
+    ({ alert, log }) => {
+      upsert(alert);
+      if (log) setState('log', (list) => [log, ...list]);
+      changed();
+    },
+    () => {},
+  ).finally(() => firing.delete(a.id));
+}
+
+function onPrice(market: string, cur: number): void {
+  if (!rulesEngineReady()) return wantEngine();
+  const now = Date.now();
+  for (const a of state.alerts) {
+    if (a.market !== market || !watched(a) || firing.has(a.id)) continue;
+    const sig = sigOf(a);
+    const kept = steps.get(a.id);
+    const before = !kept ? firstState(a) : kept.sig === sig ? kept.state : null;
+    const step = priceStep({ condition: a.condition, level: a.price, repeat: a.repeat === true }, before, cur, now);
+    if (!step.ok) continue;
+    steps.set(a.id, { sig, state: step.state });
+    if (step.fired) fire(a, cur, before?.last ?? null);
+  }
+}
+
+/** One stream per market with an alert to watch, while this tab is the one watching. */
 function watch(): void {
+  watching = true;
   createRoot(() => {
     const subs = new Map<string, () => void>();
     createEffect(() => {
-      const want = new Set(state.alerts.filter((a) => a.active).map((a) => a.market));
+      const mine = state.alerts.filter(watched);
+      const ids = new Set(mine.map((a) => a.id));
+      for (const id of steps.keys()) if (!ids.has(id)) steps.delete(id);
+      const want = new Set(mine.map((a) => a.market));
+      // Ahead of the first price, so that one is not passed over.
+      if (want.size) wantEngine();
       for (const [m, off] of subs) {
         if (!want.has(m)) {
           off();
           subs.delete(m);
-          last.delete(m);
         }
       }
       for (const m of want) if (!subs.has(m)) subs.set(m, watchDay(m, (day) => onPrice(m, day.close)));

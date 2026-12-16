@@ -71,6 +71,19 @@ const KLINE_MAP: Record<string, string> = {
   grayscaleoi: 'grayscale_oi',
 };
 
+/**
+ * The kline series that are one exchange's contract's own (Binance perpetual's taker buys and sells): asked with
+ * the chart's market, the server answers them for that market only. On any other venue the study is empty,
+ * never another exchange's figures under its name.
+ */
+const VENUE_BOUND_KLINES = new Set(['taker_val', 'taker_qty', 'cvd', 'taker_count']);
+
+/** The request for one kline study's series; the venue-bound ones name the chart's market. */
+export function klineUrl(sym: string, timeframe: string, klineKind: string, market: string): string {
+  const base = `/api/feeds/kline?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(timeframe)}&kind=${encodeURIComponent(klineKind)}`;
+  return VENUE_BOUND_KLINES.has(klineKind) ? `${base}&market=${encodeURIComponent(market)}` : base;
+}
+
 const REFRESH_MS = 30_000;
 /** Lightweight refresh of the newest resting-liquidity columns so the right-side book profile tracks fast moves. */
 const BOOK_REFRESH_MS = 5_000;
@@ -133,6 +146,8 @@ export class StudyFeeds {
   private bookPending = false;
   /** The chart's left edge as last told, ms. */
   private leftEdge = Infinity;
+  /** The symbol, timeframe and model of the liquidation levels the engine holds. */
+  private liqDrawn = '';
 
   bookMeta(): { unit?: 'usd' | 'coin'; mode?: 'single' | 'agg'; pending: boolean } {
     return { ...(this.bookLoaded ?? {}), pending: this.bookPending };
@@ -165,11 +180,13 @@ export class StudyFeeds {
       return;
     }
     const sym = symbolFromMarket(market);
-    const sig = `${sym}|${timeframe}|${active.map(feedTokenSig).join(',')}`;
+    // The same symbol on another exchange is another chart for the studies that belong to one exchange's contract.
+    const venueBound = active.some((t) => VENUE_BOUND_KLINES.has(KLINE_MAP[t.kind] ?? ''));
+    const sig = `${sym}|${timeframe}|${active.map(feedTokenSig).join(',')}${venueBound ? `|${market}` : ''}`;
     if (sig === this.key) return;
     this.stop();
     this.key = sig;
-    const load = () => void this.fetchAll(sym, timeframe, active, sig);
+    const load = () => void this.fetchAll(sym, timeframe, active, sig, market);
     load();
     this.timer = setInterval(load, REFRESH_MS);
     if (active.some((t) => t.kind === 'bookheat')) {
@@ -286,6 +303,7 @@ export class StudyFeeds {
     timeframe: string,
     active: { kind: string; params: number[] }[],
     sig: string,
+    market: string,
   ): Promise<void> {
     this.ac?.abort();
     const ac = new AbortController();
@@ -298,7 +316,7 @@ export class StudyFeeds {
       const klineKind = KLINE_MAP[s.kind];
       if (klineKind) {
         jobs.push(
-          fetch(`/api/feeds/kline?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(timeframe)}&kind=${encodeURIComponent(klineKind)}`, {
+          fetch(klineUrl(sym, timeframe, klineKind, market), {
             signal: ac.signal,
           })
             .then((r) => (r.ok ? r.json() : null))
@@ -323,9 +341,13 @@ export class StudyFeeds {
             signal: ac.signal,
           })
             .then((r) => (r.ok ? r.json() : null))
-            .then((j: { times?: number[]; prices?: number[]; step?: number; cells?: [number, number, number][] } | null) => {
+            .then((j: { ok?: boolean; times?: number[]; prices?: number[]; step?: number; cells?: [number, number, number][] } | null) => {
               const engine = this.getEngine();
               if (!engine || !ok() || !j || !Array.isArray(j.times) || !Array.isArray(j.prices) || !Array.isArray(j.cells)) return;
+              // The feed is away: levels already drawn for this same chart stay; another chart's are cleared.
+              const drawn = `${sym}|${timeframe}|${model}`;
+              if (j.ok === false && this.liqDrawn === drawn) return;
+              this.liqDrawn = j.ok === false ? '' : drawn;
               const flat = new Float64Array(j.cells.length * 3);
               for (let i = 0; i < j.cells.length; i++) {
                 const c = j.cells[i]!;

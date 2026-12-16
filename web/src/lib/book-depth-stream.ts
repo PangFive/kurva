@@ -6,6 +6,29 @@
  * timestamps, and reconnects with exponential backoff on silence or drop.
  * Pure data transport — no wall, grid, or mid math happens here.
  */
+import { parseMarket, ratioLegs } from './markets.ts';
+
+/** Whose book the stream and the server's heatmap history of one market are. */
+export const BOOK_SOURCE = 'Binance perp';
+
+/**
+ * The label a chart of `market` needs beside its heatmap and walls: they are
+ * {@link BOOK_SOURCE}'s whatever is charted. None where that is the chart's own
+ * market, where the heatmap sums every exchange, or where none is shown.
+ */
+export function bookSourceOf(market: string, studies: string, hidden: ReadonlySet<string> = new Set()): string | undefined {
+  const ref = parseMarket(market);
+  if (!ref || ref.venue === 'binance-perp' || ref.venue === 'idx' || ref.venue === 'index' || ratioLegs(market)) return undefined;
+  for (const token of studies.split(',')) {
+    const t = token.trim();
+    const [kind, ...params] = t.split(':');
+    if ((kind !== 'bookheat' && kind !== 'cgbookheat') || hidden.has(t)) continue;
+    // Parameter 8 set is the all-exchange sum, which has no walls either.
+    const mode = Number(params[8]);
+    return !Number.isFinite(mode) || Math.round(mode) === 0 ? BOOK_SOURCE : undefined;
+  }
+  return undefined;
+}
 
 const DEPTH_WS_URL = 'wss://wss.coinglass.com/v2/ws';
 const PING_MS = 5_000;

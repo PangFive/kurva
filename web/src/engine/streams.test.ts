@@ -684,9 +684,14 @@ test('a quiet connection is never moved to the server, and U29 auto-return waits
     assertEquals(relayWs.readyState, 1, 'must NOT promote quiet connection on open alone');
     assertEquals(relayStates.at(-1)?.relayed, true, 'still relayed until exchange delivers a frame');
 
-    // Direct candidate receives a subscribe ack from the exchange -> promotes!
+    // Direct candidate receives a subscribe ack from the exchange -> stays on the relay until real kline data arrives.
     candidate.onmessage?.({ data: JSON.stringify({ result: null, id: 1 }) });
-    assertEquals(relayWs.readyState, 3, 'relay closed after direct candidate delivered exchange frame');
+    assertEquals(relayWs.readyState, 1, 'subscribe ack keeps quiet kline stream on relay');
+    assertEquals(relayStates.at(-1)?.relayed, true, 'still relayed after subscribe ack');
+
+    // First kline data frame on direct candidate -> promotes!
+    candidate.onmessage?.({ data: klineFrame(1) });
+    assertEquals(relayWs.readyState, 3, 'relay closed after direct candidate delivered kline data frame');
     assertEquals(candidate.readyState, 1, 'promoted direct candidate stays open');
     assertEquals(relayStates.at(-1)?.state, 'live');
     assertEquals(relayStates.at(-1)?.relayed, false);
@@ -1160,8 +1165,8 @@ test('a refusal or error on a trial socket neither promotes it nor marks the top
     assertEquals(relayWs.readyState, 1, 'error frame does not promote');
     assert(!states.some((s) => s.state === 'live' && !s.relayed));
 
-    next.onmessage?.({ data: ack });
-    assertEquals(relayWs.readyState, 3, 'a good frame promotes');
+    next.onmessage?.({ data: klineFrame(1) });
+    assertEquals(relayWs.readyState, 3, 'a good data frame promotes');
     assertEquals(states.at(-1), { state: 'live', relayed: false });
     stop();
   } finally {

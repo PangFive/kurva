@@ -11,8 +11,16 @@ use serde_json::{json, Value};
 use sha1::Sha1;
 use tokio::sync::Mutex;
 
+use crate::admission::{Busy, UpstreamLimiter};
+
 const CACHE_SHORT_MS: i64 = 15_000;
 const CACHE_BOOK_LIVE_MS: i64 = 4_000;
+/// How long a failed order-flow read is remembered, for every client at once: a feed that is down
+/// is asked about once in this time, however many pages and browsers ask. `fresh=1` does not skip it.
+const CACHE_FAIL_MS: i64 = 5_000;
+/// A `fresh=1` read with no `since` is answered from a cached latest page younger than this: a client
+/// looping on `fresh` reaches the data feed once in this time per page, not once per request.
+const ORDERFLOW_FRESH_MIN_AGE_MS: i64 = 3_000;
 /// The most answers held at once, the oldest let go first past it: each is a parsed page,
 /// a footprint's tens of megabytes, and every paged or timed request has a key of its own.
 const CACHE_MOST: usize = 256;
@@ -431,6 +439,9 @@ pub struct FeedKlineQuery {
     pub symbol: Option<String>,
     pub interval: Option<String>,
     pub kind: Option<String>,
+    /// The chart's market (`binance-perp:BTCUSDT`): the series that exist for one exchange's contract only
+    /// (the taker buy/sell ones) are answered for that market, and for no other.
+    pub market: Option<String>,
 }
 
 /// The market list, as the reference asks for it: every coin across all
@@ -455,6 +466,8 @@ pub struct MarketListQuery {
 /// that stands for a market of this app's (`okx-perp:BTCUSDT`), over a span in seconds.
 #[derive(Deserialize)]
 pub struct LargeTradesQuery {
+    /// Still accepted, never read: a bare instrument name is no market (see `large_trades`).
+    #[allow(dead_code)]
     pub symbol: Option<String>,
     pub market: Option<String>,
     pub interval: Option<String>,
@@ -466,18 +479,40 @@ pub struct LargeTradesQuery {
 
 /// The feed's instrument for a market of this app's (`okx-perp:BTCUSDT`): its
 /// own exchange's where the feed lists large trades for it (the Binance, OKX,
-/// Bybit and Gate perpetuals), else the Binance perpetual of the same coin.
-pub fn large_trades_instrument(market: &str) -> String {
-    let (venue, sym) = market.split_once(':').unwrap_or(("binance-perp", market));
-    let flat: String = sym.to_uppercase().replace("-SWAP", "").chars().filter(char::is_ascii_alphanumeric).collect();
-    let base = ["USDT", "USDC", "USD"].iter().find_map(|q| flat.strip_suffix(q)).filter(|b| !b.is_empty()).unwrap_or(&flat).to_string();
+/// Bybit and Gate perpetuals), else none: another exchange's or a spot market's
+/// bubbles come only from its own live trades, never the Binance perpetual's. A name
+/// with no venue in it is no market's: it gets none either, never Binance's by default.
+pub fn large_trades_instrument(market: &str) -> Option<String> {
+    let (venue, flat) = market_flat(market)?;
     match venue {
-        "binance-perp" => format!("Binance_{flat}"),
-        "bybit-perp" => format!("Bybit_{flat}"),
-        "okx-perp" => format!("OKX_{base}-USDT-SWAP"),
-        "gate-perp" => format!("Gate_{base}_USDT"),
-        _ => format!("Binance_{base}USDT"),
+        "binance-perp" => Some(format!("Binance_{flat}")),
+        "bybit-perp" => Some(format!("Bybit_{flat}")),
+        "okx-perp" => usdt_base(&flat).map(|base| format!("OKX_{base}-USDT-SWAP")),
+        "gate-perp" => usdt_base(&flat).map(|base| format!("Gate_{base}_USDT")),
+        _ => None,
     }
+}
+
+/// The venue of a market of this app's and its symbol flattened to capitals and digits (`BTC-USDT-SWAP` is `BTCUSDT`).
+fn market_flat(market: &str) -> Option<(&str, String)> {
+    let (venue, sym) = market.split_once(':')?;
+    let flat: String = sym.to_uppercase().replace("-SWAP", "").chars().filter(char::is_ascii_alphanumeric).collect();
+    (!flat.is_empty()).then_some((venue, flat))
+}
+
+/// The coin of a USDT-margined contract's flat symbol (`BTCUSDT` is `BTC`). OKX's and Gate's instruments are
+/// named by it and the feed carries only their USDT contracts: `BTCUSDC` or `BTCUSD` is another contract, and
+/// reading it as this one would show another contract's order flow as its own.
+fn usdt_base(flat: &str) -> Option<&str> {
+    flat.strip_suffix("USDT").filter(|base| !base.is_empty())
+}
+
+/// The order-flow history feed's instrument for a market of this app's: only
+/// the four perpetual venues the feed actually carries, never borrowing
+/// Binance perpetual data for spot or another exchange, and for OKX and Gate only the contract it has
+/// (the USDT one).
+pub fn orderflow_instrument(market: &str) -> Option<String> {
+    large_trades_instrument(market)
 }
 
 /// One market-list row's derivatives figure: its instrument's key
@@ -606,7 +641,7 @@ pub fn heatmap_bytes(v: &Value, include_mids: bool) -> Vec<u8> {
     out
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct FeedOrderFlowQuery {
     pub symbol: Option<String>,
     /// A market of this app's (`bybit-perp:BTCUSDT`): its own exchange's footprint where the feed has one.
@@ -614,6 +649,12 @@ pub struct FeedOrderFlowQuery {
     pub interval: Option<String>,
     #[serde(rename = "endTime")]
     pub end_time: Option<i64>,
+    /// `1` or `true`: bypasses the short latest-page cache after a reconnect gap.
+    pub fresh: Option<String>,
+    /// With `fresh`: the earliest time (ms) the data must come from, e.g. a bar's close plus the feed's delay.
+    /// A latest page read at or after it is served to everyone asking, not read again. A page younger than
+    /// `ORDERFLOW_FRESH_MIN_AGE_MS` answers a `fresh` read whatever `since` says.
+    pub since: Option<i64>,
 }
 
 pub struct FeedClient {
@@ -621,6 +662,38 @@ pub struct FeedClient {
     cache: Mutex<HashMap<String, CachedJson>>,
     /// Footprint pages as the JSON sent: held as text, a tenth of what they take parsed.
     pages: Mutex<HashMap<String, CachedPage>>,
+    /// One lock per order-flow page being read: whoever asks for it while the read is out waits for it.
+    flights: Flights,
+    /// Counts the reads of the data providers that feed requests start, per address and for all of them.
+    upstream: UpstreamLimiter,
+}
+
+type Flights = std::sync::Mutex<HashMap<String, std::sync::Arc<Mutex<()>>>>;
+
+/// A request's hold on the lock of the page it reads. Dropping it (the request ended, or was cancelled
+/// because its client went away) lets go of the lock and, with no one else holding it, forgets it. The map's
+/// lock is taken for both the count and the removal, and every holder clones and drops under it, so the
+/// count cannot change between them.
+struct Flight<'a> {
+    flights: &'a Flights,
+    key: String,
+    lock: Option<std::sync::Arc<Mutex<()>>>,
+}
+
+impl Flight<'_> {
+    async fn lock(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.lock.as_ref().expect("held until dropped").lock().await
+    }
+}
+
+impl Drop for Flight<'_> {
+    fn drop(&mut self) {
+        let mut flights = self.flights.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        drop(self.lock.take());
+        if flights.get(&self.key).is_some_and(|l| std::sync::Arc::strong_count(l) == 1) {
+            flights.remove(&self.key);
+        }
+    }
 }
 
 impl FeedClient {
@@ -629,7 +702,19 @@ impl FeedClient {
             http,
             cache: Mutex::new(HashMap::new()),
             pages: Mutex::new(HashMap::new()),
+            flights: std::sync::Mutex::new(HashMap::new()),
+            upstream: UpstreamLimiter::default(),
         }
+    }
+
+    pub(crate) fn upstream(&self) -> &UpstreamLimiter {
+        &self.upstream
+    }
+
+    /// Hold `val` under `key` as a read of the feed would, for a test of what is answered from it.
+    #[cfg(test)]
+    pub(crate) async fn hold_for_test(&self, key: &str, val: Value) {
+        self.set_cached(key.to_string(), val).await;
     }
 
     async fn get_cached(&self, key: &str) -> Option<Value> {
@@ -654,7 +739,7 @@ impl FeedClient {
 
     /// A page of the market list: the reference's coin list (every exchange
     /// combined) or its instruments, as the feed sends them, `{ list, total }`.
-    pub async fn market_list(&self, q: MarketListQuery) -> Value {
+    pub async fn market_list(&self, q: MarketListQuery) -> Result<Value, Busy> {
         let page = q.page.unwrap_or(1).max(1);
         let size = q.size.unwrap_or(50).clamp(1, 100);
         let coins = q.mode.as_deref() == Some("coins");
@@ -685,38 +770,41 @@ impl FeedClient {
         let url = format!("{base}?{query}");
         let key = format!("mkt|{url}");
         if let Some(c) = self.get_cached(&key).await {
-            return c;
+            return Ok(c);
         }
+        self.upstream.admit(1)?;
         let out = match self.feed_get_decrypted(&url).await {
             Some(Value::Array(list)) => json!({ "total": list.len(), "list": list }),
             Some(v @ Value::Object(_)) => v,
-            _ => return json!({ "total": 0, "list": [], "error": "the market list did not answer" }),
+            _ => return Ok(json!({ "total": 0, "list": [], "error": "the market list did not answer" })),
         };
         self.set_cached(key, out.clone()).await;
-        out
+        Ok(out)
     }
 
     /// The exchanges the market list offers, `{ futures: [{ exchangeName, exchangeLogo }], spot: [...] }`.
-    pub async fn market_exchanges(&self) -> Value {
+    pub async fn market_exchanges(&self) -> Result<Value, Busy> {
         let key = "mktx".to_string();
         if let Some(c) = self.get_cached(&key).await {
-            return c;
+            return Ok(c);
         }
-        let Some(out) = self.feed_get_decrypted("https://fapi.coinglass.com/api/exchange/support").await else { return json!({ "futures": [], "spot": [] }) };
+        self.upstream.admit(1)?;
+        let Some(out) = self.feed_get_decrypted("https://fapi.coinglass.com/api/exchange/support").await else { return Ok(json!({ "futures": [], "spot": [] })) };
         self.set_cached(key, out.clone()).await;
-        out
+        Ok(out)
     }
 
     /// The feed's large trades of one instrument from `startTime` to `endTime`
     /// (seconds), as it sends them: `{ list }`, each `{ id, turnoverTime, price,
     /// volUsd, side }` (side 2 is a buy). The feed sends at most 2000 a call,
     /// oldest first; the caller pages on from the last one's time.
-    pub async fn large_trades(&self, q: LargeTradesQuery) -> Value {
+    pub async fn large_trades(&self, q: LargeTradesQuery) -> Result<Value, Busy> {
         let interval = q.interval.filter(|i| !i.is_empty()).unwrap_or_else(|| "m5".into());
-        let instrument = match (q.market.filter(|m| !m.is_empty()), q.symbol) {
-            (Some(market), _) => large_trades_instrument(&market),
-            (None, Some(symbol)) => symbol.split('#').next().unwrap_or_default().to_string(),
-            (None, None) => return json!({ "list": [], "error": "no market" }),
+        // Only the market the page names picks the exchange: a bare instrument name (`symbol` alone)
+        // is no market, and is never read as the Binance perpetual's.
+        let instrument = match q.market.as_deref().map(str::trim).filter(|m| !m.is_empty()).and_then(large_trades_instrument) {
+            Some(instrument) => instrument,
+            None => return Ok(json!({ "ok": false, "reason": "no history for this venue", "instrument": Value::Null, "list": [] })),
         };
         let url = format!(
             "https://capi.coinglass.com/api/largeOrder/v2?symbol={}&interval={}&startTime={}&endTime={}",
@@ -727,27 +815,29 @@ impl FeedClient {
         );
         let key = format!("lo|{url}");
         if let Some(c) = self.get_cached(&key).await {
-            return c;
+            return Ok(c);
         }
+        self.upstream.admit(1)?;
         let out = match self.feed_get_decrypted(&url).await {
             Some(Value::Array(list)) => json!({ "instrument": instrument, "list": list }),
             Some(Value::Object(mut o)) => {
                 let list = o.remove("list").or_else(|| o.remove("data")).unwrap_or_else(|| json!([]));
                 json!({ "instrument": instrument, "list": list })
             }
-            _ => return json!({ "instrument": instrument, "list": [], "error": "the large trades did not answer" }),
+            _ => return Ok(json!({ "instrument": instrument, "list": [], "error": "the large trades did not answer" })),
         };
         self.set_cached(key, out.clone()).await;
-        out
+        Ok(out)
     }
 
     /// One market-list row's derivatives figure, `{ value }` (null where there is none).
-    pub async fn market_derived(&self, q: MarketDerivedQuery) -> Value {
-        let Some((channel, interval, limit, how)) = derived_column(&q.col) else { return json!({ "value": null }) };
+    pub async fn market_derived(&self, q: MarketDerivedQuery) -> Result<Value, Busy> {
+        let Some((channel, interval, limit, how)) = derived_column(&q.col) else { return Ok(json!({ "value": null })) };
         let key = format!("mktd|{}|{}", q.symbol, q.col);
         if let Some(c) = self.get_cached(&key).await {
-            return c;
+            return Ok(c);
         }
+        self.upstream.admit(1)?;
         let url = format!(
             "https://fapi.coinglass.com/api/v2/kline?symbol={}&interval={interval}&limit={limit}&minLimit=false",
             url_enc(&format!("{}#{channel}", q.symbol))
@@ -759,7 +849,7 @@ impl FeedClient {
         let tail = &rows[rows.len().saturating_sub(limit)..];
         let out = json!({ "value": derive(tail, how) });
         self.set_cached(key, out.clone()).await;
-        out
+        Ok(out)
     }
 
     /// Performs an encrypted CoinGlass GET request and natively decrypts `user` + `data`.
@@ -823,15 +913,30 @@ impl FeedClient {
     }
 
     /// Series kline endpoint supporting all CoinGlass derivatives & spot-vs-futures studies.
-    pub async fn kline(&self, q: FeedKlineQuery) -> Value {
+    pub async fn kline(&self, q: FeedKlineQuery) -> Result<Value, Busy> {
         let sym = q.symbol.unwrap_or_else(|| "BTCUSDT".into()).to_uppercase();
         let coin = base_coin(&sym);
         let iv_raw = q.interval.unwrap_or_else(|| "1h".into());
         let kind = q.kind.unwrap_or_else(|| "funding".into());
+        // A series of one exchange's contract is no other market's: with another venue named, or none,
+        // nothing is read, so the study shows nothing rather than Binance's figures as that market's.
+        if binance_perp_only_series(&kind) && !q.market.as_deref().is_some_and(is_binance_perp_market) {
+            return Ok(json!({
+                "ok": false,
+                "reason": "no history for this venue",
+                "source": "none",
+                "kind": kind,
+                "time": [],
+                "primary": [],
+                "secondary": [],
+            }));
+        }
         let key = format!("kline|{sym}|{iv_raw}|{kind}");
         if let Some(c) = self.get_cached(&key).await {
-            return c;
+            return Ok(c);
         }
+        // One read, however many hosts the stand-in sources add after the main one's empty answer.
+        self.upstream.admit(1)?;
 
         let feed_iv = feed_interval(&iv_raw);
         let feed_sym = feed_kline_symbol(&kind, &sym, &coin);
@@ -947,19 +1052,15 @@ impl FeedClient {
         if source == "feed" {
             self.set_cached(key, res.clone()).await;
         }
-        res
+        Ok(res)
     }
 
-    /// CoinGlass Liquidation Heatmap Model 1/2/3 via TOTP + AES-256 + dual-layer gzip decryption.
-    pub async fn liq_heatmap(&self, q: FeedLiqHeatQuery) -> Value {
+    /// Liquidation Heatmap Model 1/2/3 via TOTP + AES-256 + dual-layer gzip decryption.
+    /// Returns empty cells + `estimated: false` + `error` when the feed fails (never invents levels).
+    pub async fn liq_heatmap(&self, q: FeedLiqHeatQuery) -> Result<Value, Busy> {
         let sym = q.symbol.unwrap_or_else(|| "BTCUSDT".into()).to_uppercase();
         let iv_raw = q.interval.unwrap_or_else(|| "1h".into());
         let model = q.model.filter(|m| matches!(m, 1..=3)).unwrap_or(1);
-        let key = format!("liqhm|{sym}|{iv_raw}|{model}");
-        if let Some(c) = self.get_cached(&key).await {
-            return c;
-        }
-
         let feed_iv = feed_interval(&iv_raw);
         let token = make_liq_heatmap_token();
         let url = format!(
@@ -968,8 +1069,17 @@ impl FeedClient {
             feed_iv,
             url_enc(&token),
         );
+        self.liq_heatmap_from(&sym, &iv_raw, model, &url).await
+    }
 
-        if let Some(obj) = self.feed_get_decrypted(&url).await {
+    async fn liq_heatmap_from(&self, sym: &str, iv_raw: &str, model: u8, url: &str) -> Result<Value, Busy> {
+        let key = format!("liqhm|{sym}|{iv_raw}|{model}");
+        if let Some(c) = self.get_cached(&key).await {
+            return Ok(c);
+        }
+        self.upstream.admit(1)?;
+
+        if let Some(obj) = self.feed_get_decrypted(url).await {
             let y_levels: Vec<f64> = obj
                 .get("y")
                 .and_then(Value::as_array)
@@ -1011,6 +1121,7 @@ impl FeedClient {
                 let res = json!({
                     "ok": true,
                     "source": "feed",
+                    "estimated": false,
                     "step": step,
                     "max": max_val,
                     "times": times,
@@ -1018,67 +1129,25 @@ impl FeedClient {
                     "cells": cells,
                 });
                 self.set_cached(key, res.clone()).await;
-                return res;
+                return Ok(res);
             }
         }
 
-        // Honest estimated fallback using Binance Perp leverage clusters if CoinGlass fails.
-        let biv = binance_interval(&iv_raw);
-        let u = format!("https://fapi.binance.com/fapi/v1/klines?symbol={sym}&interval={biv}&limit=160");
-        let mut times = Vec::new();
-        let mut hi_all = 0.0_f64;
-        let mut lo_all = f64::INFINITY;
-        let mut bars = Vec::new();
-        if let Ok(resp) = self.http.get(&u).send().await {
-            if let Ok(arr) = resp.json::<Vec<Value>>().await {
-                for r in arr {
-                    let Some(c) = r.as_array() else { continue };
-                    if c.len() < 8 { continue; }
-                    let t = i64_val(&c[0]);
-                    let h = num_val(&c[2]);
-                    let l = num_val(&c[3]);
-                    let cl = num_val(&c[4]);
-                    let qv = num_val(&c[7]);
-                    hi_all = hi_all.max(h * 1.06);
-                    lo_all = lo_all.min(l * 0.94);
-                    times.push(t);
-                    bars.push((cl, qv));
-                }
-            }
-        }
-        let step = ((hi_all - lo_all) / 96.0).max(1.0);
-        let ny = 96usize;
-        let prices: Vec<f64> = (0..ny).map(|i| lo_all + i as f64 * step).collect();
-        let mut cells = Vec::new();
-        let mut max_v = 1.0_f64;
-        for (xi, &(cl, qv)) in bars.iter().enumerate() {
-            for lev in [25.0_f64, 50.0, 100.0] {
-                for dir in [-1.0_f64, 1.0] {
-                    let target = cl * (1.0 + dir * (0.9 / lev));
-                    let yi = ((target - lo_all) / step).round() as isize;
-                    if yi >= 0 && (yi as usize) < ny {
-                        let v = (qv * 0.015) / (lev / 25.0);
-                        max_v = max_v.max(v);
-                        cells.push(json!([xi, yi, v]));
-                    }
-                }
-            }
-        }
-        let res = json!({
-            "ok": !times.is_empty(),
-            "source": "estimated",
-            "step": step,
-            "max": max_v,
-            "times": times,
-            "prices": prices,
-            "cells": cells,
-        });
-        self.set_cached(key, res.clone()).await;
-        res
+        Ok(json!({
+            "ok": false,
+            "source": "unavailable",
+            "estimated": false,
+            "error": "liquidation heatmap feed unavailable",
+            "step": 0.0,
+            "max": 0.0,
+            "times": [],
+            "prices": [],
+            "cells": [],
+        }))
     }
 
     /// CoinGlass Resting Liquidity Heatmap stream (`capi.coinglass.com/.../heatmap/stream`).
-    pub async fn liquidity_heatmap(&self, q: FeedObHeatQuery) -> Value {
+    pub async fn liquidity_heatmap(&self, q: FeedObHeatQuery) -> Result<Value, Busy> {
         let sym = q.symbol.unwrap_or_else(|| "BTCUSDT".into()).to_uppercase();
         let iv_raw = q.interval.unwrap_or_else(|| "1h".into());
         let limit = q.limit.unwrap_or(240).clamp(2, 900);
@@ -1087,8 +1156,10 @@ impl FeedClient {
         let end_sec = q.end.filter(|v| *v > 0).map(|v| if v > 10_000_000_000 { v / 1000 } else { v });
         let key = format!("obhm|{sym}|{iv_raw}|{limit}|{unit}|{mode}|{}", end_sec.unwrap_or(0));
         if let Some(c) = self.get_cached(&key).await {
-            return c;
+            return Ok(c);
         }
+        // The page is read in batches of at most 300 columns: a long one is as many reads of the feed.
+        self.upstream.admit(limit.div_ceil(300) as u32)?;
 
         let feed_iv = feed_interval(&iv_raw);
         let stream_sym = if mode == "agg" { format!("ALL_{sym}#heatmap") } else { format!("Binance_{sym}#HD#heatmapV5") };
@@ -1147,71 +1218,202 @@ impl FeedClient {
         }
 
         let cols = finalize_heatmap_cols(cols_by_t, step);
+        let ok = !cols.is_empty();
         let res = json!({
-            "ok": !cols.is_empty(),
+            "ok": ok,
             "step": step,
             "min": if min_v.is_finite() { min_v } else { 0.0 },
             "max": max_v,
             "unit": unit,
             "cols": cols,
         });
-        let keep = if end_sec.is_none() { CACHE_BOOK_LIVE_MS } else { CACHE_SHORT_MS };
-        self.set_cached_for(key, res.clone(), keep).await;
-        res
+        if ok {
+            let keep = if end_sec.is_none() { CACHE_BOOK_LIVE_MS } else { CACHE_SHORT_MS };
+            self.set_cached_for(key, res.clone(), keep).await;
+        }
+        Ok(res)
     }
 
     /// CoinGlass Footprint OrderFlow levels (`fapi.coinglass.com/api/orderFlow`),
     /// returning up to 1000 bars per page with optional `endTime` (seconds or ms)
     /// and all 8 columns `[lo, hi, buyQty, sellQty, buyUsd, sellUsd, buyTrades, sellTrades]`.
-    pub async fn orderflow(&self, q: FeedOrderFlowQuery) -> std::sync::Arc<[u8]> {
+    pub async fn orderflow(&self, q: FeedOrderFlowQuery) -> Result<std::sync::Arc<[u8]>, Busy> {
+        self.orderflow_gated("https://fapi.coinglass.com/api/orderFlow", q).await
+    }
+
+    /// `orderflow_gated` for the tests: nothing outside a request is counted, so nothing is turned away.
+    #[cfg(test)]
+    async fn orderflow_from(&self, base_url: &str, q: FeedOrderFlowQuery) -> std::sync::Arc<[u8]> {
+        self.orderflow_gated(base_url, q).await.expect("a read outside a request is not counted")
+    }
+
+    async fn orderflow_gated(&self, base_url: &str, q: FeedOrderFlowQuery) -> Result<std::sync::Arc<[u8]>, Busy> {
         let sym = q.symbol.unwrap_or_else(|| "BTCUSDT".into()).to_uppercase();
         let iv_raw = q.interval.unwrap_or_else(|| "1h".into());
         let is_weekly = matches!(iv_raw.as_str(), "1w" | "1W" | "w1");
         let feed_iv = if is_weekly { "d1" } else { feed_interval(&iv_raw) };
+        let out_interval_ms = if is_weekly { 7 * 86_400_000 } else { interval_ms(&iv_raw) };
         let end_sec = q
             .end_time
             .filter(|&v| v > 0)
             .map(|v| if v > 10_000_000_000 { v / 1000 } else { v });
-        // The chart's own exchange where the page names its market, else Binance's, as before.
-        let instrument = q.market.as_deref().filter(|m| !m.is_empty()).map(large_trades_instrument).unwrap_or_else(|| format!("Binance_{sym}"));
+        let fresh = q
+            .fresh
+            .as_deref()
+            .is_some_and(|f| f == "1" || f.eq_ignore_ascii_case("true"));
+        // The chart's own exchange where the page names its market; venues without
+        // order-flow history answer ok:false instead of borrowing Binance perp.
+        // No market named is no venue named: it is answered the same, never read as Binance's.
+        let instrument = q
+            .market
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .map(|m| if m.contains(':') { m.to_string() } else { format!("{m}:{sym}") })
+            .and_then(|normalized| orderflow_instrument(&normalized));
+        let Some(instrument) = instrument else {
+            let res = json!({
+                "ok": false,
+                "reason": "no history for this venue",
+                "instrument": Value::Null,
+                "intervalMs": out_interval_ms,
+                "oldest": Value::Null,
+                "bars": [],
+            });
+            return Ok(serde_json::to_vec(&res).unwrap_or_default().into());
+        };
         let key = format!("of|{instrument}|{iv_raw}|{}", end_sec.unwrap_or(0));
+        let fail_key = format!("fail|{key}");
         let ttl = if end_sec.is_some() { 600_000 } else { 15_000 };
-        {
-            let now = now_ms();
-            let g = self.pages.lock().await;
-            if let Some(c) = g.get(&key).filter(|c| now - c.at < c.keep) {
-                return c.body.clone();
+        let since = q.since;
+        let came = now_ms();
+        if let Some(body) = self.orderflow_held(&key, &fail_key, fresh, since, None).await {
+            return Ok(body);
+        }
+        // One read of a page at a time: whoever asks while it is out waits for it and is answered with
+        // what it ended with (a failure too), so a page every browser asks for at a bar's close is read once.
+        // The guard forgets the page's lock when it drops, whether this request finishes or is cancelled
+        // (the client went away) while it waits or reads. `_turn` borrows it, so it drops first.
+        let flight = self.orderflow_flight(&key);
+        let _turn = flight.lock().await;
+        match self.orderflow_held(&key, &fail_key, fresh, since, Some(came)).await {
+            Some(body) => Ok(body),
+            None => {
+                // Only the request that reads the page is counted: those that waited on its lock were answered above.
+                self.upstream.admit(1)?;
+                Ok(self
+                    .orderflow_read(base_url, &instrument, feed_iv, end_sec, is_weekly, out_interval_ms, &key, &fail_key, ttl)
+                    .await)
             }
         }
+    }
+
+    /// The page held for `key` where it answers this request, or the failure just seen for it. A `fresh`
+    /// request is answered by a page younger than `ORDERFLOW_FRESH_MIN_AGE_MS`, or by one read at or after
+    /// `since`. `came` is when a request that waited for a read came: a page read after
+    /// that answers it whatever `since` says (the read it waited for is the newest there is).
+    async fn orderflow_held(&self, key: &str, fail_key: &str, fresh: bool, since: Option<i64>, came: Option<i64>) -> Option<std::sync::Arc<[u8]>> {
+        let now = now_ms();
+        let g = self.pages.lock().await;
+        if let Some(c) = g.get(key).filter(|c| now - c.at < c.keep) {
+            // A page younger than the minimum age answers every `fresh` read, whatever `since` says: a client
+            // whose clock runs ahead (or a `since` far in the future) cannot make the feed be read on each ask.
+            let serves = !fresh
+                || now - c.at < ORDERFLOW_FRESH_MIN_AGE_MS
+                || since.is_some_and(|s| c.at >= s)
+                || came.is_some_and(|t| c.at >= t);
+            if serves {
+                return Some(c.body.clone());
+            }
+        }
+        // A read that just failed is not tried again at once, `fresh` or not.
+        g.get(fail_key).filter(|c| now - c.at < c.keep).map(|c| c.body.clone())
+    }
+
+    fn orderflow_flight(&self, key: &str) -> Flight<'_> {
+        let mut flights = self.flights.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let lock = flights.entry(key.to_string()).or_default().clone();
+        Flight { flights: &self.flights, key: key.to_string(), lock: Some(lock) }
+    }
+
+    /// Reads one page from the data feed and holds the answer (a failure briefly) under its key.
+    #[allow(clippy::too_many_arguments)]
+    async fn orderflow_read(
+        &self,
+        base_url: &str,
+        instrument: &str,
+        feed_iv: &str,
+        end_sec: Option<i64>,
+        is_weekly: bool,
+        out_interval_ms: i64,
+        key: &str,
+        fail_key: &str,
+        ttl: i64,
+    ) -> std::sync::Arc<[u8]> {
         let mut url = format!(
-            "https://fapi.coinglass.com/api/orderFlow?symbol={}&interval={}&minLimit=false",
+            "{base_url}?symbol={}&interval={}&minLimit=false",
             url_enc(&format!("{instrument}#order_flow")),
             feed_iv
         );
         if let Some(et) = end_sec {
             url.push_str(&format!("&endTime={et}"));
         }
+        // Three different answers: bars; the feed's real end (it answered, with nothing: `ok:true`, no
+        // bars, `end:true`); or a failure (it did not answer, or sent what is not a page: `ok:false`,
+        // `reason:"upstream"`). A client that took a failure for the end would stop reading for good.
         let mut bars = Vec::new();
-        if let Some(Value::Array(arr)) = self.feed_get_decrypted(&url).await {
-            bars = parse_orderflow_rows(&arr);
-            if is_weekly {
-                bars = fold_orderflow_weekly(bars);
+        let mut upstream_error: Option<&str> = None;
+        // When this page was read (ms): taken before the feed is asked, so the page is never taken for newer than
+        // what it holds (a read that takes seconds holds trades up to its start, not its end). It says how fresh
+        // the data is, however many are answered with it later.
+        let at = now_ms();
+        match self.feed_get_decrypted(&url).await {
+            Some(Value::Array(arr)) if arr.is_empty() => {}
+            Some(Value::Array(arr)) => {
+                bars = parse_orderflow_rows(&arr);
+                if is_weekly {
+                    bars = fold_orderflow_weekly(bars);
+                }
+                if bars.is_empty() {
+                    upstream_error = Some("the data feed sent a page that could not be read");
+                }
             }
+            _ => upstream_error = Some("the data feed did not answer"),
         }
         let oldest = bars.first().and_then(|b| b["t"].as_i64());
-        let res = json!({
-            "ok": !bars.is_empty(),
-            "instrument": instrument,
-            "intervalMs": if is_weekly { 7 * 86_400_000 } else { interval_ms(&iv_raw) },
-            "oldest": oldest,
-            "bars": bars,
-        });
+        let res = match upstream_error {
+            Some(error) => json!({
+                "ok": false,
+                "reason": "upstream",
+                "error": error,
+                "instrument": instrument,
+                "intervalMs": out_interval_ms,
+                "oldest": Value::Null,
+                "at": at,
+                "bars": [],
+            }),
+            None => json!({
+                "ok": true,
+                "end": bars.is_empty(),
+                "instrument": instrument,
+                "intervalMs": out_interval_ms,
+                "oldest": oldest,
+                "at": at,
+                "bars": bars,
+            }),
+        };
         let body: std::sync::Arc<[u8]> = serde_json::to_vec(&res).unwrap_or_default().into();
         drop(res);
-        let now = now_ms();
         let mut g = self.pages.lock().await;
-        trim_pages(&mut g, now, body.len());
-        g.insert(key, CachedPage { at: now, keep: ttl, body: body.clone() });
+        let landed = now_ms();
+        trim_pages(&mut g, landed, body.len());
+        if upstream_error.is_some() {
+            // A failure is remembered from when it was seen, however long the feed took to fail.
+            g.insert(fail_key.to_string(), CachedPage { at: landed, keep: CACHE_FAIL_MS, body: body.clone() });
+        } else {
+            g.remove(fail_key);
+            g.insert(key.to_string(), CachedPage { at, keep: ttl, body: body.clone() });
+        }
         body
     }
 }
@@ -1427,6 +1629,17 @@ fn url_enc(s: &str) -> String {
         }
     }
     out
+}
+
+/// The studies whose series is Binance's perpetual's own taker buys and sells (`Binance_{sym}#buy_sell_*`,
+/// and its klines as the stand-in): read for that market only, never for another exchange's or a spot market's.
+fn binance_perp_only_series(kind: &str) -> bool {
+    matches!(kind, "taker_val" | "taker_qty" | "cvd" | "taker_count")
+}
+
+/// Whether `market` is a Binance perpetual of this app's (`binance-perp:BTCUSDT`).
+fn is_binance_perp_market(market: &str) -> bool {
+    market.trim().split_once(':').is_some_and(|(venue, sym)| venue == "binance-perp" && !sym.trim().is_empty())
 }
 
 fn feed_kline_symbol(kind: &str, sym: &str, coin: &str) -> String {
@@ -1734,13 +1947,65 @@ mod tests {
 
     #[test]
     fn a_market_s_large_trades_come_from_its_own_exchange_where_the_feed_has_them() {
-        assert_eq!(large_trades_instrument("binance-perp:BTCUSDT"), "Binance_BTCUSDT");
-        assert_eq!(large_trades_instrument("bybit-perp:ETHUSDT"), "Bybit_ETHUSDT");
-        assert_eq!(large_trades_instrument("okx-perp:BTC-USDT-SWAP"), "OKX_BTC-USDT-SWAP");
-        assert_eq!(large_trades_instrument("okx-perp:SOLUSDT"), "OKX_SOL-USDT-SWAP");
-        assert_eq!(large_trades_instrument("gate-perp:BTC_USDT"), "Gate_BTC_USDT");
-        assert_eq!(large_trades_instrument("hyperliquid-perp:BTC"), "Binance_BTCUSDT", "elsewhere, the Binance perpetual of the coin");
-        assert_eq!(large_trades_instrument("binance-spot:ETHUSDC"), "Binance_ETHUSDT");
+        assert_eq!(large_trades_instrument("binance-perp:BTCUSDT"), Some("Binance_BTCUSDT".into()));
+        assert_eq!(large_trades_instrument("bybit-perp:ETHUSDT"), Some("Bybit_ETHUSDT".into()));
+        assert_eq!(large_trades_instrument("okx-perp:BTC-USDT-SWAP"), Some("OKX_BTC-USDT-SWAP".into()));
+        assert_eq!(large_trades_instrument("okx-perp:SOLUSDT"), Some("OKX_SOL-USDT-SWAP".into()));
+        assert_eq!(large_trades_instrument("gate-perp:BTC_USDT"), Some("Gate_BTC_USDT".into()));
+        for elsewhere in ["hyperliquid-perp:BTC", "bitget-perp:BTCUSDT", "binance-spot:ETHUSDC", "bybit-spot:BTCUSDT", "okx-spot:ETHUSDT"] {
+            assert_eq!(large_trades_instrument(elsewhere), None, "{elsewhere} must not borrow the Binance perpetual's trades");
+        }
+    }
+
+    #[tokio::test]
+    async fn large_trades_of_a_venue_the_feed_lacks_answer_without_asking_upstream() {
+        let client = FeedClient::new(reqwest::Client::new());
+        for market in ["hyperliquid-perp:BTC", "bitget-perp:BTCUSDT", "binance-spot:BTCUSDT"] {
+            let res = client
+                .large_trades(LargeTradesQuery { symbol: None, market: Some(market.into()), interval: None, start_time: 1, end_time: 2 })
+                .await
+                .unwrap();
+            assert_eq!(res["ok"], json!(false), "{market}: {res}");
+            assert_eq!(res["reason"], json!("no history for this venue"), "{market}: {res}");
+            assert_eq!(res["list"], json!([]), "{market}: {res}");
+            assert_eq!(res["instrument"], Value::Null, "{market}: {res}");
+        }
+    }
+
+    #[test]
+    fn a_name_without_a_venue_gets_no_large_trades_instrument() {
+        for bare in ["BTCUSDT", "Binance_BTCUSDT", ""] {
+            assert_eq!(large_trades_instrument(bare), None, "{bare:?} must not default to the Binance perpetual");
+        }
+    }
+
+    #[tokio::test]
+    async fn large_trades_and_order_flow_with_no_market_named_answer_no_history_not_binance() {
+        let client = FeedClient::new(reqwest::Client::new());
+        for (symbol, market) in [(Some("Binance_BTCUSDT"), None), (None, None), (Some("BTCUSDT"), Some("")), (Some("Binance_BTCUSDT"), Some("  "))] {
+            let res = client
+                .large_trades(LargeTradesQuery { symbol: symbol.map(Into::into), market: market.map(Into::into), interval: None, start_time: 1, end_time: 2 })
+                .await
+                .unwrap();
+            assert_eq!(res["ok"], json!(false), "{symbol:?} {market:?}: {res}");
+            assert_eq!(res["reason"], json!("no history for this venue"), "{symbol:?} {market:?}: {res}");
+            assert_eq!(res["list"], json!([]), "{symbol:?} {market:?}: {res}");
+            assert_eq!(res["instrument"], Value::Null, "{symbol:?} {market:?}: {res}");
+        }
+        // The order-flow page with no market: answered without asking upstream (the base url answers nothing).
+        for market in [None, Some(""), Some("  ")] {
+            let body = client
+                .orderflow_from(
+                    "http://127.0.0.1:9/never-asked",
+                    FeedOrderFlowQuery { symbol: Some("BTCUSDT".into()), market: market.map(Into::into), interval: Some("5m".into()), ..Default::default() },
+                )
+                .await;
+            let val: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(val["ok"], json!(false), "{market:?}: {val}");
+            assert_eq!(val["reason"], json!("no history for this venue"), "{market:?}: {val}");
+            assert_eq!(val["instrument"], Value::Null, "{market:?}: {val}");
+            assert_eq!(val["bars"], json!([]), "{market:?}: {val}");
+        }
     }
 
     #[test]
@@ -1886,5 +2151,560 @@ mod tests {
 
         let (_, pv, _) = parse_cg_kline_rows("agg_fut_vol", &rows);
         assert_eq!(pv, vec![200.0, 150.0]);
+    }
+
+    #[tokio::test]
+    async fn failed_liq_heatmap_feed_returns_empty_cells_and_error_without_inventing_levels() {
+        use axum::http::StatusCode;
+        use tokio::net::TcpListener;
+
+        let app = axum::Router::new()
+            .route("/fail", axum::routing::get(|| async { (StatusCode::BAD_GATEWAY, "upstream down") }))
+            .route("/empty", axum::routing::get(|| async { (StatusCode::OK, r#"{"success":false}"#) }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let client = FeedClient::new(reqwest::Client::new());
+        for path in ["/fail", "/empty"] {
+            let url = format!("http://{addr}{path}");
+            let res = client.liq_heatmap_from("BTCUSDT", "1h", 1, &url).await.unwrap();
+            assert_eq!(res["ok"], json!(false), "path {path}: {res}");
+            assert_eq!(res["estimated"], json!(false), "path {path}: must not claim estimated");
+            assert!(res["error"].as_str().is_some_and(|e| !e.is_empty()), "path {path}: must carry error field");
+            assert_eq!(res["cells"], json!([]), "path {path}: must return no invented cells");
+            assert_eq!(res["times"], json!([]));
+            assert_eq!(res["prices"], json!([]));
+        }
+    }
+
+    #[test]
+    fn orderflow_instrument_resolves_only_supported_venues_never_borrowing_binance_perp() {
+        assert_eq!(orderflow_instrument("binance-perp:BTCUSDT"), Some("Binance_BTCUSDT".into()));
+        assert_eq!(orderflow_instrument("bybit-perp:ETHUSDT"), Some("Bybit_ETHUSDT".into()));
+        assert_eq!(orderflow_instrument("okx-perp:BTC-USDT-SWAP"), Some("OKX_BTC-USDT-SWAP".into()));
+        assert_eq!(orderflow_instrument("okx-perp:SOLUSDT"), Some("OKX_SOL-USDT-SWAP".into()));
+        assert_eq!(orderflow_instrument("gate-perp:BTC_USDT"), Some("Gate_BTC_USDT".into()));
+        // Another quote is another contract: OKX and Gate are read for their USDT ones only.
+        for other in ["okx-perp:BTC-USDC-SWAP", "okx-perp:BTCUSDC", "okx-perp:BTC-USD-SWAP", "gate-perp:BTC_USDC", "gate-perp:BTC_USD", "okx-perp:USDT", "okx-perp:"] {
+            assert_eq!(orderflow_instrument(other), None, "{other} must not read the USDT contract");
+            assert_eq!(large_trades_instrument(other), None, "{other} must not read the USDT contract's large trades");
+        }
+        assert_eq!(orderflow_instrument("binance-perp:BTCUSDC"), Some("Binance_BTCUSDC".into()), "Binance and Bybit name the exact contract");
+
+        for unsupported in [
+            "binance-spot:BTCUSDT",
+            "hyperliquid-perp:BTC",
+            "bitget-perp:BTCUSDT",
+            "bybit-spot:BTCUSDT",
+            "okx-spot:ETHUSDT",
+            "aster-perp:BTCUSDT",
+        ] {
+            assert_eq!(orderflow_instrument(unsupported), None, "{unsupported} must not fall back to Binance perp");
+        }
+    }
+
+    #[tokio::test]
+    async fn orderflow_rejects_unsupported_venues_and_remembers_a_failure_only_briefly() {
+        use axum::http::StatusCode;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use tokio::net::TcpListener;
+
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_route = Arc::clone(&hits);
+        let app = axum::Router::new().route(
+            "/orderflow",
+            axum::routing::get(move || {
+                let n = hits_route.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    if n == 0 {
+                        (StatusCode::BAD_GATEWAY, "upstream error".to_string())
+                    } else {
+                        (
+                            StatusCode::OK,
+                            r#"{"data":[[1700000000,[[60000.0,60005.0,1.5,2.5,90000.0,150000.0,90000.0,150000.0,12,18]]]]}"#
+                                .to_string(),
+                        )
+                    }
+                }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let client = FeedClient::new(reqwest::Client::new());
+        let base_url = format!("http://{addr}/orderflow");
+
+        // 1) Unsupported venues return ok:false with reason "no history for this venue" and never hit upstream.
+        for market in ["binance-spot:BTCUSDT", "hyperliquid-perp:BTC", "bitget-perp:BTCUSDT"] {
+            let body = client
+                .orderflow_from(
+                    &base_url,
+                    FeedOrderFlowQuery {
+                        symbol: Some("BTCUSDT".into()),
+                        market: Some(market.into()),
+                        interval: Some("5m".into()),
+                        ..Default::default()
+                    },
+                )
+                .await;
+            let val: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(val["ok"], json!(false), "{market}: {val}");
+            assert_eq!(val["reason"], json!("no history for this venue"), "{market}: {val}");
+            assert_ne!(val["instrument"], json!("Binance_BTCUSDT"), "{market} must not resolve to Binance perp");
+            assert_eq!(val["bars"], json!([]), "{market}: {val}");
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 0, "unsupported venues must not query upstream");
+
+        // 2) Supported venue: the first call fails -> ok:false, reason "upstream" (not an end of history),
+        //    held for CACHE_FAIL_MS so a client that retries (or `fresh=1`) does not reach upstream again;
+        //    once that has passed it is asked again, succeeds and is cached.
+        let query = || FeedOrderFlowQuery {
+            symbol: Some("BTCUSDT".into()),
+            market: Some("bybit-perp:BTCUSDT".into()),
+            interval: Some("5m".into()),
+            ..Default::default()
+        };
+        let first_bytes = client.orderflow_from(&base_url, query()).await;
+        let first: Value = serde_json::from_slice(&first_bytes).unwrap();
+        assert_eq!(first["ok"], json!(false), "first call failed: {first}");
+        assert_eq!(first["reason"], json!("upstream"), "a failure is not the end of history: {first}");
+        assert!(first["error"].as_str().is_some_and(|e| !e.is_empty()), "the failure says what happened: {first}");
+        assert_eq!(first["bars"], json!([]));
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        let again: Value = serde_json::from_slice(&client.orderflow_from(&base_url, query()).await).unwrap();
+        assert_eq!(again["reason"], json!("upstream"), "{again}");
+        let again_fresh: Value =
+            serde_json::from_slice(&client.orderflow_from(&base_url, FeedOrderFlowQuery { fresh: Some("1".into()), ..query() }).await).unwrap();
+        assert_eq!(again_fresh["reason"], json!("upstream"), "fresh=1 does not skip the failure memory: {again_fresh}");
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "a failure just seen is not asked about again within CACHE_FAIL_MS");
+
+        // Time passes: the failure is let go.
+        {
+            let mut g = client.pages.lock().await;
+            let entry = g.get_mut("fail|of|Bybit_BTCUSDT|5m|0").expect("the failure is held under its own key");
+            entry.at -= CACHE_FAIL_MS + 1;
+        }
+        let second_bytes = client.orderflow_from(&base_url, query()).await;
+        let second: Value = serde_json::from_slice(&second_bytes).unwrap();
+        assert_eq!(second["ok"], json!(true), "after the failure memory it retries: {second}");
+        assert_eq!(second["end"], json!(false));
+        assert_eq!(second["instrument"], json!("Bybit_BTCUSDT"));
+        assert_eq!(second["bars"].as_array().map(Vec::len), Some(1));
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+
+        // 3) Third call serves the cached ok:true page; fresh=1 bypasses cache on reconnect gap.
+        let third_bytes = client.orderflow_from(&base_url, query()).await;
+        let third: Value = serde_json::from_slice(&third_bytes).unwrap();
+        assert_eq!(third["ok"], json!(true));
+        assert_eq!(hits.load(Ordering::SeqCst), 2, "ok:true page is cached");
+
+        // A `fresh=1` right after a read is answered from it (a looping client is not an amplifier) ...
+        let quick = client.orderflow_from(&base_url, FeedOrderFlowQuery { fresh: Some("1".into()), ..query() }).await;
+        assert_eq!(serde_json::from_slice::<Value>(&quick).unwrap()["ok"], json!(true));
+        assert_eq!(hits.load(Ordering::SeqCst), 2, "fresh=1 inside ORDERFLOW_FRESH_MIN_AGE_MS is answered from the page held");
+        // ... and once that page is older than the minimum age it bypasses the cache after a gap.
+        {
+            let mut g = client.pages.lock().await;
+            g.get_mut("of|Bybit_BTCUSDT|5m|0").expect("the page is held").at -= ORDERFLOW_FRESH_MIN_AGE_MS + 1;
+        }
+        let fresh_bytes = client
+            .orderflow_from(
+                &base_url,
+                FeedOrderFlowQuery {
+                    fresh: Some("1".into()),
+                    ..query()
+                },
+            )
+            .await;
+        let fresh: Value = serde_json::from_slice(&fresh_bytes).unwrap();
+        assert_eq!(fresh["ok"], json!(true));
+        assert_eq!(hits.load(Ordering::SeqCst), 3, "fresh=1 bypasses cache after gap");
+    }
+    #[tokio::test]
+    async fn orderflow_tells_the_real_end_of_history_from_a_failure() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use tokio::net::TcpListener;
+
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_route = Arc::clone(&hits);
+        let app = axum::Router::new().route(
+            "/orderflow",
+            axum::routing::get(move || {
+                hits_route.fetch_add(1, Ordering::SeqCst);
+                async move { r#"{"data":[]}"#.to_string() }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let client = FeedClient::new(reqwest::Client::new());
+        let base_url = format!("http://{addr}/orderflow");
+        let older = || FeedOrderFlowQuery {
+            symbol: Some("BTCUSDT".into()),
+            market: Some("bybit-perp:BTCUSDT".into()),
+            interval: Some("5m".into()),
+            end_time: Some(1_500_000_000),
+            ..Default::default()
+        };
+        let end: Value = serde_json::from_slice(&client.orderflow_from(&base_url, older()).await).unwrap();
+        assert_eq!(end["ok"], json!(true), "the feed answered, with nothing left: {end}");
+        assert_eq!(end["end"], json!(true), "{end}");
+        assert_eq!(end["bars"], json!([]));
+        assert!(end.get("reason").is_none(), "no failure reason on a real end: {end}");
+        client.orderflow_from(&base_url, older()).await;
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "a real end is a page like another: held, not asked again");
+    }
+
+    /// The feed answering `/orderflow` with one bar, counting its hits and taking `delay` to answer.
+    async fn counting_feed(delay_ms: u64) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_route = Arc::clone(&hits);
+        let app = axum::Router::new().route(
+            "/orderflow",
+            axum::routing::get(move || {
+                hits_route.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+                    r#"{"data":[[1700000000,[[60000.0,60005.0,1.5,2.5,90000.0,150000.0,90000.0,150000.0,12,18]]]]}"#.to_string()
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (format!("http://{addr}/orderflow"), hits)
+    }
+
+    fn bybit_latest(fresh: bool, since: Option<i64>) -> FeedOrderFlowQuery {
+        FeedOrderFlowQuery {
+            symbol: Some("BTCUSDT".into()),
+            market: Some("bybit-perp:BTCUSDT".into()),
+            interval: Some("5m".into()),
+            fresh: fresh.then(|| "1".to_string()),
+            since,
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_fresh_reads_of_one_page_reach_the_feed_once() {
+        use std::sync::atomic::Ordering;
+        use std::sync::Arc;
+        let (base_url, hits) = counting_feed(150).await;
+        let client = Arc::new(FeedClient::new(reqwest::Client::new()));
+        // Eight panels at a bar's close, with and without `since`: one read of the feed between them.
+        let mut tasks = Vec::new();
+        for i in 0..8 {
+            let (c, u) = (Arc::clone(&client), base_url.clone());
+            let since = (i % 2 == 0).then(|| now_ms() - 1);
+            tasks.push(tokio::spawn(async move { c.orderflow_from(&u, bybit_latest(true, since)).await }));
+        }
+        let mut bodies = Vec::new();
+        for t in tasks {
+            bodies.push(t.await.unwrap());
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "eight concurrent fresh reads of one page are one read of the feed");
+        let first: Value = serde_json::from_slice(&bodies[0]).unwrap();
+        assert_eq!(first["ok"], json!(true), "{first}");
+        assert!(bodies.iter().all(|b| b[..] == bodies[0][..]), "every one of them got the one answer");
+        assert!(client.flights.lock().unwrap().is_empty(), "the read's lock is forgotten once nobody waits on it");
+        // Different pages are not one read: the same market on another interval has its own.
+        client.orderflow_from(&base_url, FeedOrderFlowQuery { interval: Some("15m".into()), ..bybit_latest(true, None) }).await;
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_fresh_read_with_since_is_answered_by_any_page_read_since_and_read_again_when_older() {
+        use std::sync::atomic::Ordering;
+        let (base_url, hits) = counting_feed(0).await;
+        let client = FeedClient::new(reqwest::Client::new());
+        let key = "of|Bybit_BTCUSDT|5m|0";
+        let first: Value = serde_json::from_slice(&client.orderflow_from(&base_url, bybit_latest(false, None)).await).unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        let at = first["at"].as_i64().expect("the answer says when the page was read");
+        assert!((now_ms() - at).abs() < 5_000, "`at` is the read's time in ms: {at}");
+        let held_at = client.pages.lock().await.get(key).unwrap().at;
+        assert_eq!(held_at, at, "the page is held under the time it says");
+        // The page is older than the minimum age, but read after what the client needs: served, `at` unchanged.
+        client.pages.lock().await.get_mut(key).unwrap().at -= 5_000;
+        let need = held_at - 5_000;
+        let again: Value = serde_json::from_slice(&client.orderflow_from(&base_url, bybit_latest(true, Some(need))).await).unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "a page read at or after `since` answers a fresh read, whatever its age");
+        assert_eq!(again["at"], first["at"]);
+        // The client needs data from after the page was read: it is read again, and says when.
+        let newer: Value = serde_json::from_slice(&client.orderflow_from(&base_url, bybit_latest(true, Some(need + 1))).await).unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 2, "a page read before `since` is not served to a fresh read");
+        assert!(newer["at"].as_i64().unwrap() >= at, "{newer}");
+        // And that new page then answers every other panel asking for the same moment.
+        let need_now = newer["at"].as_i64().unwrap();
+        client.orderflow_from(&base_url, bybit_latest(true, Some(need_now))).await;
+        client.orderflow_from(&base_url, bybit_latest(true, Some(need_now))).await;
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_loop_of_fresh_reads_with_no_since_reaches_the_feed_once_in_the_minimum_age() {
+        use std::sync::atomic::Ordering;
+        let (base_url, hits) = counting_feed(0).await;
+        let client = FeedClient::new(reqwest::Client::new());
+        for _ in 0..25 {
+            let v: Value = serde_json::from_slice(&client.orderflow_from(&base_url, bybit_latest(true, None)).await).unwrap();
+            assert_eq!(v["ok"], json!(true));
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "twenty-five fresh reads inside ORDERFLOW_FRESH_MIN_AGE_MS are one read");
+        client.pages.lock().await.get_mut("of|Bybit_BTCUSDT|5m|0").unwrap().at -= ORDERFLOW_FRESH_MIN_AGE_MS + 1;
+        for _ in 0..5 {
+            client.orderflow_from(&base_url, bybit_latest(true, None)).await;
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 2, "past the minimum age the page is read again, once");
+    }
+
+    #[tokio::test]
+    async fn a_since_in_the_future_does_not_make_a_young_page_be_read_again() {
+        use std::sync::atomic::Ordering;
+        let (base_url, hits) = counting_feed(0).await;
+        let client = FeedClient::new(reqwest::Client::new());
+        // A client whose clock runs a minute ahead (or a crafted `since`) asks for data from the future.
+        for _ in 0..25 {
+            let v: Value = serde_json::from_slice(&client.orderflow_from(&base_url, bybit_latest(true, Some(now_ms() + 60_000))).await).unwrap();
+            assert_eq!(v["ok"], json!(true));
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "twenty-five fresh reads with a `since` ahead of the clock are one read inside the minimum age");
+        let v: Value = serde_json::from_slice(&client.orderflow_from(&base_url, bybit_latest(true, Some(i64::MAX / 2))).await).unwrap();
+        assert_eq!(v["ok"], json!(true));
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "a `since` that can never be met is no different");
+        // Past the minimum age the page is read again, once.
+        client.pages.lock().await.get_mut("of|Bybit_BTCUSDT|5m|0").unwrap().at -= ORDERFLOW_FRESH_MIN_AGE_MS + 1;
+        for _ in 0..5 {
+            client.orderflow_from(&base_url, bybit_latest(true, Some(now_ms() + 60_000))).await;
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 2, "past the minimum age one read, then the young page answers again");
+    }
+
+    #[tokio::test]
+    async fn a_read_that_is_cancelled_or_finishes_leaves_no_lock_behind() {
+        use std::sync::atomic::Ordering;
+        use std::sync::Arc;
+        use std::time::Duration;
+        // The client goes away while its read is out: the future is dropped, and nobody calls `landed`.
+        let (base_url, hits) = counting_feed(400).await;
+        let client = Arc::new(FeedClient::new(reqwest::Client::new()));
+        let cancelled = tokio::time::timeout(Duration::from_millis(80), client.orderflow_from(&base_url, bybit_latest(true, None))).await;
+        assert!(cancelled.is_err(), "the read was still out when the client went away");
+        assert!(client.flights.lock().unwrap().is_empty(), "a cancelled read forgets its lock");
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        // One that waits on another's read is cancelled: the reader's lock stays until the reader is done, then goes.
+        let reader = {
+            let (c, u) = (Arc::clone(&client), base_url.clone());
+            tokio::spawn(async move { c.orderflow_from(&u, bybit_latest(true, None)).await })
+        };
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert_eq!(client.flights.lock().unwrap().len(), 1, "the read in flight holds its lock");
+        let waiter = tokio::time::timeout(Duration::from_millis(50), client.orderflow_from(&base_url, bybit_latest(true, None))).await;
+        assert!(waiter.is_err());
+        assert_eq!(client.flights.lock().unwrap().len(), 1, "a waiter that left does not take the reader's lock with it");
+        reader.await.unwrap();
+        assert!(client.flights.lock().unwrap().is_empty(), "and it goes once the reader is done");
+        // Two reads of one page finishing together, over and over, leave nothing.
+        let (base_url, _hits) = counting_feed(0).await;
+        for _ in 0..50 {
+            let client = FeedClient::new(reqwest::Client::new());
+            let (a, b) = tokio::join!(client.orderflow_from(&base_url, bybit_latest(false, None)), client.orderflow_from(&base_url, bybit_latest(false, None)));
+            assert_eq!(a[..], b[..]);
+            assert!(client.flights.lock().unwrap().is_empty(), "two finishing reads leave the map empty");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_is_stamped_from_before_the_feed_is_asked() {
+        let (base_url, _hits) = counting_feed(400).await;
+        let client = FeedClient::new(reqwest::Client::new());
+        let before = now_ms();
+        let v: Value = serde_json::from_slice(&client.orderflow_from(&base_url, bybit_latest(false, None)).await).unwrap();
+        let after = now_ms();
+        assert!(after - before >= 400, "the feed took its time");
+        let at = v["at"].as_i64().unwrap();
+        assert!(at >= before && at <= before + 200, "`at` is when the feed was asked ({at}, asked {before}, answered {after}), not when it answered");
+        let key = "of|Bybit_BTCUSDT|5m|0";
+        assert_eq!(client.pages.lock().await.get(key).unwrap().at, at, "the page is held under the same time");
+        // A request that came after that read began is not answered by it once the page is past the minimum age ...
+        client.pages.lock().await.get_mut(key).unwrap().at -= ORDERFLOW_FRESH_MIN_AGE_MS + 1;
+        let held_at = at - ORDERFLOW_FRESH_MIN_AGE_MS - 1;
+        assert!(client.orderflow_held(key, "fail|x", true, None, Some(held_at + 1)).await.is_none(), "it began before this request came");
+        // ... and one that came before it began is.
+        assert!(client.orderflow_held(key, "fail|x", true, None, Some(held_at)).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn okx_and_gate_pages_of_another_quote_are_answered_no_history_without_asking_the_feed() {
+        use std::sync::atomic::Ordering;
+        let (base_url, hits) = counting_feed(0).await;
+        let client = FeedClient::new(reqwest::Client::new());
+        for market in ["okx-perp:BTC-USDC-SWAP", "okx-perp:BTCUSDC", "gate-perp:BTC_USDC", "gate-perp:BTC_USD"] {
+            let v: Value = serde_json::from_slice(
+                &client.orderflow_from(&base_url, FeedOrderFlowQuery { market: Some(market.into()), ..bybit_latest(false, None) }).await,
+            )
+            .unwrap();
+            assert_eq!(v["ok"], json!(false), "{market}: {v}");
+            assert_eq!(v["reason"], json!("no history for this venue"), "{market}: {v}");
+            assert_eq!(v["instrument"], Value::Null, "{market}: {v}");
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 0, "no other contract's page is read for them");
+        let v: Value = serde_json::from_slice(
+            &client.orderflow_from(&base_url, FeedOrderFlowQuery { market: Some("okx-perp:BTC-USDT-SWAP".into()), ..bybit_latest(false, None) }).await,
+        )
+        .unwrap();
+        assert_eq!(v["instrument"], json!("OKX_BTC-USDT-SWAP"), "the USDT contract is still read: {v}");
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn taker_series_are_read_for_the_binance_perpetual_only() {
+        assert!(binance_perp_only_series("taker_val") && binance_perp_only_series("taker_qty") && binance_perp_only_series("taker_count"));
+        assert!(!binance_perp_only_series("funding") && !binance_perp_only_series("agg_fut_taker"), "aggregated series name their own exchanges");
+        assert!(is_binance_perp_market("binance-perp:BTCUSDT"));
+        for other in ["bybit-perp:BTCUSDT", "binance-spot:BTCUSDT", "okx-perp:BTC-USDT-SWAP", "BTCUSDT", "binance-perp:", ""] {
+            assert!(!is_binance_perp_market(other), "{other:?} is no Binance perpetual");
+        }
+        // Asked for another venue's chart, or none, the answer is empty and nothing is read (the client has no network here).
+        let client = FeedClient::new(reqwest::Client::new());
+        for kind in ["taker_val", "taker_qty", "taker_count"] {
+            for market in [Some("bybit-perp:BTCUSDT"), Some("binance-spot:BTCUSDT"), Some("okx-perp:BTC-USDT-SWAP"), Some(""), None] {
+                let v = client
+                    .kline(FeedKlineQuery {
+                        symbol: Some("BTCUSDT".into()),
+                        interval: Some("5m".into()),
+                        kind: Some(kind.into()),
+                        market: market.map(Into::into),
+                    })
+                    .await
+                    .unwrap();
+                assert_eq!(v["ok"], json!(false), "{kind} {market:?}: {v}");
+                assert_eq!(v["reason"], json!("no history for this venue"), "{kind} {market:?}: {v}");
+                assert_eq!(v["time"], json!([]), "{kind} {market:?}: {v}");
+                assert_eq!(v["source"], json!("none"));
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ Reads counted against the caller
+
+    use crate::admission::{as_feed_caller, Admission, FEED_UPSTREAM_BURST, FEED_UPSTREAM_GLOBAL_BURST};
+
+    fn page_ending(end: i64) -> FeedOrderFlowQuery {
+        FeedOrderFlowQuery { end_time: Some(end), ..bybit_latest(false, None) }
+    }
+
+    /// One read of an order-flow page (its `end` picks the page) on behalf of the address `ip`.
+    async fn read_as(client: &FeedClient, base_url: &str, ip: &str, end: i64) -> Result<std::sync::Arc<[u8]>, Busy> {
+        let who = Admission::caller_for_test("reader", ip);
+        as_feed_caller(&who, client.orderflow_gated(base_url, page_ending(end))).await
+    }
+
+    const FIRST_PAGE: i64 = 1_700_000_000;
+
+    /// Take what `ip` has left of its budget, so that the next read is turned away however slow the test ran.
+    fn drain_address(client: &FeedClient, ip: &str) {
+        let ip = Admission::caller_for_test("reader", ip).upstream_key().unwrap();
+        while client.upstream().admit_for(ip, 1, std::time::Instant::now()).is_ok() {}
+    }
+
+    #[tokio::test]
+    async fn an_address_over_its_budget_is_turned_away_from_new_reads_but_answered_from_what_is_held() {
+        use std::sync::atomic::Ordering;
+        let (base_url, hits) = counting_feed(0).await;
+        let client = FeedClient::new(reqwest::Client::new());
+        for page in 0..i64::from(FEED_UPSTREAM_BURST) {
+            read_as(&client, &base_url, "198.51.100.1", FIRST_PAGE + page).await.unwrap();
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), FEED_UPSTREAM_BURST as usize, "each new page was one read of the feed");
+        drain_address(&client, "198.51.100.1");
+
+        let refused = FIRST_PAGE + i64::from(FEED_UPSTREAM_BURST);
+        let busy = read_as(&client, &base_url, "198.51.100.1", refused).await.unwrap_err();
+        assert!(busy.retry_after_secs >= 1);
+        assert_eq!(hits.load(Ordering::SeqCst), FEED_UPSTREAM_BURST as usize, "a refused read never reached the feed");
+
+        // What is held is still answered: no read, so nothing counted.
+        let held = read_as(&client, &base_url, "198.51.100.1", FIRST_PAGE).await.unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&held).unwrap()["ok"], json!(true));
+        assert_eq!(hits.load(Ordering::SeqCst), FEED_UPSTREAM_BURST as usize);
+
+        // Another address is not held to this one's budget, and the page the first was refused is read for it.
+        read_as(&client, &base_url, "198.51.100.2", refused).await.unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), FEED_UPSTREAM_BURST as usize + 1, "a refusal was not held as an answer");
+        // A caller on this machine is not counted at all.
+        let local = Admission::local_caller_for_test("reader");
+        for page in 0..3 {
+            as_feed_caller(&local, client.orderflow_gated(&base_url, page_ending(FIRST_PAGE + 1_000 + page))).await.unwrap();
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), FEED_UPSTREAM_BURST as usize + 4);
+    }
+
+    #[tokio::test]
+    async fn many_addresses_together_cannot_start_more_reads_than_the_global_budget() {
+        use std::sync::atomic::Ordering;
+        let (base_url, hits) = counting_feed(0).await;
+        let client = FeedClient::new(reqwest::Client::new());
+        for n in 0..i64::from(FEED_UPSTREAM_GLOBAL_BURST) {
+            read_as(&client, &base_url, &format!("198.51.100.{}", n + 1), FIRST_PAGE + n).await.unwrap();
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), FEED_UPSTREAM_GLOBAL_BURST as usize);
+        // Every one of them is far inside its own allowance, and a new address is still turned away.
+        for n in 100..200 {
+            drain_address(&client, &format!("192.0.2.{n}"));
+        }
+        let busy = read_as(&client, &base_url, "203.0.113.9", FIRST_PAGE + 5_000).await.unwrap_err();
+        assert!(busy.retry_after_secs >= 1);
+        assert_eq!(hits.load(Ordering::SeqCst), FEED_UPSTREAM_GLOBAL_BURST as usize, "the feed was not asked");
+        // Pages already held are answered to anyone, over budget or not.
+        read_as(&client, &base_url, "203.0.113.9", FIRST_PAGE).await.unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), FEED_UPSTREAM_GLOBAL_BURST as usize);
+    }
+
+    #[tokio::test]
+    async fn requests_that_wait_on_one_read_are_not_counted_against_their_address() {
+        use std::sync::atomic::Ordering;
+        use std::sync::Arc;
+        let (base_url, hits) = counting_feed(150).await;
+        let client = Arc::new(FeedClient::new(reqwest::Client::new()));
+        let mut tasks = Vec::new();
+        for _ in 0..8 {
+            let (c, u) = (Arc::clone(&client), base_url.clone());
+            tasks.push(tokio::spawn(async move { read_as(&c, &u, "198.51.100.1", FIRST_PAGE).await.unwrap() }));
+        }
+        for t in tasks {
+            t.await.unwrap();
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "eight asks, one read of the feed");
+        // One read was counted, not eight: the rest of the burst is still there, and no more.
+        for page in 1..i64::from(FEED_UPSTREAM_BURST) {
+            read_as(&client, &base_url, "198.51.100.1", FIRST_PAGE + page).await.unwrap();
+        }
+        drain_address(&client, "198.51.100.1");
+        assert!(read_as(&client, &base_url, "198.51.100.1", FIRST_PAGE + 9_000).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_series_read_is_counted_and_held_series_are_not() {
+        let client = FeedClient::new(reqwest::Client::new());
+        let stranger = Admission::caller_for_test("reader", "198.51.100.1");
+        let ip = stranger.upstream_key().unwrap();
+        // The address has nothing left.
+        let now = std::time::Instant::now();
+        while client.upstream().admit_for(ip, 1, now).is_ok() {}
+        client.hold_for_test("kline|BTCUSDT|1h|funding", json!({ "ok": true, "source": "feed" })).await;
+        let query = |kind: &str| FeedKlineQuery { symbol: Some("BTCUSDT".into()), interval: Some("1h".into()), kind: Some(kind.into()), market: None };
+        let held = as_feed_caller(&stranger, client.kline(query("funding"))).await.unwrap();
+        assert_eq!(held["source"], json!("feed"), "answered from what is held");
+        assert!(as_feed_caller(&stranger, client.kline(query("oi"))).await.is_err(), "a read the feed would have to make is not");
     }
 }

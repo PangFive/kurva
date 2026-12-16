@@ -1,4 +1,3 @@
-/// <reference lib="deno.ns" />
 /**
  * Hybrid direct-first + DoH proxy interceptor tests.
  *
@@ -6,13 +5,13 @@
  */
 import { assert, assertEquals, assertRejects } from 'jsr:@std/assert@1';
 import { FakeTime } from 'jsr:@std/testing@1/time';
-import { block, isBlocked, reached } from '../engine/reach.ts';
+import { block, isBlocked, isHinted, reached, restore, wsKey } from '../engine/reach.ts';
 import {
   clearHostBlock,
   clearLayerBlocks,
   httpLatencyFor,
   installNetProxy,
-  isClearlyFaster,
+  lastHttpRoute,
   openDirectWs,
   probeDirectHttp,
   probeDirectWs,
@@ -328,19 +327,23 @@ test('Authorization request that fails with TypeError is never replayed to proxy
   }
 });
 
-Deno.test('resolveWsRoute exposes whether a WebSocket URL will be routed via /proxy/ws', () => {
+Deno.test('resolveWsRoute exposes whether a WebSocket URL will be routed via /proxy/ws and ignores REST-only blocks', () => {
   const host = 'stream.binance.com:9443';
   const wsUrl = `wss://${host}/ws`;
   try {
     reached(host);
+    reached(wsKey(host));
     assertEquals(resolveWsRoute(wsUrl, ORIGIN), { url: wsUrl, proxied: false });
     block(host);
+    assertEquals(resolveWsRoute(wsUrl, ORIGIN), { url: wsUrl, proxied: false }, 'a REST block must not route WebSockets to /proxy/ws');
+    block(wsKey(host));
     assertEquals(resolveWsRoute(wsUrl, ORIGIN), {
       url: `ws://localhost:5173/proxy/ws?url=${encodeURIComponent(wsUrl)}`,
       proxied: true,
     });
   } finally {
     reached(host);
+    reached(wsKey(host));
   }
 });
 
@@ -437,9 +440,9 @@ test('HTTP re-probe puts blocked hosts on HTTP-only trial without flipping WS ro
         reachRealFails = true;
         await time.tickAsync(60_000);
 
-        // Probe must put hosts on HTTP-only trial without calling reached() / flipping WS routing.
-        assertEquals(isBlocked(layerHost), true, 'HTTP probe must not call reached(host) for WS routing');
-        assertEquals(resolveWsRoute(`wss://${layerHost}/v5/public/spot`, ORIGIN).proxied, true);
+        // Probe puts hosts on HTTP-only trial; REST blocks never flip same-host WS routing.
+        assertEquals(isBlocked(layerHost), true, 'HTTP probe leaves reach.ts REST block intact until a real call succeeds');
+        assertEquals(resolveWsRoute(`wss://${layerHost}/v5/public/spot`, ORIGIN).proxied, false, 'REST block never blocks WebSocket routing');
         assertEquals(isBlocked(reachHost), true);
         assertEquals(isBlocked(alwaysProxyHost), true, 'mustProxyHttp host must not be probed');
         assert(calls.includes(`https://${layerHost}/`));
@@ -597,21 +600,18 @@ function delayedResponse(ms: number, body = '{}', status = 200): Promise<Respons
   });
 }
 
-test('REST uses proxy first only after 3+ samples show proxy is clearly faster, re-measures direct every 5 min, falls back to direct on proxy failure, and never affects non-replayable POST or Authorization requests', async () => {
+test('REST stays direct-first even when server proxy measures faster across 3+ samples, recording latency for display only', async () => {
   const time = new FakeTime();
   const host = 'api.binance.com';
   const readUrl = `https://${host}/api/v3/klines?symbol=BTCUSDT`;
   const orderUrl = `https://${host}/api/v3/order`;
-  const proxyReadUrl = `${ORIGIN}/proxy/http?url=${encodeURIComponent(readUrl)}`;
   const calls: string[] = [];
-  let proxyShouldFail = false;
   try {
     await withProxy(
       (input) => {
         const u = urlOf(input);
         calls.push(u);
         if (u.includes('/proxy/http')) {
-          if (proxyShouldFail) return Promise.reject(new TypeError('proxy down'));
           return delayedResponse(100, '{"via":"proxy"}');
         }
         return delayedResponse(400, '{"via":"direct"}');
@@ -626,7 +626,7 @@ test('REST uses proxy first only after 3+ samples show proxy is clearly faster, 
         }
         reached(host);
 
-        // Fewer than 3 direct samples: must still try direct first (requests 1, 2, 3).
+        // Collect 3 direct samples (each ~400 ms).
         for (let i = 0; i < 3; i++) {
           const before = calls.length;
           const p = fetch(readUrl);
@@ -636,19 +636,23 @@ test('REST uses proxy first only after 3+ samples show proxy is clearly faster, 
         }
 
         const stats = httpLatencyFor(host);
-        assert(stats && stats.directSamples === 3 && stats.serverSamples === 3);
-        assert(stats.direct !== undefined && stats.server !== undefined);
-        assertEquals(isClearlyFaster(stats.server, stats.direct), true);
+        if (!stats || stats.direct === undefined || stats.server === undefined) {
+          throw new Error('expected direct and server latency stats');
+        }
+        assertEquals(stats.directSamples, 3);
+        assertEquals(stats.serverSamples, 3);
+        assert(stats.server < stats.direct, 'server measured faster for display');
 
-        // Now both routes have 3+ samples and proxy (100 ms) is clearly faster than direct (400 ms).
-        const beforeProxyFirst = calls.length;
-        const fastReq = fetch(readUrl);
-        await time.tickAsync(100);
-        const fastRes = await fastReq;
-        assertEquals(fastRes.status, 200);
-        assertEquals(calls.slice(beforeProxyFirst), [proxyReadUrl], 'replayable GET now uses proxy first');
+        // Direct still works: a faster server MUST NEVER replace a working direct route.
+        const beforeNext = calls.length;
+        const nextReq = fetch(readUrl);
+        await time.tickAsync(400);
+        const nextRes = await nextReq;
+        assertEquals(nextRes.status, 200);
+        assertEquals(calls.slice(beforeNext), [readUrl], 'replayable GET stays direct even when server is faster');
+        assertEquals(lastHttpRoute(host), 'direct');
 
-        // Non-replayable POST (order) on the same host MUST still go direct once and NEVER hit /proxy/http.
+        // Non-replayable POST (order) and Authorization requests also go direct once and never hit /proxy/http.
         const beforeOrder = calls.length;
         const orderReq = fetch(orderUrl, {
           method: 'POST',
@@ -657,33 +661,13 @@ test('REST uses proxy first only after 3+ samples show proxy is clearly faster, 
         });
         await time.tickAsync(400);
         await orderReq;
-        assertEquals(calls.slice(beforeOrder), [orderUrl], 'non-replayable POST is unaffected by latency routing');
+        assertEquals(calls.slice(beforeOrder), [orderUrl]);
 
-        // Authenticated GET on the same host MUST still go direct once and NEVER hit /proxy/http.
         const beforeAuth = calls.length;
         const authReq = fetch(readUrl, { headers: { Authorization: 'Bearer secret' } });
         await time.tickAsync(400);
         await authReq;
-        assertEquals(calls.slice(beforeAuth), [readUrl], 'Authorization request is unaffected by latency routing');
-
-        // Proxy failure on a proxy-first replayable request falls back to direct once.
-        proxyShouldFail = true;
-        const beforeFallback = calls.length;
-        const fbReq = fetch(readUrl);
-        await time.tickAsync(400);
-        const fbRes = await fbReq;
-        assertEquals(fbRes.status, 200);
-        assertEquals(calls.slice(beforeFallback), [proxyReadUrl, readUrl], 'proxy failure falls back to direct once');
-        proxyShouldFail = false;
-
-        // After 5 min, one replayable request re-measures direct once; the next stays on proxy.
-        await time.tickAsync(5 * 60_000);
-        const beforeRemeasure = calls.length;
-        const r1 = fetch(readUrl);
-        const r2 = fetch(readUrl);
-        await time.tickAsync(400);
-        await Promise.all([r1, r2]);
-        assertEquals(calls.slice(beforeRemeasure), [readUrl, proxyReadUrl], 'one direct re-measure attempt every 5 min');
+        assertEquals(calls.slice(beforeAuth), [readUrl]);
       },
     );
   } finally {
@@ -692,10 +676,11 @@ test('REST uses proxy first only after 3+ samples show proxy is clearly faster, 
   }
 });
 
-test('REST stays direct-first when proxy is not clearly faster even with 3+ samples of both routes', async () => {
+test('a stored hint races proxy at 1.5 s while keeping direct alive up to 3.5 s, so a 2 s direct answer wins and clears the hint', async () => {
   const time = new FakeTime();
   const host = 'api.okx.com';
   const readUrl = `https://${host}/api/v5/market/candles`;
+  const proxyReadUrl = `${ORIGIN}/proxy/http?url=${encodeURIComponent(readUrl)}`;
   const calls: string[] = [];
   try {
     await withProxy(
@@ -703,31 +688,27 @@ test('REST stays direct-first when proxy is not clearly faster even with 3+ samp
         const u = urlOf(input);
         calls.push(u);
         if (u.includes('/proxy/http')) {
-          return delayedResponse(370, '{"via":"proxy"}');
+          return delayedResponse(900, '{"via":"proxy"}');
         }
-        return delayedResponse(400, '{"via":"direct"}');
+        return delayedResponse(2_000, '{"via":"direct"}');
       },
       async () => {
-        block(host);
-        for (let i = 0; i < 3; i++) {
-          const p = fetch(readUrl);
-          await time.tickAsync(370);
-          await p;
-        }
-        reached(host);
+        restore([[host, Date.now()]]);
+        assertEquals(isHinted(host), true);
 
-        for (let i = 0; i < 3; i++) {
-          const p = fetch(readUrl);
-          await time.tickAsync(400);
-          await p;
-        }
+        const req = fetch(readUrl);
+        await time.tickAsync(1_400);
+        assertEquals(calls, [readUrl], 'direct runs alone before 1.5 s');
 
-        // 370 ms is not clearly faster than 400 ms (neither <= 320 ms nor +50 <= 400 ms).
-        const before = calls.length;
-        const p = fetch(readUrl);
-        await time.tickAsync(400);
-        await p;
-        assertEquals(calls.slice(before), [readUrl], 'stays direct-first when proxy is within hysteresis band');
+        await time.tickAsync(200);
+        assertEquals(calls, [readUrl, proxyReadUrl], 'proxy joins the race at 1.5 s while direct keeps running');
+
+        await time.tickAsync(500);
+        const res = await req;
+        assertEquals(await res.text(), '{"via":"direct"}', '2 s direct answer wins instead of being aborted at 1.5 s');
+        assertEquals(isHinted(host), false, 'winning direct answer clears the stored hint');
+        assertEquals(isBlocked(host), false, 'host is not blocked');
+        assertEquals(lastHttpRoute(host), 'direct');
       },
     );
   } finally {
@@ -736,12 +717,11 @@ test('REST stays direct-first when proxy is not clearly faster even with 3+ samp
   }
 });
 
-test('a non-replayable request on a trial host goes through the proxy once, while replayable requests run the trial', async () => {
+test('signed / non-replayable POST never goes through /proxy/http even when the host is blocked or on HTTP trial', async () => {
   const time = new FakeTime();
   const host = 'api.hyperliquid.xyz';
   const orderUrl = `https://${host}/exchange`;
   const infoUrl = `https://${host}/info`;
-  const expectedOrderProxy = `${ORIGIN}/proxy/http?url=${encodeURIComponent(orderUrl)}`;
   const calls: string[] = [];
   try {
     await withProxy(
@@ -758,23 +738,25 @@ test('a non-replayable request on a trial host goes through the proxy once, whil
       },
       async () => {
         block(host);
-        // Trigger the 60 s HTTP re-probe so `host` enters HTTP trial state.
-        await time.tickAsync(60_000);
-        assert(calls.includes(`https://${host}/`), 'HTTP probe ran and put host on trial');
-        assertEquals(isBlocked(host), true, 'host stays blocked in reach.ts during HTTP trial');
 
-        // Non-replayable POST /exchange MUST go through the proxy once (never direct while on trial).
-        const beforeOrder = calls.length;
-        const orderRes = await fetch(orderUrl, {
+        // Even while blocked, a signed POST /exchange goes direct once and never hits /proxy/http.
+        const beforeBlockedOrder = calls.length;
+        const blockedOrderRes = await fetch(orderUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: { type: 'order' } }),
         });
-        assertEquals(orderRes.status, 200);
-        assertEquals(calls.slice(beforeOrder), [expectedOrderProxy], 'non-replayable POST on trial host goes through proxy once');
-        assertEquals(isBlocked(host), true, 'non-replayable proxy request does not clear trial');
+        assertEquals(blockedOrderRes.status, 200);
+        assertEquals(calls.slice(beforeBlockedOrder), [orderUrl]);
+        assert(calls.slice(beforeBlockedOrder).every((u) => !u.includes('/proxy/http')));
 
-        // Replayable POST /info still runs the trial directly and unblocks on success.
+        // Re-block and trigger the 60 s HTTP re-probe so `host` enters HTTP trial state.
+        block(host);
+        await time.tickAsync(60_000);
+        assert(calls.includes(`https://${host}/`), 'HTTP probe ran and put host on trial');
+        assertEquals(isBlocked(host), true, 'host stays blocked in reach.ts during HTTP trial');
+
+        // Replayable POST /info runs the trial directly and unblocks on success.
         const beforeInfo = calls.length;
         const infoRes = await fetch(infoUrl, {
           method: 'POST',
@@ -799,6 +781,14 @@ test('failed HTTP trials back off probe interval 60 s -> 120 s -> 300 s cap and 
   const probeUrl = `https://${host}/`;
   let realDirectSucceeds = false;
   let probeCount = 0;
+  // A block lasts two minutes, less than the longer back-offs: the host is kept
+  // failing through them, as real requests that keep failing would.
+  const failingFor = async (ms: number) => {
+    for (let left = ms; left > 0; left -= 60_000) {
+      block(host);
+      await time.tickAsync(60_000);
+    }
+  };
   try {
     await withProxy(
       (input, init) => {
@@ -824,33 +814,29 @@ test('failed HTTP trials back off probe interval 60 s -> 120 s -> 300 s cap and 
         await fetch(target); // trial 1 fails -> re-blocked, backoff 120 s
 
         // 60 s later: still inside 120 s backoff -> no probe.
-        await time.tickAsync(60_000);
+        await failingFor(60_000);
         assertEquals(probeCount, 1, 'no probe at +60 s during 120 s backoff');
 
         // 120 s after failure: probe 2 runs -> trial 2 fails -> back off to 300 s cap.
-        await time.tickAsync(60_000);
+        await failingFor(60_000);
         assertEquals(probeCount, 2, 'second probe runs after 120 s backoff');
         await fetch(target); // trial 2 fails -> re-blocked, backoff 300 s
 
-        // Through +240 s after trial 2 failure: no probe (refresh block mid-window so reach.ts 5-min TTL stays active).
-        await time.tickAsync(180_000);
-        block(host);
-        await time.tickAsync(60_000);
+        // Through +240 s after trial 2 failure: no probe.
+        await failingFor(240_000);
         assertEquals(probeCount, 2, 'no probe before 300 s backoff elapses');
 
         // At +300 s: probe 3 runs -> trial 3 fails -> stays capped at 300 s.
-        await time.tickAsync(60_000);
+        await failingFor(60_000);
         assertEquals(probeCount, 3, 'third probe runs after 300 s backoff');
         await fetch(target); // trial 3 fails -> still capped at 300 s
 
-        await time.tickAsync(180_000);
-        block(host);
-        await time.tickAsync(60_000);
+        await failingFor(240_000);
         assertEquals(probeCount, 3, 'cap stays at 300 s after 3rd failed trial');
 
         // At +300 s: probe 4 runs -> real direct request succeeds -> unblocks and resets backoff!
         realDirectSucceeds = true;
-        await time.tickAsync(60_000);
+        await failingFor(60_000);
         assertEquals(probeCount, 4, 'fourth probe runs at 300 s cap');
         const okRes = await fetch(target);
         assertEquals(okRes.status, 200);

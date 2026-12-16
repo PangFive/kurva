@@ -5,8 +5,8 @@
  * nothing here touches the DOM.
  */
 import type { Venue } from '../lib/markets';
-import { clearHostBlock, openDirectWs, resolveWsRoute } from '../lib/net-proxy';
-import { block, isBlocked as known, isHinted as hinted, onWake, reached } from './reach';
+import { clearHttpHostBlock, clearWsHostBlock, openDirectFetch, openDirectWs, resolveWsRoute } from '../lib/net-proxy';
+import { block, isBlocked as known, isHinted as hinted, onWake, reached, wsKey } from './reach';
 
 export type SocketState = 'connecting' | 'live' | 'stalled' | 'retrying';
 
@@ -43,6 +43,8 @@ export interface TradeMsg {
   time: number;
   price: number;
   qty: number;
+  /** Whether the taker bought, where the exchange's stream says. */
+  buy?: boolean;
   lastTradeId: number;
 }
 
@@ -101,7 +103,8 @@ export interface Protocol {
   urls: readonly string[];
   /** The topic for a spec, or '' when this exchange does not stream it. */
   topic(spec: StreamSpec, venue: Venue): string;
-  frames(op: 'subscribe' | 'unsubscribe', topics: string[]): unknown[];
+  /** `on` is the socket the frames go to, for a protocol that keeps track of what each was asked for. */
+  frames(op: 'subscribe' | 'unsubscribe', topics: string[], on?: object): unknown[];
   read(msg: Json, emit: (topic: string, msg: StreamMsg) => void): void;
   /** A refused frame: the topic the exchange named, and the batch it came in. */
   refused?(msg: Json): { bad: string; batch: string[] } | null;
@@ -115,8 +118,8 @@ export interface Protocol {
   reply?(msg: Json): unknown;
   /** Text from a binary frame. */
   inflate?(data: Blob): Promise<string>;
-  /** A stand-in for the socket, for an exchange read by asking over and over. */
-  socket?(url: string): WebSocket;
+  /** A stand-in for the socket, for an exchange read by asking over and over (`fetchFn` is unwrapped on direct trials). */
+  socket?(url: string, fetchFn?: typeof fetch): WebSocket;
 }
 
 export const num = (v: unknown): number => (typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : Number.NaN);
@@ -160,7 +163,7 @@ function binance(urls: string[]): Protocol {
           closed: k.x === true,
         });
       } else if (m.e === 'aggTrade') {
-        emit(`${s}@aggTrade`, { kind: 'trade', time: num(m.T), price: num(m.p), qty: num(m.q), lastTradeId: typeof m.l === 'number' ? m.l : -1 });
+        emit(`${s}@aggTrade`, { kind: 'trade', time: num(m.T), price: num(m.p), qty: num(m.q), ...(typeof m.m === 'boolean' ? { buy: !m.m } : {}), lastTradeId: typeof m.l === 'number' ? m.l : -1 });
       } else if (m.e === 'forceOrder' && m.o && typeof m.o === 'object') {
         const o = m.o as Json;
         // `p` is the order's limit price, set through the book so the position
@@ -268,13 +271,14 @@ export function socketOf(venue: Venue, spec: StreamSpec): string {
  * and their timeouts again before it reaches the relay, and a phone on a
  * carrier that blocks them never seems to finish reconnecting.
  */
-export const isBlocked = (url: string, now = Date.now()): boolean => known(url, now) || known(hostOf(url), now);
+export const isBlocked = (url: string, now = Date.now()): boolean => known(url, now) || known(wsKey(hostOf(url)), now);
 
 /**
  * Left dead by an earlier page, not by this one: the address is still tried
  * first, but only waited on for a moment before the relay runs beside it.
  */
-export const isHinted = (url: string, now = Date.now()): boolean => hinted(url, now) || hinted(hostOf(url), now);
+export const isHinted = (url: string, now = Date.now()): boolean =>
+  hinted(url, now) || hinted(wsKey(hostOf(url)), now) || hinted(hostOf(url), now);
 
 function hostOf(url: string): string {
   try {
@@ -293,6 +297,10 @@ export function nextUrl(urls: readonly string[], index: number, dead: (url: stri
 
 /** Whether a stream arrives through the Muara server rather than the exchange. */
 export const isRelayed = (url: string): boolean => url.includes('/api/relay/ws');
+
+/** Whether a socket or stand-in poller's effective URL was routed via the local proxy or server relay. */
+const isProxiedSocketUrl = (url: string | undefined): boolean =>
+  Boolean(url && (url.includes('/proxy/ws') || url.includes('/proxy/http') || url.includes('/api/relay/')));
 
 /**
  * Which route a socket belongs on. The exchange itself, whenever it answers:
@@ -380,6 +388,7 @@ function isErrorFrame(m: Json): boolean {
 export class Connection {
   private ws: WebSocket | null = null;
   private current: SocketState = 'connecting';
+  private lastRelayed = false;
   private readonly topics = new Map<string, Set<StreamListener>>();
   /**
    * Topics that push only when something happens — liquidations. A socket that
@@ -387,11 +396,14 @@ export class Connection {
    * all, a subscribe answer or a pong, proves the exchange is there.
    */
   private readonly quiet = new Set<string>();
+  /** Liquidation topics: only a liquidation-only socket may promote back to direct on a subscribe ack. */
+  private readonly liquidations = new Set<string>();
   /** Topics the exchange has refused; re-sending them would refuse the frame again. */
   private readonly dead = new Set<string>();
   private readonly pending = { subscribe: new Set<string>(), unsubscribe: new Set<string>() };
   private flushQueued = false;
   private urlIndex = 0;
+  private directProbeCursor = 0;
   /** The address this attempt is on, for what it says about the network. */
   private url = '';
   private attempt = 0;
@@ -418,6 +430,8 @@ export class Connection {
   private readonly inflateChains = new WeakMap<WebSocket, Promise<void>>();
   private probeGen = 0;
   private switchWs: WebSocket | null = null;
+  private switchSubscribed: Set<string> | null = null;
+  private switchFail: (() => void) | null = null;
   private switchTimer: Timer | undefined;
 
   constructor(private readonly proto: Protocol) {
@@ -428,13 +442,14 @@ export class Connection {
     return this.proto.topic(spec, venue);
   }
 
-  add(topic: string, listener: StreamListener, quiet = false): () => void {
+  add(topic: string, listener: StreamListener, quiet = false, liquidation = false): () => void {
     clearTimeout(this.lingerTimer);
     let set = this.topics.get(topic);
     if (!set) {
       set = new Set();
       this.topics.set(topic, set);
       if (quiet) this.quiet.add(topic);
+      if (liquidation) this.liquidations.add(topic);
       this.queue('subscribe', topic);
     }
     set.add(listener);
@@ -449,6 +464,7 @@ export class Connection {
     if (!set || !set.delete(listener) || set.size > 0) return;
     this.topics.delete(topic);
     this.quiet.delete(topic);
+    this.liquidations.delete(topic);
     this.queue('unsubscribe', topic);
     if (this.topics.size === 0) {
       this.stopProbe();
@@ -465,6 +481,7 @@ export class Connection {
     this.flushQueued = true;
     queueMicrotask(() => {
       this.flushQueued = false;
+      this.syncSwitchTopics();
       const ws = this.ws;
       // Not open yet: onopen subscribes everything wanted at that moment.
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
@@ -476,10 +493,25 @@ export class Connection {
     });
   }
 
+  private syncSwitchTopics(): void {
+    const sw = this.switchWs;
+    const sub = this.switchSubscribed;
+    if (!sw || sw.readyState !== WebSocket.OPEN || !sub) return;
+    const toUnsub = [...sub].filter((t) => !this.topics.has(t));
+    for (const t of toUnsub) sub.delete(t);
+    const toSub = [...this.topics.keys()].filter((t) => !sub.has(t));
+    for (const t of toSub) sub.add(t);
+    if (toUnsub.length > 0) this.sendFrames(sw, 'unsubscribe', toUnsub);
+    if (toSub.length > 0) this.sendFrames(sw, 'subscribe', toSub);
+    if ((!this.allQuiet() || this.allLiquidations()) && this.switchTimer === undefined && this.switchFail) {
+      this.switchTimer = setTimeout(this.switchFail, SWITCH_TIMEOUT_MS);
+    }
+  }
+
   private sendFrames(ws: WebSocket, op: 'subscribe' | 'unsubscribe', topics: string[]): void {
     const wanted = op === 'subscribe' ? topics.filter((t) => !this.dead.has(t)) : topics;
     if (wanted.length === 0) return;
-    for (const frame of this.proto.frames(op, wanted)) ws.send(JSON.stringify(frame));
+    for (const frame of this.proto.frames(op, wanted, ws)) ws.send(JSON.stringify(frame));
   }
 
   /**
@@ -497,17 +529,25 @@ export class Connection {
     return this.topics.size > 0 && (Boolean(this.proto.quiet) || this.quiet.size === this.topics.size);
   }
 
+  private allLiquidations(): boolean {
+    return this.topics.size > 0 && this.liquidations.size === this.topics.size;
+  }
+
   private hear(): void {
     this.heard = true;
     this.attempt = 0;
     clearTimeout(this.raceTimer);
     this.raceTimer = undefined;
     // It answers after all, whatever it did before — unless routed through the local proxy.
-    if (!this.ws?.url?.includes('/proxy/ws')) {
+    if (!isProxiedSocketUrl(this.ws?.url)) {
       reached(this.url);
       const host = hostOf(this.url);
-      reached(host);
-      if (!isRelayed(this.url)) clearHostBlock(host);
+      reached(wsKey(host));
+      if (hinted(host)) reached(host);
+      if (!isRelayed(this.url)) {
+        clearWsHostBlock(host);
+        if (/^https?:\/\//i.test(this.url)) clearHttpHostBlock(host);
+      }
     }
     // The exchange answered first: the relay that ran beside it has nothing left to do.
     if (this.racing) {
@@ -515,6 +555,7 @@ export class Connection {
       this.discardSwitch();
     }
     this.setState('live', true);
+    if (this.relayed()) this.scheduleProbe();
   }
 
   /**
@@ -543,6 +584,7 @@ export class Connection {
     }
     const since = Date.now();
     this.beat(ws);
+    if (this.switchWs?.readyState === WebSocket.OPEN) this.beat(this.switchWs);
     clearTimeout(this.wakeTimer);
     this.wakeTimer = setTimeout(() => {
       if (this.ws !== ws || this.lastHeard >= since) return;
@@ -558,7 +600,7 @@ export class Connection {
   }
 
   private relayed(): boolean {
-    return isRelayed(this.url) || Boolean(this.ws?.url?.includes('/proxy/ws'));
+    return isRelayed(this.url) || isProxiedSocketUrl(this.ws?.url);
   }
 
   private latencySnapshot(): StreamLatency | undefined {
@@ -580,9 +622,10 @@ export class Connection {
   }
 
   private setState(state: SocketState, always = false): void {
-    if (state === this.current && !always) return;
-    this.current = state;
     const relayed = this.relayed();
+    if (state === this.current && relayed === this.lastRelayed && !always) return;
+    this.current = state;
+    this.lastRelayed = relayed;
     const latency = this.latencySnapshot();
     for (const set of this.topics.values()) for (const listener of set) listener.state(state, relayed, latency);
   }
@@ -599,13 +642,13 @@ export class Connection {
     this.promotedAt = 0;
     this.promotedRoute = null;
     this.lastHeard = connectStartedAt;
-    const relayed = isRelayed(this.url) || proxied || Boolean(ws.url?.includes('/proxy/ws'));
+    const relayed = isRelayed(this.url) || proxied || isProxiedSocketUrl(ws.url);
     this.openTimer = setTimeout(() => {
       if (this.ws !== ws || ws.readyState !== WebSocket.CONNECTING) return;
       // Neither open nor refused: the network is swallowing this host, so
       // every path on it is stepped over, not only this one. Not this site's
       // own, though: the page came from it.
-      if (!relayed) block(hostOf(this.url));
+      if (!relayed) block(wsKey(hostOf(this.url)));
       ws.close();
     }, relayed ? RELAY_OPEN_MS : OPEN_MS);
     this.armRace(ws, relayed);
@@ -644,7 +687,7 @@ export class Connection {
       this.raceTimer = undefined;
       if (this.ws !== ws || this.heard || this.switchWs !== null || gen !== this.probeGen || this.topics.size === 0) return;
       const target = this.relayUrl();
-      if (target) this.openTrial(target.url, target.index, 'server', gen, false, true);
+      if (target) this.openTrial(target.url, target.index, 'server', gen, this.allLiquidations(), true);
     }, RACE_AFTER_MS);
   }
 
@@ -683,6 +726,7 @@ export class Connection {
     if (this.proto.heartbeat !== undefined) {
       this.beatTimer = setInterval(() => {
         if (this.ws === ws) this.beat(ws);
+        if (this.switchWs?.readyState === WebSocket.OPEN) this.beat(this.switchWs);
       }, HEARTBEAT_MS);
     }
   }
@@ -727,12 +771,21 @@ export class Connection {
     ws.onerror = () => ws.close();
   }
 
-  private directUrl(): { url: string; index: number } | null {
+  private directUrls(): Array<{ url: string; index: number }> {
+    const out: Array<{ url: string; index: number }> = [];
     for (let i = 0; i < this.proto.urls.length; i++) {
       const url = this.proto.urls[i]!;
-      if (!isRelayed(url)) return { url, index: i };
+      if (!isRelayed(url)) out.push({ url, index: i });
     }
-    return null;
+    return out;
+  }
+
+  private nextDirectProbeUrl(): { url: string; index: number } | null {
+    const list = this.directUrls();
+    if (list.length === 0) return null;
+    const pick = list[this.directProbeCursor % list.length]!;
+    this.directProbeCursor = (this.directProbeCursor + 1) % list.length;
+    return pick;
   }
 
   private relayUrl(): { url: string; index: number } | null {
@@ -744,7 +797,7 @@ export class Connection {
   }
 
   private hasBothRoutes(): boolean {
-    return this.directUrl() !== null && this.relayUrl() !== null;
+    return this.directUrls().length > 0 && (this.relayed() || this.relayUrl() !== null);
   }
 
   /**
@@ -787,9 +840,9 @@ export class Connection {
     }
 
     if (this.relayed()) {
-      const target = this.directUrl();
+      const target = this.nextDirectProbeUrl();
       if (!target) return;
-      this.openTrial(target.url, target.index, 'direct', gen, this.allQuiet(), false);
+      this.openTrial(target.url, target.index, 'direct', gen, this.allLiquidations(), false);
       return;
     }
 
@@ -821,13 +874,13 @@ export class Connection {
     const trialStartedAt = Date.now();
     let next: WebSocket;
     try {
-      next = targetIsServer ? openDirectWs(targetUrl) : (this.proto.socket?.(targetUrl) ?? openDirectWs(targetUrl));
+      next = targetIsServer ? openDirectWs(targetUrl) : (this.proto.socket?.(targetUrl, openDirectFetch) ?? openDirectWs(targetUrl));
     } catch {
       this.noteTrialFailure(trialRoute);
       this.scheduleProbe();
       return;
     }
-    if (!targetIsServer && next.url?.includes('/proxy/ws')) {
+    if (!targetIsServer && isProxiedSocketUrl(next.url)) {
       try {
         next.close();
       } catch {
@@ -841,6 +894,7 @@ export class Connection {
     this.switchWs = next;
     this.racing = rescue;
     const subscribed = new Set<string>();
+    this.switchSubscribed = subscribed;
     const failSwitch = (): void => {
       if (this.switchWs !== next) return;
       this.racing = false;
@@ -849,6 +903,7 @@ export class Connection {
       this.noteTrialFailure(trialRoute);
       this.scheduleProbe();
     };
+    this.switchFail = failSwitch;
     const timeoutMs = targetIsServer ? SERVER_SWITCH_TIMEOUT_MS : SWITCH_TIMEOUT_MS;
     this.switchTimer = setTimeout(failSwitch, timeoutMs);
 
@@ -861,6 +916,10 @@ export class Connection {
         return;
       }
       if (gen !== this.probeGen || this.switchWs !== next || this.topics.size === 0) return;
+      if (!targetIsServer && isProxiedSocketUrl(next.url)) {
+        failSwitch();
+        return;
+      }
 
       // The exchange answered in time after all: the race is over, and it stays direct.
       if (rescue && this.heard) {
@@ -880,9 +939,9 @@ export class Connection {
       }
       const delivered = frame === 'error' ? null : frame;
 
-      // On a quiet connection any frame from the exchange other than an error proves it is back
-      // (never on open alone, never toward the server).
-      if (quietReturn && !targetIsServer && this.allQuiet()) {
+      // Only a liquidation-only socket may promote on a non-error subscribe ack or pong
+      // (other quiet sockets — DOM/tape, trade-built charts, quiet klines — wait for a real data frame).
+      if (quietReturn && (!targetIsServer || rescue) && this.allLiquidations()) {
         if (frame === 'error') return;
         this.promote(next, targetUrl, targetIndex, subscribed, true);
         if (delivered) {
@@ -917,9 +976,15 @@ export class Connection {
 
     next.onopen = () => {
       if (gen !== this.probeGen || this.switchWs !== next) return;
-      if (this.topics.size === 0 || (targetIsServer && this.allQuiet())) {
+      if (this.topics.size === 0 || (targetIsServer && !rescue && this.allQuiet())) {
         this.discardSwitch();
         return;
+      }
+      // Quiet non-liquidation direct trials (illiquid DOM/tape, trade-built charts, quiet klines)
+      // stay open once connected until they error/close or deliver a real data frame.
+      if (!targetIsServer && this.allQuiet() && !this.allLiquidations()) {
+        clearTimeout(this.switchTimer);
+        this.switchTimer = undefined;
       }
       for (const frame of this.proto.open ?? []) next.send(JSON.stringify(frame));
       const list = [...this.topics.keys()];
@@ -970,8 +1035,11 @@ export class Connection {
     subscribed: Set<string>,
     fromData: boolean,
   ): void {
+    const wasRelayed = this.relayed();
     // Clear switchWs before clearTimers so stopProbe does not close the promoted socket.
     this.switchWs = null;
+    this.switchSubscribed = null;
+    this.switchFail = null;
     this.clearTimers();
 
     const old = this.ws;
@@ -994,10 +1062,11 @@ export class Connection {
     this.heard = false;
     this.connectStartedAt = null;
     this.attempt = 0;
-    this.probeFails = 0;
+    const nowRelayed = this.relayed();
+    if (!wasRelayed || !nowRelayed) this.probeFails = 0;
     this.lastHeard = now;
     this.promotedAt = now;
-    this.promotedRoute = this.relayed() ? 'server' : 'direct';
+    this.promotedRoute = nowRelayed ? 'server' : 'direct';
 
     this.attachHandlers(next);
     this.startMaintenance(next);
@@ -1017,6 +1086,9 @@ export class Connection {
   }
 
   private discardSwitch(): void {
+    this.racing = false;
+    this.switchSubscribed = null;
+    this.switchFail = null;
     clearTimeout(this.switchTimer);
     this.switchTimer = undefined;
     const ws = this.switchWs;
@@ -1057,9 +1129,17 @@ export class Connection {
     }
     const answer = this.proto.reply?.(msg as Json);
     if (answer) ws.send(JSON.stringify(answer));
-    if (!this.heard && this.allQuiet()) {
+    if (!this.heard && this.allQuiet() && !isErrorFrame(msg as Json)) {
       this.connectStartedAt = null;
       this.hear();
+    } else if (this.heard && this.relayed() !== this.lastRelayed) {
+      if (!this.relayed()) {
+        this.stopProbe();
+        this.hear();
+      } else {
+        this.setState(this.current, true);
+        this.scheduleProbe();
+      }
     }
     this.proto.read(msg as Json, (topic, m) => {
       const set = this.topics.get(topic);
@@ -1109,6 +1189,7 @@ export class Connection {
     this.pending.unsubscribe.clear();
     this.attempt = 0;
     this.probeFails = 0;
+    this.directProbeCursor = 0;
     this.serverProbeBaseMs = SERVER_PROBE_MS;
     this.promotedAt = 0;
     this.promotedRoute = null;
@@ -1174,6 +1255,7 @@ export class StreamHub {
       listener.state('stalled', false);
       return () => {};
     }
-    return conn.add(topic, listener, spec.kind === 'liquidations' || (spec.kind === 'kline' && spec.quiet === true));
+    const isLiq = spec.kind === 'liquidations';
+    return conn.add(topic, listener, isLiq || (spec.kind === 'kline' && spec.quiet === true), isLiq);
   }
 }

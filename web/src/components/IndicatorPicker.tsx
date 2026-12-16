@@ -51,9 +51,9 @@ const S3_CATS: readonly { id: S3Cat; label: string }[] = [
   { id: 'technical', label: 'Technical' },
 ];
 const SOURCE_CATS: readonly { id: S3SourceCat; label: string; source: StudySource }[] = [
-  { id: 'src_coinglass', label: 'CoinGlass Legend', source: 'coinglass' },
-  { id: 'src_deepcharts', label: 'DeepCharts', source: 'deepcharts' },
-  { id: 'src_mmt', label: 'MMT', source: 'mmt' },
+  { id: 'src_coinglass', label: 'Aggregated data', source: 'coinglass' },
+  { id: 'src_deepcharts', label: 'Big trades', source: 'deepcharts' },
+  { id: 'src_mmt', label: 'Volume bubbles', source: 'mmt' },
   { id: 'src_gex', label: 'GEX', source: 'derivativesmonkey' },
   { id: 'src_muara', label: 'Muara Native', source: 'muara' },
 ];

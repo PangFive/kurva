@@ -17,6 +17,8 @@ pub struct LiveBar {
     pub low: f64,
     pub close: f64,
     pub volume: f64,
+    /// What market buyers took of the volume, where every part of it said its side.
+    pub taker_buy: Option<f64>,
     /// The exchange has marked the bar final. It is still not stored.
     pub closed: bool,
 }
@@ -29,6 +31,8 @@ pub struct Kline {
     pub low: f64,
     pub close: f64,
     pub volume: f64,
+    /// Market buyers' part of the volume, where the stream says it.
+    pub taker_buy: Option<f64>,
     /// Last trade id included, or -1. Bybit has no comparable id and passes
     /// `i64::MAX`, so its kline always wins.
     pub last_trade_id: i64,
@@ -57,14 +61,17 @@ impl LiveFeed {
         if !k.close.is_finite() {
             return false;
         }
-        let fresh = LiveBar { open_time: k.open_time, open: k.open, high: k.high, low: k.low, close: k.close, volume: k.volume, closed: k.closed };
+        let taker_buy = k.taker_buy.filter(|b| b.is_finite() && *b >= 0.0);
+        let fresh = LiveBar { open_time: k.open_time, open: k.open, high: k.high, low: k.low, close: k.close, volume: k.volume, taker_buy, closed: k.closed };
         match self.bar {
             // The final kline for a bar the tape has already left.
             Some(bar) if k.open_time < bar.open_time => return false,
             Some(bar) if k.open_time == bar.open_time && k.last_trade_id < self.last_trade_id => {
                 // A snapshot from before trades we already folded: it may widen the
                 // extremes and correct the open, never rewind close or volume.
-                self.bar = Some(LiveBar { high: fresh.high.max(bar.high), low: fresh.low.min(bar.low), close: bar.close, volume: fresh.volume.max(bar.volume), ..fresh });
+                // The buyers go with whichever volume is kept.
+                let taker_buy = if fresh.volume > bar.volume { fresh.taker_buy } else { bar.taker_buy };
+                self.bar = Some(LiveBar { high: fresh.high.max(bar.high), low: fresh.low.min(bar.low), close: bar.close, volume: fresh.volume.max(bar.volume), taker_buy, ..fresh });
             }
             _ => {
                 self.bar = Some(fresh);
@@ -74,13 +81,24 @@ impl LiveFeed {
         true
     }
 
+    /// A trade whose side is not known: the bar's buyers are no longer known either.
     pub fn apply_trade(&mut self, time: i64, price: f64, qty: f64, last_trade_id: i64) -> bool {
+        self.fold(time, price, qty, None, last_trade_id)
+    }
+
+    /// A trade whose taker bought (`buy`) or sold.
+    pub fn apply_trade_side(&mut self, time: i64, price: f64, qty: f64, buy: bool, last_trade_id: i64) -> bool {
+        self.fold(time, price, qty, Some(buy), last_trade_id)
+    }
+
+    fn fold(&mut self, time: i64, price: f64, qty: f64, buy: Option<bool>, last_trade_id: i64) -> bool {
         // Without a kline we do not know where the bar starts; an open invented
         // from the first tick seen would be fiction.
         let Some(bar) = self.bar else { return false };
         if !price.is_finite() {
             return false;
         }
+        let added = if qty.is_finite() { qty } else { 0.0 };
         let end = self.timeframe.end(bar.open_time);
         if time >= end {
             // Only one bar is rolled: past that the pair was silent for a whole
@@ -88,12 +106,14 @@ impl LiveFeed {
             if time >= self.timeframe.end(end) {
                 return false;
             }
-            self.bar = Some(LiveBar { open_time: end, open: price, high: price, low: price, close: price, volume: qty, closed: false });
+            let taker_buy = buy.map(|b| if b { added } else { 0.0 });
+            self.bar = Some(LiveBar { open_time: end, open: price, high: price, low: price, close: price, volume: added, taker_buy, closed: false });
         } else {
             if bar.closed {
                 return false;
             }
-            self.bar = Some(LiveBar { high: bar.high.max(price), low: bar.low.min(price), close: price, volume: bar.volume + if qty.is_finite() { qty } else { 0.0 }, ..bar });
+            let taker_buy = bar.taker_buy.zip(buy).map(|(had, b)| had + if b { added } else { 0.0 });
+            self.bar = Some(LiveBar { high: bar.high.max(price), low: bar.low.min(price), close: price, volume: bar.volume + added, taker_buy, ..bar });
         }
         self.last_trade_id = self.last_trade_id.max(last_trade_id);
         true
@@ -112,7 +132,7 @@ mod tests {
     }
 
     fn kline(open_time: i64, o: f64, h: f64, l: f64, c: f64, v: f64, last: i64, closed: bool) -> Kline {
-        Kline { open_time, open: o, high: h, low: l, close: c, volume: v, last_trade_id: last, closed }
+        Kline { open_time, open: o, high: h, low: l, close: c, volume: v, taker_buy: None, last_trade_id: last, closed }
     }
 
     #[test]
@@ -121,7 +141,7 @@ mod tests {
         feed.apply_kline(kline(t(), 100.0, 101.0, 99.0, 100.0, 5.0, 1000, false));
         feed.apply_trade(t() + 1_000, 102.0, 2.0, 1001);
         feed.apply_trade(t() + 2_000, 98.0, 3.0, 1002);
-        assert_eq!(feed.current(), Some(LiveBar { open_time: t(), open: 100.0, high: 102.0, low: 98.0, close: 98.0, volume: 10.0, closed: false }));
+        assert_eq!(feed.current(), Some(LiveBar { open_time: t(), open: 100.0, high: 102.0, low: 98.0, close: 98.0, volume: 10.0, taker_buy: None, closed: false }));
     }
 
     #[test]
@@ -150,7 +170,7 @@ mod tests {
         let mut feed = LiveFeed::new(ChartTimeframe::M15);
         feed.apply_kline(kline(t(), 100.0, 101.0, 99.0, 100.0, 5.0, 1000, false));
         feed.apply_trade(t() + M15 + 10, 107.0, 2.0, 1020);
-        assert_eq!(feed.current(), Some(LiveBar { open_time: t() + M15, open: 107.0, high: 107.0, low: 107.0, close: 107.0, volume: 2.0, closed: false }));
+        assert_eq!(feed.current(), Some(LiveBar { open_time: t() + M15, open: 107.0, high: 107.0, low: 107.0, close: 107.0, volume: 2.0, taker_buy: None, closed: false }));
         feed.apply_kline(kline(t(), 100.0, 101.0, 99.0, 100.0, 5.0, 1000, true));
         assert_eq!(feed.current().unwrap().open_time, t() + M15);
 
@@ -166,6 +186,31 @@ mod tests {
         feed.apply_kline(kline(t(), 100.0, 101.0, 99.0, 100.0, 5.0, 1000, true));
         feed.apply_trade(t() + 5_000, 500.0, 1.0, 999);
         assert_eq!(feed.current().unwrap().close, 100.0);
+    }
+
+    #[test]
+    fn the_bar_keeps_its_buyers_while_every_trade_says_its_side() {
+        let mut feed = LiveFeed::new(ChartTimeframe::M15);
+        feed.apply_kline(Kline { taker_buy: Some(3.0), ..kline(t(), 100.0, 101.0, 99.0, 100.0, 5.0, 1000, false) });
+        feed.apply_trade_side(t() + 1_000, 100.0, 2.0, false, 1001);
+        feed.apply_trade_side(t() + 2_000, 100.0, 1.0, true, 1002);
+        let bar = feed.current().unwrap();
+        assert_eq!((bar.volume, bar.taker_buy), (8.0, Some(4.0)));
+        feed.apply_trade(t() + 3_000, 100.0, 1.0, 1003);
+        assert_eq!(feed.current().unwrap().taker_buy, None, "an unsided trade leaves the split unknown");
+        feed.apply_trade_side(t() + M15 + 10, 100.0, 2.0, true, 1004);
+        assert_eq!(feed.current().unwrap().taker_buy, Some(2.0), "a bar rolled by a sided trade starts known");
+    }
+
+    #[test]
+    fn a_quantity_that_is_not_a_number_adds_nothing_even_as_the_bar_rolls() {
+        for bad in [f64::NAN, f64::INFINITY] {
+            let mut feed = LiveFeed::new(ChartTimeframe::M15);
+            feed.apply_kline(kline(t(), 100.0, 101.0, 99.0, 100.0, 5.0, 1000, false));
+            feed.apply_trade_side(t() + M15 + 10, 107.0, bad, true, 1001);
+            let bar = feed.current().unwrap();
+            assert_eq!((bar.open_time, bar.volume, bar.taker_buy), (t() + M15, 0.0, Some(0.0)), "qty {bad}");
+        }
     }
 
     #[test]

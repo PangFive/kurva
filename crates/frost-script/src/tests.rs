@@ -77,6 +77,8 @@ fn source(name: &str) -> &'static str {
         "volumedelta" => include_str!("../sources/volumedelta.frost"),
         "cvdaggregated" => include_str!("../sources/cvdaggregated.frost"),
         "obv" => include_str!("../sources/obv.frost"),
+        "emacross" => include_str!("../sources/emacross.frost"),
+        "smacross" => include_str!("../sources/smacross.frost"),
         _ => panic!("no source {name}"),
     }
 }
@@ -259,6 +261,55 @@ fn the_ribbon_ema_200_and_volume_are_the_charts_own() {
     let out = run_source("volume", &[], &c);
     same("volume", line(&out, "Volume"), &volume, true);
     assert!(out.plots[0].colors.as_ref().unwrap().iter().zip(&c).all(|(col, k)| (*col == 0x26a6_9a99) == (k.close >= k.open)), "green where it closed up");
+}
+
+#[test]
+fn ema_and_sma_cross_draw_the_averages_mark_their_crosses_and_tell_them() {
+    use muara_core::indicators::{cross_over, cross_under, ema, sma};
+    let c = candles();
+    let close: Series = c.iter().map(|k| Some(k.close)).collect();
+    for (name, (fast, slow), average, titles) in [("emacross", (9, 21), ema as fn(&[Option<f64>], usize) -> Series, ("Fast EMA", "Slow EMA")), ("smacross", (50, 200), sma, ("Fast SMA", "Slow SMA"))] {
+        let out = run_source(name, &[], &c);
+        let (f, s) = (average(&close, fast), average(&close, slow));
+        same(titles.0, line(&out, titles.0), &f, true);
+        same(titles.1, line(&out, titles.1), &s, true);
+        let at = |hits: &[Option<bool>]| hits.iter().enumerate().filter(|(_, h)| **h == Some(true)).map(|(i, _)| i).collect::<Vec<_>>();
+        let marked = |m: usize| out.marks[m].hits.iter().enumerate().filter(|(_, h)| **h).map(|(i, _)| i).collect::<Vec<_>>();
+        assert_eq!(marked(0), at(&cross_over(&f, &s)), "{name}: up where the fast one goes above");
+        assert_eq!(marked(1), at(&cross_under(&f, &s)), "{name}: down where it goes below");
+        assert!(!marked(0).is_empty() && !marked(1).is_empty(), "{name}: the test bars cross both ways");
+        // Both crosses are alerts, each with its own mark where it held.
+        assert_eq!(out.alerts.len(), 2, "{name}");
+        assert_eq!(out.marks[out.alerts[0].mark].hits, out.marks[0].hits, "{name}: the up alert holds where Up is marked");
+        assert_eq!(out.marks[out.alerts[1].mark].hits, out.marks[1].hits, "{name}: the down alert holds where Down is marked");
+        let lengths = run_source(name, &[5.0, 30.0], &c);
+        same("set lengths", line(&lengths, titles.0), &average(&close, 5), true);
+    }
+}
+
+/// Weighed at each close in turn over the closed bars alone, a cross is told
+/// once: on the close of the bar it happened on, and on no other.
+#[test]
+fn each_cross_is_told_once_at_the_close_of_its_own_bar() {
+    let c = candles();
+    let k = columns(&c[..600]);
+    // Short lengths, so both crosses fall inside these bars.
+    let lengths = [5.0, 20.0];
+    let upto = |n: usize| Bars { time: &k.time[..n], open: &k.open[..n], high: &k.high[..n], low: &k.low[..n], close: &k.close[..n], volume: &k.volume[..n], buy: &[], others: &[] };
+    for name in ["emacross", "smacross"] {
+        let whole = run_alerts(source(name), &lengths, &upto(600), 2, ALERT_STEPS).unwrap();
+        for (which, alert) in whole.alerts.iter().enumerate() {
+            let crossed: Vec<usize> = whole.marks[alert.mark].hits.iter().enumerate().filter(|(_, h)| **h).map(|(i, _)| i).collect();
+            let told: Vec<usize> = (0..600).filter(|&i| run_alerts(source(name), &lengths, &upto(i + 1), 2, ALERT_STEPS).unwrap().alerts[which].text.is_some()).collect();
+            assert_eq!(told, crossed, "{name} alert {which}");
+            assert!(!told.is_empty(), "{name} alert {which}: the test bars cross");
+            let first = run_alerts(source(name), &lengths, &upto(told[0] + 1), 2, ALERT_STEPS).unwrap();
+            assert!(first.alerts[which].text.as_deref().unwrap().contains(" crossed "), "{name}");
+            // The bar still forming is left out by giving the closed bars alone: nothing is told of it.
+            let before = run_alerts(source(name), &lengths, &upto(told[0]), 2, ALERT_STEPS).unwrap();
+            assert_eq!(before.alerts[which].text, None, "{name}: not before its bar closed");
+        }
+    }
 }
 
 #[test]
@@ -678,4 +729,40 @@ fn obv_adds_the_volume_of_a_bar_that_closes_up_and_takes_away_one_that_closes_do
     let step = line(&usd, "OBV")[up] - line(&usd, "OBV")[up - 1];
     assert!((step - c[up].volume * c[up].close).abs() < 1e-6 * step.abs(), "in dollars, each bar's volume at its close");
     assert_eq!(usd.title.as_deref(), Some("OBV · SMA 20 · USD"));
+}
+
+#[test]
+fn an_alert_draws_a_mark_where_it_holds_and_its_text_on_the_newest_bar() {
+    let src = "up = close > open\nalert(up and not up[1], \"Up at \" + str(close))\nalert(close < 0, \"Never\")";
+    let out = check(src).unwrap();
+    assert_eq!((out.marks.len(), out.marks[0].text.as_str(), out.marks[0].above), (2, "", true));
+    assert_eq!(out.alerts.iter().map(|a| a.mark).collect::<Vec<_>>(), [0, 1]);
+    let hits = &out.marks[0].hits;
+    assert!(hits.iter().any(|h| *h) && !out.marks[1].hits.iter().any(|h| *h));
+    assert_eq!(out.alerts[0].text.is_some(), hits[299], "told on the newest bar alone");
+    assert_eq!(out.alerts[1].text, None);
+    let d = describe(src).unwrap();
+    assert_eq!((d.alerts, d.marks.len()), (2, 2));
+
+    let every = check("alert(close > 0, str(bar))").unwrap();
+    assert_eq!(every.alerts[0].text.as_deref(), Some("299"));
+    fails("if close > open {\n  alert(true, \"x\")\n}", 2, "outside if");
+    fails("alert()", 1, "alert(condition");
+    let many = (0..=MAX_ALERTS).map(|i| format!("alert(close > {i}, \"A\")")).collect::<Vec<_>>().join("\n");
+    fails(&many, MAX_ALERTS as u32 + 1, "alerts at most");
+}
+
+#[test]
+fn an_alert_run_ends_at_its_own_step_limit_and_reads_its_market_alone() {
+    let c = candles();
+    let k = columns(&c[..300]);
+    let bars = Bars { time: &k.time, open: &k.open, high: &k.high, low: &k.low, close: &k.close, volume: &k.volume, buy: &[], others: &[] };
+    let heavy = "s = 0\nfor i = 0 to 999 {\n  s = s + i\n}\nalert(s > 0, \"x\")";
+    assert!(run(heavy, &[], &bars, 2).is_ok(), "the chart's limit is far above");
+    assert!(run_alerts(heavy, &[], &bars, 2, 100_000).unwrap_err().message.contains("too long"));
+    let endless = "s = 0\nwhile true {\n  s = s + 1\n}\nalert(s > 0)";
+    assert!(run_alerts(endless, &[], &bars, 2, ALERT_STEPS).is_err(), "a loop with no end stops with an error");
+    assert!(run_alerts("alert(close > 0)", &[], &bars, 2, ALERT_STEPS).is_ok());
+    assert!(run_alerts("plot(close, \"C\")", &[], &bars, 2, ALERT_STEPS).unwrap_err().message.contains("no alert"));
+    assert!(run_alerts("o = close(\"okx-spot\")\nalert(o > 0)", &[], &bars, 2, ALERT_STEPS).unwrap_err().message.contains("its own market"));
 }

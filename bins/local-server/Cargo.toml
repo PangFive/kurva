@@ -9,6 +9,7 @@ rust-version.workspace = true
 muara-core.workspace = true
 muara-codec = { path = "../../crates/codec" }
 muara-frost-script.workspace = true
+muara-rules-wasm = { path = "../../crates/rules-wasm" }
 muara-venues.workspace = true
 anyhow = "1.0.104"
 axum = { version = "0.8.9", features = ["ws"] }

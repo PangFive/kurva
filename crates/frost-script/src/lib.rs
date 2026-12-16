@@ -51,6 +51,10 @@ pub const MAX_CHOICES: usize = 16;
 pub const MAX_PLOTS: usize = 32;
 pub const MAX_FILLS: usize = 16;
 pub const MAX_MARKS: usize = 16;
+/// `alert(…)` calls in one script.
+pub const MAX_ALERTS: usize = 8;
+/// Steps a run for an alert may take: one at a close, over the bars it needs.
+pub const ALERT_STEPS: u64 = 5_000_000;
 pub const MAX_BACKGROUNDS: usize = 4;
 /// Variables, counting each use of a function's own.
 pub const MAX_VARS: usize = 1_000;
@@ -291,6 +295,16 @@ pub struct Table {
     pub cells: Vec<Cell>,
 }
 
+/// One `alert(…)` of the script: the mark it draws (in `Output::marks`, its
+/// hits the bars it held on), and its text where it held on the newest bar.
+/// The newest bar is the last one given: to be told at closes alone, give
+/// closed bars alone.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Alerted {
+    pub mark: usize,
+    pub text: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Output {
     pub own_pane: bool,
@@ -313,6 +327,8 @@ pub struct Output {
     pub overlay: Option<(f64, f64)>,
     /// Its name in the legend, where it gives one.
     pub title: Option<String>,
+    /// Its `alert(…)` calls, in order.
+    pub alerts: Vec<Alerted>,
 }
 
 /// What a script offers and draws, read without running it: for its settings and the editor.
@@ -326,6 +342,8 @@ pub struct Description {
     pub draws: bool,
     /// Whether it gives orders: `long(…)` or `short(…)`, and so can be backtested.
     pub strategy: bool,
+    /// How many `alert(…)` calls it makes: an alert may be set on it where any.
+    pub alerts: usize,
 }
 
 fn program(src: &str, inputs: &[f64]) -> Result<compile::Program, Error> {
@@ -344,6 +362,7 @@ pub fn describe(src: &str) -> Result<Description, Error> {
         marks: p.marks.iter().map(|m| m.text.clone()).collect(),
         draws: p.draws,
         strategy: p.orders.iter().any(|o| matches!(o, compile::Order::Long | compile::Order::Short)),
+        alerts: p.alerts.len(),
         inputs: p.inputs,
     })
 }
@@ -358,7 +377,30 @@ pub fn run(src: &str, inputs: &[f64], bars: &Bars, decimals: u8) -> Result<Outpu
     if n > MAX_BARS {
         return Err(Error::whole(format!("{MAX_BARS} bars at most")));
     }
-    run::run(&program(src, inputs)?, bars, decimals.min(12))
+    run::run(&program(src, inputs)?, bars, decimals.min(12), MAX_STEPS)
+}
+
+/// Run for its alerts, as one is weighed at a close: as `run`, ending with an
+/// error past `steps`, and refused for a script that reads other markets,
+/// which are not given here. `bars` are closed bars: the forming one, if given,
+/// is told of as if it had closed.
+pub fn run_alerts(src: &str, inputs: &[f64], bars: &Bars, decimals: u8, steps: u64) -> Result<Output, Error> {
+    let n = bars.len();
+    if [bars.time.len(), bars.open.len(), bars.high.len(), bars.low.len(), bars.volume.len()].iter().any(|l| *l != n) {
+        return Err(Error::whole("the bars' columns differ in length"));
+    }
+    if n > MAX_BARS {
+        return Err(Error::whole(format!("{MAX_BARS} bars at most")));
+    }
+    let p = program(src, inputs)?;
+    if p.alerts.is_empty() {
+        return Err(Error::whole("this script has no alert(condition, \"Text\")"));
+    }
+    let out = run::run(&p, bars, decimals.min(12), steps)?;
+    if !out.wanted.is_empty() {
+        return Err(Error::whole("an alert's script reads its own market alone"));
+    }
+    Ok(out)
 }
 
 /// Run as a strategy over `bars`: its orders filled as the settings say, a bar's order of high and
@@ -376,7 +418,7 @@ pub fn backtest<'a>(src: &str, inputs: &[f64], bars: &'a Bars<'a>, decimals: u8,
         return Err(Error::whole("a strategy enters with long(condition) or short(condition)"));
     }
     let broker = strategy::Broker::new(settings, inner, funding, run::interval_of(bars), n);
-    let (out, report) = run::run_with(&p, bars, decimals.min(12), Some(broker))?;
+    let (out, report) = run::run_with(&p, bars, decimals.min(12), Some(broker), MAX_STEPS)?;
     Ok((out, report.unwrap_or_default()))
 }
 

@@ -1,6 +1,7 @@
 /**
- * When a price alert fires, and how it is named — TradingView's conditions and
- * wording: `ETHFIUSDT.P Crossing 0.6223`.
+ * A price alert's conditions, how it is named — TradingView's conditions and
+ * wording: `ETHFIUSDT.P Crossing 0.6223` — and which way its level is reached.
+ * When it is due is the Rust engine's to say (./rules-engine).
  */
 import type { AlertCondition } from './api';
 import { formatPrice } from './format';
@@ -15,26 +16,6 @@ export const CONDITIONS: { value: AlertCondition; label: string }[] = [
 ];
 
 export const conditionLabel = (c: AlertCondition): string => CONDITIONS.find((x) => x.value === c)?.label ?? c;
-
-/**
- * Whether a move from `prev` to `cur` fires an alert at `level`. A cross needs
- * a price on each side, so the first price seen (`prev` null) only arms it;
- * reaching the level exactly counts, as TradingView counts it.
- */
-export function fires(condition: AlertCondition, level: number, prev: number | null, cur: number): boolean {
-  switch (condition) {
-    case 'greater':
-      return cur > level;
-    case 'less':
-      return cur < level;
-    case 'crossing_up':
-      return prev !== null && prev < level && cur >= level;
-    case 'crossing_down':
-      return prev !== null && prev > level && cur <= level;
-    case 'crossing':
-      return prev !== null && ((prev < level && cur >= level) || (prev > level && cur <= level));
-  }
-}
 
 /**
  * Which way the price came to the level: true it rose to it, false it fell,

@@ -13,6 +13,7 @@ pub mod color;
 pub mod drawings;
 pub mod footprint;
 pub mod fp_signals;
+mod frvp;
 pub mod geometry;
 pub mod gex;
 pub mod heatmap;

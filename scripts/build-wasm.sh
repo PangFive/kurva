@@ -10,6 +10,15 @@ if command -v wasm-opt >/dev/null 2>&1; then
   wasm-opt -Oz --converge --strip-target-features --strip-producers --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
     -o web/src/wasm/pkg/muara_wasm_bg.wasm web/src/wasm/pkg/muara_wasm_bg.wasm
 fi
+# Alert rules and price alerts, a module of their own loaded only when there is an alert. The crate is
+# an rlib (the server links it natively), so the cdylib is asked for here. Ahead of the renaming below,
+# which stops the script where it fails.
+cargo rustc -p muara-rules-wasm --lib --crate-type cdylib --target wasm32-unknown-unknown --profile wasm
+wasm-bindgen --target web --remove-producers-section --remove-name-section --out-dir web/src/wasm/rules --out-name rules target/wasm32-unknown-unknown/wasm/muara_rules_wasm.wasm
+if command -v wasm-opt >/dev/null 2>&1; then
+  wasm-opt -Oz --converge --strip-target-features --strip-producers --strip-debug --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
+    -o web/src/wasm/rules/rules_bg.wasm web/src/wasm/rules/rules_bg.wasm
+fi
 # wasm-bindgen names each import after a hash: some ninety names with sixteen random digits each,
 # in the glue and again in the wasm, which hardly compress. Numbered in the glue's order instead,
 # at the same length, both files are smaller and the same from one build to the next. Names not
@@ -93,7 +102,7 @@ if command -v go >/dev/null 2>&1; then
 else
   echo "skip lighter.wasm: go not found, keeping the existing web/src/wasm/lighter files" >&2
 fi
-for f in web/src/wasm/pkg/muara_wasm_bg.wasm web/src/wasm/pkg/muara_wasm.js web/src/wasm/frost-script/frost-script.wasm web/src/wasm/footprint/footprint.wasm web/src/wasm/trade/trade.wasm web/src/wasm/lighter/lighter.wasm; do
+for f in web/src/wasm/pkg/muara_wasm_bg.wasm web/src/wasm/pkg/muara_wasm.js web/src/wasm/rules/rules_bg.wasm web/src/wasm/rules/rules.js web/src/wasm/frost-script/frost-script.wasm web/src/wasm/footprint/footprint.wasm web/src/wasm/trade/trade.wasm web/src/wasm/lighter/lighter.wasm; do
   [ -f "$f" ] || continue
   printf '%-45s %8d bytes  %7d gzip\n' "$f" "$(wc -c <"$f")" "$(gzip -9c "$f" | wc -c)"
 done

@@ -1278,6 +1278,11 @@ table.venues tr.off td { color: var(--dim); }
 .al-form input, .al-form select { min-width: 0; padding: 3px 6px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); outline: none; }
 .al-form input:focus, .al-form select:focus { border-color: var(--primary); }
 .al-form-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.al-form label.al-check { display: flex; gap: 6px; }
+.al-form label.al-check input { flex: none; margin: 0; padding: 0; accent-color: var(--primary); }
+.al-form-hint { margin-top: -3px; color: var(--muted); }
+.al-tag { padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; }
+.al-rows { min-width: 0; overflow-wrap: anywhere; }
 
 .toasts { position: fixed; right: 12px; bottom: 34px; z-index: 80; display: flex; flex-direction: column; gap: 6px; width: min(340px, calc(100vw - 24px)); pointer-events: none; }
 .toast { display: flex; align-items: flex-start; gap: 8px; padding: 8px 6px 8px 10px; border: 1px solid var(--border); border-left: 3px solid var(--primary); background: var(--surface); box-shadow: 0 8px 28px #000c; font-size: .75rem; pointer-events: auto; animation: toast-in 0.18s ease-out; }

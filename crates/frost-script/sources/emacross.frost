@@ -1,0 +1,17 @@
+// EMA Cross
+// A fast and a slow exponential average of the close, and a mark where they
+// cross: Up where the fast one goes above the slow one, Down where it goes
+// below. Each cross is an alert(…) too, so the script can be an alert of its
+// own: Alerts, Script, then this script, on any timeframe or watchlist.
+input fast = 9 min 2 max 500 "Fast"
+input slow = 21 min 2 max 1000 "Slow"
+fastLine = ema(close, fast)
+slowLine = ema(close, slow)
+up = crossover(fastLine, slowLine)
+down = crossunder(fastLine, slowLine)
+plot(fastLine, "Fast EMA", blue)
+plot(slowLine, "Slow EMA", orange)
+mark(up, "Up", below, lime)
+mark(down, "Down", above, red)
+alert(up, "EMA " + str(fast) + " crossed above EMA " + str(slow) + " at " + str(close))
+alert(down, "EMA " + str(fast) + " crossed below EMA " + str(slow) + " at " + str(close))

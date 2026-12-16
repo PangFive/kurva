@@ -16,8 +16,15 @@
  * an earlier page left in storage is "old": it may shorten a direct attempt
  * (see `isHinted`) but it never sends one to the server without the attempt.
  */
-const BLOCKED_MS = 2 * 60_000;
+export const BLOCKED_MS = 2 * 60_000;
 const STORE = 'muara:unreachable';
+const REST_FAILURE_WINDOW_MS = 60_000;
+const REST_FAILURE_THRESHOLD = 2;
+
+/** Separate block keys so a failing REST endpoint never blocks the host's WebSocket (or vice versa). */
+export const restKey = (host: string): string => host;
+export const wsKey = (host: string): string =>
+  host.startsWith('ws:') || host.startsWith('wss://') || host.startsWith('ws://') ? host : `ws:${host}`;
 
 type Note =
   | { blocked: [string, number][]; old?: string[] }
@@ -29,6 +36,7 @@ type Note =
 const blocked = new Map<string, number>();
 /** Keys held from before this page: loaded from storage, or told as old by the page. */
 const stale = new Set<string>();
+const restFailures = new Map<string, { count: number; lastAt: number }>();
 const wakers = new Set<() => void>();
 const blockers = new Set<() => void>();
 
@@ -93,6 +101,7 @@ export function blockedKeys(now = Date.now()): string[] {
 
 /** Forgets every entry: the page came back into view, or the network changed. */
 export function clearAll(): void {
+  restFailures.clear();
   if (blocked.size === 0 && stale.size === 0) return;
   blocked.clear();
   stale.clear();
@@ -121,10 +130,35 @@ export function block(key: string): void {
 
 /** It answered after all, whatever it did before. */
 export function reached(key: string): void {
+  restFailures.delete(key);
   stale.delete(key);
   if (!blocked.delete(key)) return;
   save();
   tell({ reached: key });
+}
+
+/** Records a direct REST success for `host`, clearing its failure streak and REST block/hint. */
+export function noteRestSuccess(host: string): void {
+  const key = restKey(host);
+  restFailures.delete(key);
+  reached(key);
+}
+
+/**
+ * Records a direct REST failure for `host`; marks its REST key blocked only after
+ * two consecutive failures within 60 s, leaving WebSocket routing untouched.
+ */
+export function noteRestFailure(host: string, now = Date.now()): boolean {
+  const key = restKey(host);
+  const prev = restFailures.get(key);
+  const count = prev && now - prev.lastAt <= REST_FAILURE_WINDOW_MS ? prev.count + 1 : 1;
+  if (count >= REST_FAILURE_THRESHOLD) {
+    restFailures.delete(key);
+    block(key);
+    return true;
+  }
+  restFailures.set(key, { count, lastAt: now });
+  return false;
 }
 
 /** Called when the page comes back into view, or the network changes under it. */
@@ -188,5 +222,5 @@ if (page) {
   page.addEventListener('visibilitychange', () => {
     if (page.visibilityState === 'visible') wake();
   });
-  addEventListener('online', wake);
+  if (typeof addEventListener === 'function') addEventListener('online', wake);
 }

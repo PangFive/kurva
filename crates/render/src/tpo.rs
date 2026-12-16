@@ -11,7 +11,7 @@
 
 use muara_core::num::Within;
 use muara_core::format::format_turnover;
-use muara_core::indicators::profile::value_area;
+use muara_core::value_area::{poc_centered, value_area};
 use muara_core::indicators::tpo::{tpo_session, TpoOptions, TpoSession};
 use muara_core::time::{civil, london, new_york, weekday, DAY, HOUR, MINUTE};
 use muara_core::{Candle, ChartTimeframe};
@@ -654,10 +654,19 @@ struct Key {
     period: Period,
     bars: usize,
     first: i64,
-    last: Option<(i64, u64, u64)>,
+    last: Option<(i64, u64, u64, u64, u64)>,
     shape: Shape,
     edits: Edits,
-    flow: (usize, i64, i64, u64),
+    flow: (usize, u64),
+}
+
+/// Every row's price, bought and sold: a trade may land in a bar before the last, and volume may move
+/// between prices or sides with the total unchanged.
+fn flow_hash(flow: &[footprint::Bar]) -> u64 {
+    let mix = |h: u64, v: u64| (h.rotate_left(5) ^ v).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    flow.iter().fold(0, |h, b| {
+        b.levels.iter().fold(mix(mix(h, b.time as u64), b.levels.len() as u64), |h, &(price, buy, sell)| mix(mix(mix(h, price.to_bits()), buy.to_bits()), sell.to_bits()))
+    })
 }
 
 fn key(period: Period, bars: &[Candle], flow: &[footprint::Bar], settings: &Settings, edits: &Edits) -> Key {
@@ -665,10 +674,10 @@ fn key(period: Period, bars: &[Candle], flow: &[footprint::Bar], settings: &Sett
         period,
         bars: bars.len(),
         first: bars.first().map_or(0, |b| b.open_time),
-        last: bars.last().map(|b| (b.open_time, b.high.to_bits(), b.low.to_bits())),
+        last: bars.last().map(|b| (b.open_time, b.high.to_bits(), b.low.to_bits(), b.close.to_bits(), b.volume.to_bits())),
         shape: settings.shape(),
         edits: edits.clone(),
-        flow: (flow.len(), flow.first().map_or(0, |b| b.time), flow.last().map_or(0, |b| b.time), flow.last().map_or(0, |b| b.levels.iter().map(|l| l.1 + l.2).sum::<f64>().to_bits())),
+        flow: (flow.len(), flow_hash(flow)),
     }
 }
 
@@ -831,7 +840,7 @@ pub fn build(bars: &[Candle], period: Period, tick: f64, flow: &[footprint::Bar]
         for (i, row) in session.rows.iter().enumerate() {
             contiguous[(row.index - bottom) as usize] = flow.as_ref().map_or(volume[i], |f| f[i].0 + f[i].1);
         }
-        let busiest = contiguous.iter().enumerate().fold(0, |best, (i, v)| if *v > contiguous[best] { i } else { best });
+        let busiest = poc_centered(&contiguous);
         let (va_lo, va_hi) = value_area(&contiguous, busiest, settings.vp_va_pct / 100.0);
         let price_of = |offset: f64| grid_low + (bottom as f64 + offset) * row_size;
         let (vp_poc, vp_vah, vp_val) = (price_of(busiest as f64 + 0.5), price_of(va_hi as f64 + 1.0), price_of(va_lo as f64));
@@ -1307,6 +1316,32 @@ mod tests {
 
     fn bar(i: i64, low: f64, high: f64, volume: f64) -> Candle {
         Candle { open_time: i * HOUR, open: low, high, low, close: high, volume, quote_volume: None, taker_buy: None }
+    }
+
+    #[test]
+    fn a_new_close_or_volume_of_the_last_bar_or_a_trade_in_an_older_row_makes_the_profiles_stale() {
+        let settings = Settings::default();
+        let bars = [bar(0, 100.0, 110.0, 5.0), bar(1, 100.0, 110.0, 5.0)];
+        let row = |i: i64, buy: f64| footprint::Bar { time: bars[i as usize].open_time, levels: vec![(105.0, buy, 1.0)], ..Default::default() };
+        let flow = [row(0, 1.0), row(1, 1.0)];
+        let of = |bars: &[Candle], flow: &[footprint::Bar]| key(Period::Day, bars, flow, &settings, &Edits::default());
+        let was = of(&bars, &flow);
+        let mut close = bars;
+        close[1].close += 1.0;
+        let mut volume = bars;
+        volume[1].volume += 1.0;
+        assert_ne!(of(&close, &flow), was);
+        assert_ne!(of(&volume, &flow), was);
+        assert_ne!(of(&bars, &[row(0, 2.0), row(1, 1.0)]), was);
+        // The same total volume, at another price or on the other side.
+        let mut moved = [row(0, 1.0), row(1, 1.0)];
+        moved[0].levels[0].0 = 106.0;
+        assert_ne!(of(&bars, &moved), was);
+        let flipped = [row(0, 3.0), row(1, 1.0)];
+        let mut swapped = flipped.clone();
+        swapped[0].levels[0] = (105.0, 1.0, 3.0);
+        assert_ne!(of(&bars, &swapped), of(&bars, &flipped));
+        assert_eq!(of(&bars, &flow), was);
     }
 
     #[test]

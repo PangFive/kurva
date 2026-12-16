@@ -8,18 +8,20 @@
  * - Hosts that always reject browser CORS or require server-side Origin/Referer headers
  *   (`coinglass.com`, `derivativesmonkey.com`, etc.) go straight to `/proxy/http`.
  * - Direct first, always: read-only GET / HEAD / POST `.../info` requests try the exchange
- *   itself with a 3.5 s probe timeout (1.5 s when an earlier page left a hint that the host
- *   was unreachable) and fall back to `/proxy/http` once on timeout or network failure. The
- *   server is never preferred because it measures faster: latency is recorded for display only.
- * - Mutating / non-idempotent requests (e.g. signed POST `/exchange`, `sendTx`) pick their
- *   route once up front (proxy if blocked/always-proxy, else direct), use only the caller's
- *   AbortSignal, and are NEVER replayed.
- * - A host is marked blocked in shared `reach.ts` state only after 2 consecutive direct
- *   failures within 60 s; any direct success resets the count, and `online` / every
- *   `visibilitychange` to visible clears blocks set by this layer. A failed `no-cors` probe
- *   never renews a block: only a real request that fails does.
+ *   itself with a 3.5 s probe timeout (when an earlier page left a hint that the host was
+ *   unreachable, the proxy races alongside at 1.5 s while direct keeps running up to 3.5 s so a
+ *   direct answer wins and clears the hint) and fall back to `/proxy/http` once on timeout or
+ *   network failure. The server is never preferred because it measures faster: latency is
+ *   recorded for display only.
+ * - Mutating / non-idempotent requests (e.g. signed POST `/exchange`, `sendTx`) always go direct
+ *   once using only the caller's AbortSignal, never go through `/proxy/http`, and are NEVER
+ *   replayed.
+ * - REST and WebSocket failures use separate block keys (`restKey` vs `wsKey`) in `reach.ts`,
+ *   marked blocked only after 2 consecutive direct failures within 60 s; any direct success
+ *   resets the count, and `online` / every `visibilitychange` to visible clears blocks. A failed
+ *   `no-cors` probe never renews a block: only a real request that fails does.
  */
-import { block, blockedKeys, isBlocked, isHinted, onBlock, reached } from '../engine/reach';
+import { block, blockedKeys, isBlocked, isHinted, onBlock, onWake, reached, restKey, wake, wsKey } from '../engine/reach';
 
 const PROXY_HOST_RE =
   /(?:^|\.)(?:binance\.com|binance\.vision|bybit\.com|okx\.com|bitget\.com|hyperliquid\.xyz|kraken\.com|elliot\.ai|deribit\.com|gateio\.ws|hbdm\.com|huobi\.pro|bitfinex\.com|asterdex\.com|coinbase\.com|bitstamp\.net|bingx\.com|blofin\.com|bitunix\.com|upbit\.com|bithumb\.com|kucoin\.com|crypto\.com|hashkey\.com|mexc\.com|orderly\.org|poloniex\.com|coinglass\.com|derivativesmonkey\.com)$/i;
@@ -61,8 +63,9 @@ interface HttpLatencyEntry {
   serverSamples: number;
 }
 
-const directFailures = new Map<string, { count: number; lastAt: number }>();
-const layerBlockedHosts = new Set<string>();
+const directHttpFailures = new Map<string, { count: number; lastAt: number }>();
+const directWsFailures = new Map<string, { count: number; lastAt: number }>();
+const layerBlockedKeys = new Set<string>();
 const httpTrialHosts = new Set<string>();
 const httpProbeBackoff = new Map<string, { fails: number; nextAt: number }>();
 const httpRoutes = new Map<string, HttpRoute>();
@@ -137,7 +140,7 @@ export function resolveWsRoute(rawUrl: string, originOverride?: string): { url: 
   try {
     if (/^wss?:\/\//i.test(rawUrl)) {
       const parsed = new URL(rawUrl);
-      if (shouldProxyHost(parsed.hostname) && isBlocked(parsed.host)) {
+      if (shouldProxyHost(parsed.hostname) && (isBlocked(wsKey(parsed.host)) || isBlocked(rawUrl))) {
         const wsBase = origin.replace(/^http/i, 'ws');
         return { url: `${wsBase}/proxy/ws?url=${encodeURIComponent(rawUrl)}`, proxied: true };
       }
@@ -150,25 +153,43 @@ export function resolveWsRoute(rawUrl: string, originOverride?: string): { url: 
 
 /** Clears every host block set by this layer (via reach.ts `reached`) and resets failure counts. */
 export function clearLayerBlocks(): void {
-  directFailures.clear();
+  directHttpFailures.clear();
+  directWsFailures.clear();
   httpTrialHosts.clear();
   httpProbeBackoff.clear();
   httpLatency.clear();
-  for (const host of layerBlockedHosts) {
-    reached(host);
+  for (const key of layerBlockedKeys) {
+    reached(key);
   }
-  layerBlockedHosts.clear();
+  layerBlockedKeys.clear();
   syncHttpProbeTimer();
 }
 
-/** Clears this layer's failure count and block for a single host and marks it reached. */
-export function clearHostBlock(host: string): void {
-  directFailures.delete(host);
+/** Clears this layer's HTTP failure count and REST block/hint for a single host. */
+export function clearHttpHostBlock(host: string): void {
+  const key = restKey(host);
+  directHttpFailures.delete(host);
   httpTrialHosts.delete(host);
   httpProbeBackoff.delete(host);
-  layerBlockedHosts.delete(host);
-  reached(host);
+  layerBlockedKeys.delete(key);
+  reached(key);
   syncHttpProbeTimer();
+}
+
+/** Clears this layer's WebSocket failure count and WS block/hint for a single host. */
+export function clearWsHostBlock(host: string): void {
+  const key = wsKey(host);
+  const rawHost = host.startsWith('ws:') ? host.slice(3) : host;
+  directWsFailures.delete(rawHost);
+  layerBlockedKeys.delete(key);
+  reached(key);
+}
+
+/** Clears both REST and WebSocket failure counts and blocks for a single host. */
+export function clearHostBlock(host: string): void {
+  const rawHost = host.startsWith('ws:') ? host.slice(3) : host;
+  clearHttpHostBlock(rawHost);
+  clearWsHostBlock(rawHost);
 }
 
 /**
@@ -178,6 +199,15 @@ export function clearHostBlock(host: string): void {
 export function openDirectWs(url: string): WebSocket {
   const WS = rawWebSocket ?? globalThis.WebSocket;
   return new WS(url);
+}
+
+/**
+ * Performs an HTTP fetch directly using the unwrapped browser `fetch`,
+ * bypassing `/proxy/http` routing and wrapper-level direct-failure counting.
+ */
+export function openDirectFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const fetchFn = rawFetch ?? globalThis.fetch;
+  return fetchFn.call(globalThis, input, init);
 }
 
 /**
@@ -301,7 +331,7 @@ export async function probeDirectReach(origin: string, timeoutMs = HTTP_PROBE_TI
 }
 
 function hostnameOf(host: string): string | null {
-  if (!host || host.includes('://') || host.includes('/')) return null;
+  if (!host || host.startsWith('ws:') || host.includes('://') || host.includes('/')) return null;
   try {
     return new URL(`https://${host}`).hostname;
   } catch {
@@ -311,17 +341,18 @@ function hostnameOf(host: string): string | null {
 
 function blockedHttpHosts(now = Date.now()): string[] {
   const hosts = new Set<string>();
-  for (const host of layerBlockedHosts) {
-    if (!isBlocked(host, now)) {
-      layerBlockedHosts.delete(host);
+  for (const key of layerBlockedKeys) {
+    if (key.startsWith('ws:')) continue;
+    if (!isBlocked(key, now)) {
+      layerBlockedKeys.delete(key);
       continue;
     }
-    if (httpTrialHosts.has(host)) continue;
-    const hostname = hostnameOf(host);
-    if (hostname && !mustProxyHttp(hostname)) hosts.add(host);
+    if (httpTrialHosts.has(key)) continue;
+    const hostname = hostnameOf(key);
+    if (hostname && !mustProxyHttp(hostname)) hosts.add(key);
   }
   for (const key of blockedKeys(now)) {
-    if (httpTrialHosts.has(key)) continue;
+    if (key.startsWith('ws:') || httpTrialHosts.has(key)) continue;
     const hostname = hostnameOf(key);
     if (hostname && !mustProxyHttp(hostname)) hosts.add(key);
   }
@@ -330,13 +361,12 @@ function blockedHttpHosts(now = Date.now()): string[] {
 
 /**
  * Puts a blocked host on HTTP-only trial after a direct HTTP probe succeeds:
- * leaves `reach.ts` untouched (so same-host WS routing is not flipped) and
- * arms `directFailures` at `FAILURE_THRESHOLD - 1` so one real failure
- * re-blocks it at once. Cleared only when a real direct request succeeds.
+ * leaves `reach.ts` untouched and arms `directHttpFailures` at `FAILURE_THRESHOLD - 1`
+ * so one real failure re-blocks it at once. Cleared only when a real direct request succeeds.
  */
 function startHttpTrial(host: string, now = Date.now()): void {
   httpTrialHosts.add(host);
-  directFailures.set(host, { count: FAILURE_THRESHOLD - 1, lastAt: now });
+  directHttpFailures.set(host, { count: FAILURE_THRESHOLD - 1, lastAt: now });
 }
 
 function stopHttpProbeTimer(): void {
@@ -396,26 +426,29 @@ async function runHttpProbes(): Promise<void> {
 }
 
 onBlock(() => syncHttpProbeTimer());
+onWake(() => clearLayerBlocks());
 
-function recordDirectSuccess(host: string): void {
-  clearHostBlock(host);
+function recordDirectHttpSuccess(host: string): void {
+  clearHttpHostBlock(host);
 }
 
-function recordDirectFailure(host: string, now = Date.now()): boolean {
-  const onTrial = httpTrialHosts.delete(host);
+function recordDirectHttpFailure(host: string, now = Date.now()): boolean {
+  const key = restKey(host);
+  const wasBlocked = isBlocked(key, now);
+  const onTrial = httpTrialHosts.delete(host) && wasBlocked;
   if (onTrial) {
     const fails = (httpProbeBackoff.get(host)?.fails ?? 0) + 1;
     const delay = HTTP_PROBE_BACKOFF_MS[Math.min(fails, HTTP_PROBE_BACKOFF_MS.length - 1)]!;
     httpProbeBackoff.set(host, { fails, nextAt: now + delay });
   }
-  const prev = directFailures.get(host);
+  const prev = directHttpFailures.get(host);
   const count = onTrial
     ? Math.max((prev?.count ?? FAILURE_THRESHOLD - 1) + 1, FAILURE_THRESHOLD)
     : prev && now - prev.lastAt <= FAILURE_WINDOW_MS
       ? prev.count + 1
       : 1;
   if (count >= FAILURE_THRESHOLD) {
-    directFailures.delete(host);
+    directHttpFailures.delete(host);
     if (!onTrial) {
       const existing = httpProbeBackoff.get(host);
       if (existing) {
@@ -423,12 +456,30 @@ function recordDirectFailure(host: string, now = Date.now()): boolean {
         existing.nextAt = now + delay;
       }
     }
-    layerBlockedHosts.add(host);
-    block(host);
+    layerBlockedKeys.add(key);
+    block(key);
     syncHttpProbeTimer();
     return true;
   }
-  directFailures.set(host, { count, lastAt: now });
+  directHttpFailures.set(host, { count, lastAt: now });
+  return false;
+}
+
+function recordDirectWsSuccess(host: string): void {
+  clearWsHostBlock(host);
+}
+
+function recordDirectWsFailure(host: string, now = Date.now()): boolean {
+  const prev = directWsFailures.get(host);
+  const count = prev && now - prev.lastAt <= FAILURE_WINDOW_MS ? prev.count + 1 : 1;
+  if (count >= FAILURE_THRESHOLD) {
+    directWsFailures.delete(host);
+    const key = wsKey(host);
+    layerBlockedKeys.add(key);
+    block(key);
+    return true;
+  }
+  directWsFailures.set(host, { count, lastAt: now });
   return false;
 }
 
@@ -512,9 +563,14 @@ export function installNetProxy(originOverride?: string): (() => void) | null {
       const replayable = isReplayableRequest(method, url.pathname);
 
       const proxied = `${origin}/proxy/http?url=${encodeURIComponent(raw)}`;
-      const callProxy = (fallbackReq?: Request, proxyInit?: RequestInit, measure = replayable): Promise<Response> => {
+      const callProxy = (
+        fallbackReq?: Request,
+        proxyInit?: RequestInit,
+        measure = replayable,
+        markRoute = true,
+      ): Promise<Response> => {
         const startedAt = Date.now();
-        httpRoutes.set(host, 'server');
+        if (markRoute) httpRoutes.set(host, 'server');
         const effectiveInit = proxyInit ?? init;
         const req =
           typeof input === 'string' || input instanceof URL
@@ -527,66 +583,187 @@ export function installNetProxy(originOverride?: string): (() => void) | null {
         });
       };
 
-      // Skip doomed direct attempts for CORS-blocked / already-unreachable hosts.
-      // HTTP trials apply to replayable requests only; non-replayable requests keep
-      // the proxy while the host is blocked or on trial, sent once.
-      const blockedForRequest = replayable
-        ? isBlocked(host) && !httpTrialHosts.has(host)
-        : isBlocked(host) || httpTrialHosts.has(host);
-      if (mustProxyHttp(url.hostname) || blockedForRequest) {
-        return callProxy();
-      }
-
       // If caller already aborted, do not probe or fall back.
       if (callerSignal?.aborted) {
         return origFetch.call(this, input, init);
       }
 
-      // Non-GET/HEAD requests (except read-only POST .../info): send once direct, no 3.5 s timer, never replay.
+      // Non-GET/HEAD requests (except read-only POST .../info) — signed orders, mutations:
+      // send direct once with no 3.5 s timer, never route through `/proxy/http`, never replay.
       if (!replayable) {
         return origFetch.call(this, input, init).then(
           (res) => {
-            recordDirectSuccess(host);
+            recordDirectHttpSuccess(host);
             httpRoutes.set(host, 'direct');
             return res;
           },
           (err) => {
             if (!callerSignal?.aborted && err instanceof TypeError) {
-              recordDirectFailure(host);
+              recordDirectHttpFailure(host);
             }
             throw err;
           },
         );
       }
 
-      const fallbackReq = input instanceof Request ? input.clone() : undefined;
+      // Skip doomed direct attempts for CORS-blocked or currently-blocked REST hosts.
+      const httpKey = restKey(host);
+      const blockedForRequest = isBlocked(httpKey) && !httpTrialHosts.has(host);
+      if (mustProxyHttp(url.hostname) || blockedForRequest) {
+        return callProxy();
+      }
 
-      // Direct first, whatever an earlier page left behind: a hint only shortens the wait.
+      const fallbackReq = input instanceof Request ? input.clone() : undefined;
+      const hintedHost = isHinted(httpKey);
+
+      // Direct first, always kept alive up to 3.5 s.
       const directStart = Date.now();
       const probe = new AbortController();
-      const timer = setTimeout(() => probe.abort(), isHinted(host) ? DIRECT_FETCH_HINT_MS : DIRECT_FETCH_MS);
+      const directTimer = setTimeout(() => probe.abort(), DIRECT_FETCH_MS);
       const signal = combinedSignal(callerSignal, probe);
 
-      return origFetch
-        .call(this, input, { ...init, signal })
-        .then(
-          (res) => {
-            clearTimeout(timer);
-            recordDirectSuccess(host);
+      if (!hintedHost) {
+        return origFetch
+          .call(this, input, { ...init, signal })
+          .then(
+            (res) => {
+              clearTimeout(directTimer);
+              recordDirectHttpSuccess(host);
+              httpRoutes.set(host, 'direct');
+              recordHttpLatency(host, 'direct', Math.max(0, Date.now() - directStart));
+              return res;
+            },
+            (err) => {
+              clearTimeout(directTimer);
+              if (callerSignal?.aborted) throw err;
+              if (err instanceof TypeError || probe.signal.aborted) {
+                recordDirectHttpFailure(host);
+                return callProxy(fallbackReq);
+              }
+              throw err;
+            },
+          );
+      }
+
+      // Stored hint from an earlier page: start proxy at 1.5 s if direct is still pending,
+      // while keeping direct running until 3.5 s so a 2 s direct answer wins and clears the hint.
+      return new Promise<Response>((resolve, reject) => {
+        let settled = false;
+        let directDone = false;
+        let proxyStarted = false;
+        let proxyDone = false;
+        let proxyErr: unknown;
+        /** The server's own failure, held while direct may still answer. */
+        let proxyBad: Response | undefined;
+        const proxyAbort = new AbortController();
+
+        const cancelBody = (res: Response | undefined): void => {
+          if (!res) return;
+          try {
+            void res.body?.cancel?.()?.catch?.(() => {});
+          } catch {
+            // ignore
+          }
+        };
+
+        const discardProxyBad = (): void => {
+          if (!proxyBad) return;
+          cancelBody(proxyBad);
+          proxyBad = undefined;
+        };
+
+        const startProxy = (): void => {
+          if (proxyStarted || callerSignal?.aborted) return;
+          proxyStarted = true;
+          const proxySignal = combinedSignal(callerSignal, proxyAbort);
+          callProxy(fallbackReq, { ...init, signal: proxySignal }, true, false).then(
+            (proxyRes) => {
+              proxyDone = true;
+              if (!proxyRes.ok && !directDone && !settled) {
+                proxyBad = proxyRes;
+                return;
+              }
+              if (!settled) {
+                settled = true;
+                httpRoutes.set(host, 'server');
+                resolve(proxyRes);
+              } else {
+                cancelBody(proxyRes);
+              }
+            },
+            (err) => {
+              proxyDone = true;
+              proxyErr = err;
+              if (!settled && directDone) {
+                settled = true;
+                reject(err);
+              }
+            },
+          );
+        };
+
+        const hintTimer = setTimeout(startProxy, DIRECT_FETCH_HINT_MS);
+
+        origFetch.call(this, input, { ...init, signal }).then(
+          (directRes) => {
+            directDone = true;
+            clearTimeout(hintTimer);
+            clearTimeout(directTimer);
+            recordDirectHttpSuccess(host);
             httpRoutes.set(host, 'direct');
             recordHttpLatency(host, 'direct', Math.max(0, Date.now() - directStart));
-            return res;
+            if (!settled) {
+              settled = true;
+              if (proxyStarted && !proxyDone) proxyAbort.abort();
+              discardProxyBad();
+              resolve(directRes);
+            } else {
+              discardProxyBad();
+              cancelBody(directRes);
+            }
           },
           (err) => {
-            clearTimeout(timer);
-            if (callerSignal?.aborted) throw err;
-            if (err instanceof TypeError || probe.signal.aborted) {
-              recordDirectFailure(host);
-              return callProxy(fallbackReq);
+            directDone = true;
+            clearTimeout(hintTimer);
+            clearTimeout(directTimer);
+            if (callerSignal?.aborted) {
+              if (proxyStarted && !proxyDone) proxyAbort.abort(callerSignal.reason);
+              discardProxyBad();
+              if (!settled) {
+                settled = true;
+                reject(err);
+              }
+              return;
             }
-            throw err;
+            if (err instanceof TypeError || probe.signal.aborted) {
+              recordDirectHttpFailure(host);
+              if (!proxyStarted) {
+                startProxy();
+                return;
+              }
+              if (!settled && proxyDone) {
+                settled = true;
+                if (proxyBad) {
+                  const bad = proxyBad;
+                  proxyBad = undefined;
+                  resolve(bad);
+                } else {
+                  reject(proxyErr ?? err);
+                }
+              } else if (settled) {
+                discardProxyBad();
+              }
+              return;
+            }
+            if (proxyStarted && !proxyDone) proxyAbort.abort();
+            discardProxyBad();
+            if (!settled) {
+              settled = true;
+              reject(err);
+            }
           },
         );
+      });
     };
   }
 
@@ -626,7 +803,7 @@ export function installNetProxy(originOverride?: string): (() => void) | null {
         const timer = setTimeout(() => {
           if (callerClosed || ws.readyState !== Target.CONNECTING) return;
           timedOut = true;
-          recordDirectFailure(host);
+          recordDirectWsFailure(host);
           try {
             origClose();
           } catch {
@@ -645,7 +822,7 @@ export function installNetProxy(originOverride?: string): (() => void) | null {
           () => {
             opened = true;
             clearTimeout(timer);
-            recordDirectSuccess(host);
+            recordDirectWsSuccess(host);
           },
           { once: true },
         );
@@ -661,7 +838,7 @@ export function installNetProxy(originOverride?: string): (() => void) | null {
           () => {
             clearTimeout(timer);
             if (!opened && errored && !callerClosed && !timedOut) {
-              recordDirectFailure(host);
+              recordDirectWsFailure(host);
             }
           },
           { once: true },
@@ -685,6 +862,7 @@ export function installNetProxy(originOverride?: string): (() => void) | null {
 
   const onOnline = (): void => {
     clearLayerBlocks();
+    wake();
     resetChannel?.postMessage('reset');
   };
   const onVisibilityChange = (): void => {
@@ -692,13 +870,18 @@ export function installNetProxy(originOverride?: string): (() => void) | null {
     if (state === 'visible') {
       // Back in view: whatever failed before may work now, so every host gets a direct try again.
       clearLayerBlocks();
+      wake();
       resetChannel?.postMessage('reset');
     }
   };
 
-  if (typeof g.window?.addEventListener === 'function') {
-    g.window.addEventListener('online', onOnline);
-  }
+  const onlineTarget =
+    typeof g.window?.addEventListener === 'function'
+      ? g.window
+      : typeof (globalThis as { addEventListener?: unknown }).addEventListener === 'function'
+        ? (globalThis as unknown as { addEventListener: (t: string, l: () => void) => void; removeEventListener?: (t: string, l: () => void) => void })
+        : undefined;
+  onlineTarget?.addEventListener?.('online', onOnline);
   if (g.document && typeof g.document.addEventListener === 'function') {
     g.document.addEventListener('visibilitychange', onVisibilityChange);
   }
@@ -715,9 +898,7 @@ export function installNetProxy(originOverride?: string): (() => void) | null {
     rawWebSocket = null;
     if (typeof origFetch === 'function') scope.fetch = origFetch;
     if (typeof OrigWS === 'function') scope.WebSocket = OrigWS;
-    if (typeof g.window?.removeEventListener === 'function') {
-      g.window.removeEventListener('online', onOnline);
-    }
+    onlineTarget?.removeEventListener?.('online', onOnline);
     if (g.document && typeof g.document.removeEventListener === 'function') {
       g.document.removeEventListener('visibilitychange', onVisibilityChange);
     }

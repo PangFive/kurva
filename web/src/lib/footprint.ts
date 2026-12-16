@@ -9,10 +9,55 @@
  * sent fine and the chart joins them as it zooms out.
  */
 import { api } from './api';
-import { foldMinutes, type Minute } from './fp-fold';
+import { foldMinutes as foldMinutesRaw, type Minute } from './fp-fold';
 import { authHeaders } from './owner';
 
-export { foldMinutes, type Minute };
+export type { Minute };
+
+export type FootprintUnit = 'coins' | 'usd' | 'trades';
+
+const DEFAULT_ENGINE_FOOTPRINT_CFG = 'coin;delta;0;1;1;1;70;1;300;0;3;1;1;0;0;1;0;0;0;100';
+
+export function engineFootprintUnit(unit: string | undefined): 'coin' | 'usd' | 'trades' {
+  return unit === 'usd' ? 'usd' : unit === 'trades' ? 'trades' : 'coin';
+}
+
+/**
+ * Produces the serialized `footprintConfig` string sent to the Rust engine,
+ * always driving the unit slot (`p[0]`) from the single `footprintUnit` setting.
+ */
+export function withFootprintUnit(rawConfig: string | undefined, unit: string | undefined): string {
+  const token = engineFootprintUnit(unit);
+  const base = rawConfig || DEFAULT_ENGINE_FOOTPRINT_CFG;
+  const semi = base.indexOf(';');
+  return semi >= 0 ? `${token}${base.slice(semi)}` : token;
+}
+
+/**
+ * Panel state patch for changing the single footprint unit setting from the toolbar,
+ * updating `footprintUnit` and keeping `footprintConfig` synchronized when present.
+ */
+export function footprintUnitPatch(
+  rawConfig: string | undefined,
+  nextUnit: string,
+): { footprintUnit: FootprintUnit; footprintConfig?: string } {
+  const footprintUnit: FootprintUnit = nextUnit === 'usd' ? 'usd' : nextUnit === 'trades' ? 'trades' : 'coins';
+  return rawConfig ? { footprintUnit, footprintConfig: withFootprintUnit(rawConfig, footprintUnit) } : { footprintUnit };
+}
+
+/**
+ * Minutes folded into bars of `barMs` onto a shared price grid, always in coins
+ * so the Rust renderer converts once to the active display unit.
+ */
+export function foldMinutes(
+  minutes: readonly Minute[],
+  tick: number,
+  barMs: number,
+  settings: Settings = { ticks: 0, unit: 'coins' },
+  by?: number,
+): Footprint & { by: number } {
+  return foldMinutesRaw(minutes, tick, barMs, { ticks: settings.ticks, unit: 'coins' }, by);
+}
 
 /** A bar's levels — price, coins bought, coins sold, lowest price first — and
  *  the most and least its delta reached from the open, at each minute's close. */
@@ -68,14 +113,15 @@ const MAX_PAGES = 7;
  * for in pages: a chart of fifteen-minute bars covers a day in a screenful.
  */
 export async function fetchFootprint(market: string, barMs: number, from: number, to: number, settings: Settings = { ticks: 0, unit: 'coins' }, maxPages = MAX_PAGES): Promise<Footprint> {
-  // The server's answer is the footprint as the chart takes it.
-  if (fromHours(barMs)) return api.footprintHistory(market, from, to, barMs, settings.unit, settings.ticks);
+  const coinSettings: Settings = { ticks: settings.ticks, unit: 'coins' };
+  // The server's answer is the footprint as the chart takes it (always in coins; Rust converts to USD/Trades).
+  if (fromHours(barMs)) return api.footprintHistory(market, from, to, barMs, 'coins', coinSettings.ticks);
   const spans: [number, number][] = [];
   const page = PAGE_MINUTES * 60_000;
   for (let start = Math.max(from, to - maxPages * page); start < to; start += page) spans.push([start, Math.min(start + page - 1, to)]);
   // Read and folded in a worker of its own, so the page does not stop for it; here only where none can start.
   const paths = spans.map(([a, b]) => `/api/footprint?market=${encodeURIComponent(market)}&from=${Math.round(a)}&to=${Math.round(b)}`);
-  const off = foldAway({ paths }, barMs, settings);
+  const off = foldAway({ paths }, barMs, coinSettings);
   if (off) {
     try {
       return await off;
@@ -85,7 +131,7 @@ export async function fetchFootprint(market: string, barMs: number, from: number
   }
   const answers = await Promise.all(spans.map(([a, b]) => api.footprint(market, a, b)));
   const tick = answers.find((a) => a.tick > 0)?.tick ?? 1;
-  return foldMinutes(answers.flatMap((a) => a.bars), tick, barMs, settings);
+  return foldMinutes(answers.flatMap((a) => a.bars), tick, barMs, coinSettings);
 }
 
 /** The folding worker, started with the first chart of minutes; null where it cannot run. */
@@ -99,7 +145,7 @@ const WORKER_DOWN = new Error('the footprint worker did not start');
  * (fp-fold-worker.ts), handed over, not copied. Null where no worker can run: the page folds them.
  */
 export function foldRecorded(minutes: Float64Array<ArrayBuffer>, tick: number, barMs: number, settings: Settings, by?: number): Promise<Footprint & { by: number }> | null {
-  return foldAway({ minutes, tick, by }, barMs, settings, [minutes.buffer]) as Promise<Footprint & { by: number }> | null;
+  return foldAway({ minutes, tick, by }, barMs, { ticks: settings.ticks, unit: 'coins' }, [minutes.buffer]) as Promise<Footprint & { by: number }> | null;
 }
 
 function foldAway(what: { paths: string[]; headers?: never } | { minutes: Float64Array; tick: number; by?: number }, barMs: number, settings: Settings, transfer: Transferable[] = []): Promise<Footprint> | null {

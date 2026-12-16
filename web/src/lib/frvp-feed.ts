@@ -1,12 +1,13 @@
 /**
- * Muara-style high-resolution FRVP market data feed for Muara:
- * Fetches 1m & 5m Binance klines (with historical endTime backfill) and real
- * CoinGlass per-price-level order flow (`orderFlow`) across m5 (41.6h),
- * m15 (5.2d), h1 (20.8d), and h4 (83.2d), stitched without overlap and routed
- * through the local DoH proxy (`/proxy/http`) via `net-proxy.ts`.
+ * High-resolution FRVP market data feed:
+ * Requests real per-price-level order flow (`/api/feeds/orderflow`) for the
+ * chart's own venue (Binance, Bybit, OKX, Gate perps) across m5, m15, h1, and
+ * h4, stitched without overlap, plus 1m/5m sub-bars on Binance perp only.
+ * Venues without order-flow history receive no cross-venue fallback data.
  */
 
-import { parseMarket } from './markets';
+import { orderflowInstrument } from './flow-history-feed';
+import { parseMarket, type Venue } from './markets';
 
 export interface FrvpSubBar {
   t: number; // open time ms
@@ -62,7 +63,16 @@ interface SymbolBuffer {
 
 const cache = new Map<string, SymbolBuffer>();
 
-function symbolInfo(market: string): { pair: string; base: string; isPerp: boolean } | null {
+export function resetFrvpCache(): void {
+  cache.clear();
+}
+
+function emptyPackedFeed(): FrvpPackedFeed {
+  const e = () => new Float64Array(0);
+  return { k1Time: e(), k1High: e(), k1Low: e(), k1Close: e(), k1Vol: e(), k1Buy: e(), k5Time: e(), k5High: e(), k5Low: e(), k5Close: e(), k5Vol: e(), k5Buy: e(), flowFlat: e() };
+}
+
+function symbolInfo(market: string): { venue: Venue; pair: string; base: string; isPerp: boolean } | null {
   const ref = parseMarket(market);
   if (!ref || ref.venue === 'index' || ref.venue === 'idx') return null;
   const raw = ref.symbol.toUpperCase();
@@ -71,58 +81,77 @@ function symbolInfo(market: string): { pair: string; base: string; isPerp: boole
   const m = /^([A-Z0-9]+?)(USDT|USDC|FDUSD|BUSD|USD)?$/.exec(clean);
   const base = m ? m[1]! : clean;
   const quote = (m && m[2]) || 'USDT';
-  return { pair: base + (quote === 'USD' ? 'USDT' : quote), base, isPerp };
+  return { venue: ref.venue, pair: base + (quote === 'USD' ? 'USDT' : quote), base, isPerp };
 }
 
 async function fetchKlines(market: string, interval: '1m' | '5m', limit: number, endTimeMs = 0): Promise<FrvpSubBar[]> {
   const info = symbolInfo(market);
-  if (!info) return [];
+  // Sub-bar klines are Binance perp's own; never borrow Binance klines for spot or another exchange.
+  if (!info || info.venue !== 'binance-perp') return [];
   const q = `symbol=${encodeURIComponent(info.pair)}&interval=${interval}&limit=${limit}${endTimeMs > 0 ? `&endTime=${Math.floor(endTimeMs)}` : ''}`;
-  const urls = info.isPerp
-    ? [`https://fapi.binance.com/fapi/v1/klines?${q}`, `https://data-api.binance.vision/api/v3/klines?${q}`]
-    : [`https://data-api.binance.vision/api/v3/klines?${q}`, `https://fapi.binance.com/fapi/v1/klines?${q}`];
-  for (const url of urls) {
-    try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 5000);
-      const res = await fetch(url, { signal: ctrl.signal });
-      clearTimeout(timer);
-      if (!res.ok) continue;
-      const arr = await res.json();
-      if (Array.isArray(arr) && arr.length > 0) {
-        return arr.map((k: unknown[]) => ({
-          t: Number(k[0]),
-          h: Number(k[2]),
-          l: Number(k[3]),
-          c: Number(k[4]),
-          v: Number(k[5]),
-          bv: Number(k[9] ?? 0),
-        }));
-      }
-    } catch {
-      // try next fallback URL
+  const url = `https://fapi.binance.com/fapi/v1/klines?${q}`;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5000);
+    const res = await fetch(url, { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!res.ok) return [];
+    const arr = await res.json();
+    if (Array.isArray(arr) && arr.length > 0) {
+      return arr.map((k: unknown[]) => ({
+        t: Number(k[0]),
+        h: Number(k[2]),
+        l: Number(k[3]),
+        c: Number(k[4]),
+        v: Number(k[5]),
+        bv: Number(k[9] ?? 0),
+      }));
     }
+  } catch {
+    // ignore failed sub-bar fetch
   }
   return [];
 }
 
 async function fetchFlowHistory(market: string, interval: FlowInterval): Promise<FrvpFlowEntry[]> {
   const info = symbolInfo(market);
-  if (!info) return [];
-  const feedKey = info.isPerp ? `Binance_${info.base}USDT` : `Binance_SPOT_${info.base}USDT`;
-  const url = `https://capi.coinglass.com/api/orderFlow?symbol=${encodeURIComponent(feedKey + '#order_flow')}&interval=${interval}&limit=500&minLimit=false`;
+  if (!info || !orderflowInstrument(market)) return [];
+  const url = `/api/feeds/orderflow?symbol=${encodeURIComponent(info.pair)}&market=${encodeURIComponent(market)}&interval=${encodeURIComponent(interval)}`;
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 6000);
     const res = await fetch(url, { signal: ctrl.signal });
     clearTimeout(timer);
     if (!res.ok) return [];
-    const body = (await res.json()) as { data?: unknown[] };
-    if (!Array.isArray(body?.data)) return [];
+    const body = (await res.json()) as {
+      ok?: boolean;
+      bars?: { t?: number; levels?: unknown[][] }[];
+      data?: unknown[];
+    };
     const out: FrvpFlowEntry[] = [];
+    if (body?.ok && Array.isArray(body.bars)) {
+      for (const bar of body.bars) {
+        const rawT = Number(bar?.t);
+        if (!Number.isFinite(rawT) || rawT <= 0 || !Array.isArray(bar.levels)) continue;
+        const tMs = rawT < 10_000_000_000 ? rawT * 1000 : rawT;
+        const levels: [number, number, number, number][] = [];
+        for (const lv of bar.levels) {
+          if (!Array.isArray(lv) || lv.length < 4) continue;
+          const lo = Number(lv[0]);
+          const hi = Number(lv[1]);
+          const buy = Number(lv[2]) || 0;
+          const sell = Number(lv[3]) || 0;
+          if (lo > 0 && hi > 0 && buy + sell > 0) levels.push([lo, hi, buy, sell]);
+        }
+        if (levels.length > 0) out.push({ t: tMs, levels });
+      }
+      return out;
+    }
+    if (!Array.isArray(body?.data)) return [];
     for (const item of body.data) {
       if (!Array.isArray(item) || item.length < 2 || !Array.isArray(item[1])) continue;
-      const tMs = Number(item[0]) * 1000;
+      const rawT = Number(item[0]);
+      const tMs = rawT < 10_000_000_000 ? rawT * 1000 : rawT;
       const levels: [number, number, number, number][] = [];
       for (const lv of item[1] as unknown[][]) {
         if (!Array.isArray(lv) || lv.length < 4) continue;
@@ -335,10 +364,14 @@ export class FrvpFeed {
   }
 
   follow(market: string, minNeedMs: number): void {
-    const info = symbolInfo(market);
-    if (!info) return;
     const changed = this.market !== market;
     this.market = market;
+    const info = symbolInfo(market);
+    if (!info || !orderflowInstrument(market)) {
+      this.minNeedMs = Infinity;
+      if (changed) this.onUpdate(emptyPackedFeed());
+      return;
+    }
     if (changed) {
       this.minNeedMs = Number.isFinite(minNeedMs) ? minNeedMs : Infinity;
     } else if (Number.isFinite(minNeedMs)) {
@@ -347,9 +380,10 @@ export class FrvpFeed {
 
     const st = storeOf(market);
     const now = Date.now();
-    const needInit = st.k5.size === 0 || now - st.lastRefresh > 45_000;
+    const hasAny = st.k5.size > 0 || st.k1.size > 0 || st.flow.m5.size > 0 || st.flow.m15.size > 0 || st.flow.h1.size > 0 || st.flow.h4.size > 0;
+    const needInit = st.lastRefresh === 0 || (!hasAny && !st.loading) || now - st.lastRefresh > 45_000;
 
-    if (st.k5.size > 0 || st.k1.size > 0 || st.flow.m5.size > 0 || st.flow.m15.size > 0) {
+    if (hasAny) {
       this.emitIfActive(market, st);
     }
 
@@ -367,23 +401,24 @@ export class FrvpFeed {
           this.emitIfActive(market, st);
         });
 
-      const jobs: Promise<void>[] = [
-        fetchKlines(market, '5m', 1000, 0).then((bars) => {
-          if (!bars.length) return;
-          for (const b of bars) {
-            st.k5.set(b.t, b);
-            if (b.t < st.min5) st.min5 = b.t;
-          }
-          this.emitIfActive(market, st);
-        }),
-        fetchKlines(market, '1m', 1000, 0).then((bars) => {
-          if (!bars.length) return;
-          for (const b of bars) st.k1.set(b.t, b);
-          this.emitIfActive(market, st);
-        }),
-        recordFlow('m5'),
-        recordFlow('m15'),
-      ];
+      const jobs: Promise<void>[] = [recordFlow('m5'), recordFlow('m15')];
+      if (info.venue === 'binance-perp') {
+        jobs.push(
+          fetchKlines(market, '5m', 1000, 0).then((bars) => {
+            if (!bars.length) return;
+            for (const b of bars) {
+              st.k5.set(b.t, b);
+              if (b.t < st.min5) st.min5 = b.t;
+            }
+            this.emitIfActive(market, st);
+          }),
+          fetchKlines(market, '1m', 1000, 0).then((bars) => {
+            if (!bars.length) return;
+            for (const b of bars) st.k1.set(b.t, b);
+            this.emitIfActive(market, st);
+          }),
+        );
+      }
 
       void Promise.allSettled(jobs).finally(() => {
         st.loading = false;

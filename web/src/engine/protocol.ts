@@ -132,6 +132,10 @@ export interface ChartStatus {
   historyRelayed?: boolean;
   /** The oldest bar there is has been loaded. */
   exhausted: boolean;
+  /** Whose order book the heatmap's history and the walls are, where it is not the chart's own market. */
+  bookSource?: string;
+  /** Counts the times the live trade tape was emptied on this market: the page reads its footprint history again. */
+  tapeGap?: number;
   /** What the status is of: the market and timeframe last asked for. */
   market?: string;
   timeframe?: string;
@@ -243,6 +247,8 @@ export interface BookWallsSnapshot {
   now: number;
   walls: { price: number; side: 'bid' | 'ask'; usd: number; since: number }[];
   selected: { price: number; side: 'bid' | 'ask' } | null;
+  /** Whose order book the walls come from (from ChartStatus.bookSource / single-exchange depth source). */
+  bookSource?: ChartStatus['bookSource'];
 }
 
 /** A footprint signal for the side panel, with the numbers it stands on (crates/render/src/fp_signals.rs `explain`). */
@@ -501,12 +507,12 @@ export type ToWorker =
   /** The market's live resting order book `[p0, qty0, ...]` in coins, with native tick and nearer-side reach share. */
   | { t: 'liveBook'; id: string; tick: number; reach: number; flat: Float64Array }
   /** Volume Bubble Delta's own bins: footprint bars flattened as for `footprint`, a row `bin` wide. */
-  | { t: 'bubbleBins'; id: string; flat: Float64Array; bin: number }
+  | { t: 'bubbleBins'; id: string; flat: Float64Array; bin: number; readAt?: number }
   /** Volume by price: per bar, its time, how many levels follow, then each
    *  level as price, coins bought, coins sold. */
-  | { t: 'footprint'; id: string; flat: Float64Array; grid: number; fitted: boolean; keep?: number }
+  | { t: 'footprint'; id: string; flat: Float64Array; grid: number; fitted: boolean; keep?: number; readAt?: number }
   /** The history's footprint with the recorded bars; `keep`: this many numbers of the last one stay, `flat` goes after them. */
-  | { t: 'footprintExt'; id: string; flat: Float64Array; keep?: number; grid: number; fitted: boolean }
+  | { t: 'footprintExt'; id: string; flat: Float64Array; keep?: number; grid: number; fitted: boolean; readAt?: number }
   | { t: 'footprintShown'; id: string; value: boolean }
   | { t: 'footprintOptions'; id: string; value: string }
   | { t: 'footprintConfig'; id: string; value: string }

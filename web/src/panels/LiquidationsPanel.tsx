@@ -9,6 +9,7 @@ import { api, catalog, type LiquidationStats, type LiquidationWindow } from '../
 import { ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
 import { formatPrice, formatTurnover, priceDecimals } from '../lib/format';
 import { holdTape, releaseTape, type Tape, type TapeHit, type VenueStatus } from '../lib/liquidation-tape';
+import { soundTape } from '../lib/liquidation-sound';
 import { serverTicker } from '../lib/liquidation-venues';
 import { parseMarket, symbolOf } from '../lib/markets';
 import { formatClock, formatHm, zoneLabel } from '../lib/timezone';
@@ -88,6 +89,9 @@ export function LiquidationsPanel(props: { panel: LiquidationsPanelState }) {
     else closing = setTimeout(() => setVenuesOpen(false), 150);
   };
   onCleanup(() => clearTimeout(closing));
+
+  // Hits as they print, to the sound set in Settings.
+  soundTape(tape);
 
   const min = () => props.panel.minUsd;
   const hits = (): TapeHit[] => (tape()?.hits() ?? []).filter((h) => h.usd >= min());

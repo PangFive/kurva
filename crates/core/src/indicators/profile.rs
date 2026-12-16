@@ -88,7 +88,7 @@ pub fn session_profile(candles: &[Candle], session_start: i64, opts: &ProfileOpt
     for c in candles {
         add_candle(&mut buckets, c, low, bucket_size, opts.basis);
     }
-    let poc_index = arg_max(&buckets);
+    let poc_index = crate::value_area::poc_centered(&buckets);
     let (low_index, high_index) = value_area(&buckets, poc_index, opts.value_area_pct);
     Some(SessionProfile {
         session_start,
@@ -139,47 +139,11 @@ fn add_candle(buckets: &mut [f64], candle: &Candle, low: f64, bucket_size: f64, 
     }
 }
 
-/// Steidlmayer expansion: from the POC, compare the TWO buckets above against the
-/// TWO below and take the heavier pair until `pct` of activity is enclosed. Ties
-/// go upward. Returns `(low_index, high_index)`.
+/// Shared value area expansion from `poc_index` one row at a time toward the
+/// heavier neighbour until at least `pct` of activity is enclosed (ties upward).
+/// Returns `(low_index, high_index)`.
 pub fn value_area(buckets: &[f64], poc_index: usize, pct: f64) -> (usize, usize) {
-    let total: f64 = buckets.iter().sum();
-    if total <= 0.0 {
-        return (poc_index, poc_index);
-    }
-    let at = |i: i64| -> Option<f64> { usize::try_from(i).ok().and_then(|i| buckets.get(i).copied()) };
-    let n = buckets.len() as i64;
-    let (mut lo, mut hi) = (poc_index as i64, poc_index as i64);
-    let target = total * pct;
-    let mut acc = at(lo).unwrap_or(0.0);
-
-    while acc < target && (lo > 0 || hi < n - 1) {
-        let (up_a, up_b, down_a, down_b) = (at(hi + 1), at(hi + 2), at(lo - 1), at(lo - 2));
-        let pair = |a: Option<f64>, b: Option<f64>| match a {
-            Some(a) if a >= 0.0 => a + b.unwrap_or(0.0),
-            _ => -1.0,
-        };
-        let (up_sum, down_sum) = (pair(up_a, up_b), pair(down_a, down_b));
-        if up_sum < 0.0 && down_sum < 0.0 {
-            break;
-        }
-        if up_sum >= down_sum {
-            acc += up_a.unwrap_or(0.0);
-            hi += 1;
-            if let (true, Some(b)) = (acc < target, up_b) {
-                acc += b;
-                hi += 1;
-            }
-        } else {
-            acc += down_a.unwrap_or(0.0);
-            lo -= 1;
-            if let (true, Some(b)) = (acc < target, down_b) {
-                acc += b;
-                lo -= 1;
-            }
-        }
-    }
-    (lo as usize, hi as usize)
+    crate::value_area::value_area(buckets, poc_index, pct)
 }
 
 /// Profile every session in `candles`. Sessions with fewer than `min_bars` are
@@ -219,16 +183,6 @@ pub fn session_start_back(ts: i64, session: ChartTimeframe, back: usize) -> i64 
         start = session.align(start - 1);
     }
     start
-}
-
-fn arg_max(values: &[f64]) -> usize {
-    let mut best = 0;
-    for (i, v) in values.iter().enumerate().skip(1) {
-        if *v > values[best] {
-            best = i;
-        }
-    }
-    best
 }
 
 #[cfg(test)]

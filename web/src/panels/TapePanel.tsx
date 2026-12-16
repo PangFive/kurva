@@ -10,6 +10,7 @@ import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid
 import { exchangeOfVenue } from '../lib/exchanges';
 import { formatPrice } from '../lib/format';
 import { holdFlow, recentGroups, releaseFlow, type Flow, type FlowState, type Group } from '../lib/orderflow';
+import { soundPrefs } from '../lib/sound-prefs';
 import { formatClock } from '../lib/timezone';
 import type { TapePanelState } from '../workspace/model';
 import { doc, marketOf, patchPanel } from '../workspace/store';
@@ -39,6 +40,31 @@ export function TapePanel(props: { panel: TapePanelState }) {
     const held = holdFlow(market());
     setFlow(held);
     onCleanup(() => releaseFlow(held));
+  });
+
+  // Big orders as they print, to the sound set in Settings: read a few times a
+  // second from the newest trades, each order heard once, those from before quiet.
+  createEffect(() => {
+    const f = flow();
+    const use = soundPrefs().trades;
+    if (!f || !use.on) return;
+    const min = use.minUsd;
+    const from = Date.now() - 2_000;
+    const heard = new Set<string>();
+    let sound: typeof import('../lib/sounds') | null = null;
+    void import('../lib/sounds').then((s) => void (sound = s)).catch(() => {});
+    const timer = setInterval(() => {
+      if (!sound) return;
+      for (const g of recentGroups(f.prints, min, 20, 4_000)) {
+        if (g.time < from) continue;
+        const key = `${f.venue}|${market()}|${g.time}|${g.buy ? 'b' : 's'}`;
+        if (heard.has(key)) continue;
+        heard.add(key);
+        sound.tradeSound(key, g.usd, g.buy);
+      }
+      if (heard.size > 1_000) heard.clear();
+    }, 150);
+    onCleanup(() => clearInterval(timer));
   });
 
   let host!: HTMLDivElement;

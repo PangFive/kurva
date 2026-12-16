@@ -13,12 +13,14 @@ pub mod format;
 pub mod gex;
 pub mod num;
 pub mod rating;
+pub mod rules;
 pub mod sort;
 pub mod indicators;
 pub mod live;
 pub mod studies;
 pub mod time;
 pub mod timeframe;
+pub mod value_area;
 
 pub use candle::Candle;
 pub use indicators::Series;

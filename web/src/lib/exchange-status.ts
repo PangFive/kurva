@@ -194,12 +194,14 @@ export const relayProbeUrl = (origin: string, stamp: number): string => `/api/re
 /** The page's own deps: the real network, through net-proxy, loaded when first used. */
 export async function liveDeps(): Promise<Deps> {
   const { probeDirectReach, mustProxyHttp } = await import('./net-proxy');
+  let lastStamp = 0;
+  const nextStamp = (): number => (lastStamp = Math.max(Date.now(), lastStamp + 1));
   return {
     now: () => Date.now(),
     direct: (origin, timeoutMs) => probeDirectReach(origin, timeoutMs),
     async server(origin, timeoutMs) {
       try {
-        const url = origin === null ? '/api/health' : relayProbeUrl(origin, Date.now());
+        const url = origin === null ? '/api/health' : relayProbeUrl(origin, nextStamp());
         const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) });
         void res.body?.cancel().catch(() => undefined);
         return res.status;

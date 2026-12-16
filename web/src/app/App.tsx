@@ -54,7 +54,7 @@ import {
   toggleMaximized,
   update,
 } from '../workspace/store';
-import { CAPTURE_KEY, chartControllers, closeOverlay, covered, cycleMagnet, isTypingTarget, journalOpen, MAGNET_KEY, mobile, mobileMenu, overlay, panelSteps, setJournalOpen, setOverlay, setTrainingOpen, TOOL_KEYS, TRAINING_CHART, trainingOpen } from './ui';
+import { CAPTURE_KEY, chartControllers, closeOverlay, covered, cycleMagnet, isTypingTarget, journalOpen, MAGNET_KEY, mobile, mobileMenu, openAdmin, overlay, panelSteps, setJournalOpen, setOverlay, setTrainingOpen, TOOL_KEYS, TRAINING_CHART, trainingOpen } from './ui';
 import { tl, tlf } from '../lib/i18n';
 
 // Dialogs opened now and then load when first opened: nobody needs them to see a chart.
@@ -124,6 +124,7 @@ function commands(): Command[] {
   }
   list.push(
     { group: 'App', label: 'Settings and colours…', run: () => setOverlay({ kind: 'settings' }) },
+    { group: 'App', label: 'Admin \u2014 recorder, pairs and retention', hint: '#admin', run: openAdmin },
     { group: 'App', label: 'Frost Script — write an indicator of your own', run: () => setEditing({ panelId: targetChart()?.id }) },
     { group: 'App', label: 'Keyboard shortcuts', hint: '?', run: () => setOverlay({ kind: 'help' }) },
     {
@@ -442,6 +443,9 @@ function RightRail() {
       <button class="mx-rr-btn" data-tip="Chart & UI settings" onClick={() => setOverlay({ kind: 'settings' })}>
         <Icon name="settings" size={16} />
       </button>
+      <button class="mx-rr-btn" data-tip="Admin: recorder, pairs and retention" onClick={openAdmin}>
+        <Icon name="disk" size={15} />
+      </button>
       <button class="mx-rr-btn" data-tip="Keyboard shortcuts (?)" onClick={() => setOverlay({ kind: 'help' })}>
         <Icon name="command" size={15} />
       </button>
@@ -583,6 +587,11 @@ export function App() {
   onMount(() => {
     const chart = targetChart();
     if (chart) focusPanel(chart.id);
+    // A link ending in #admin opens the recorder's dashboard at once.
+    const hashAdmin = () => location.hash.toLowerCase() === '#admin' && openAdmin();
+    hashAdmin();
+    window.addEventListener('hashchange', hashAdmin);
+    onCleanup(() => window.removeEventListener('hashchange', hashAdmin));
     // A link from Telegram opens its chart once the layout is in; new signals are told as they come.
     void syncWithServer().then(() => /[?&](signal|market|script|indicator|bt)=/.test(location.search) && void import('../lib/deeplink').then((m) => m.followLink()));
     startAlerts();
@@ -668,6 +677,9 @@ export function App() {
         <Clock />
         <button class="item icon" data-tip="Settings and colours" onClick={() => setOverlay({ kind: 'settings' })}>
           <Icon name="settings" size={16} />
+        </button>
+        <button class="item icon" data-tip="Admin: recorder, pairs and retention" onClick={openAdmin}>
+          <Icon name="disk" size={16} />
         </button>
         <button class="item icon" data-tip="Keyboard shortcuts (?)" onClick={() => setOverlay({ kind: 'help' })}>
           <span>?</span>

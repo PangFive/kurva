@@ -100,8 +100,28 @@ function parseError(t: string): { line: number; col: number; message: string } {
   return { line: Number(line) || 0, col: Number(col) || 0, message: message ?? 'the script did not run' };
 }
 
-/** What it gives for the chart engine: its text and values as they are, or why it did not run. */
-export function runFormula(x: Exports, src: string, inputs: readonly number[], bars: FormulaBars, decimals: number, others: OtherBars | null = null): { meta: string; values: Float64Array } | { error: string } {
+/** One `alert(…)` of the script, as a run leaves it. */
+export interface FormulaAlert {
+  /** The mark it draws, counted among the script's marks. */
+  mark: number;
+  /** Whether it held on the newest bar given. */
+  fired: boolean;
+  /** What it says there; empty where it did not hold. */
+  text: string;
+}
+
+/** The alert rows of a run's text: `alert`, the mark, 0 or 1, the text. */
+function alertsOf(meta: string): FormulaAlert[] {
+  const alerts: FormulaAlert[] = [];
+  for (const row of meta.split('\n')) {
+    const [head, mark, fired, text] = row.split('\t');
+    if (head === 'alert') alerts.push({ mark: Number(mark), fired: fired === '1', text: text ?? '' });
+  }
+  return alerts;
+}
+
+/** What it gives for the chart engine: its text and values as they are, and its alerts, or why it did not run. */
+export function runFormula(x: Exports, src: string, inputs: readonly number[], bars: FormulaBars, decimals: number, others: OtherBars | null = null): { meta: string; values: Float64Array; alerts: FormulaAlert[] } | { error: string } {
   const n = bars.time.length;
   const names = encoder.encode(others?.names ?? '');
   const theirs = others?.cols.length ?? 0;
@@ -118,7 +138,7 @@ export function runFormula(x: Exports, src: string, inputs: readonly number[], b
       const ok = x.fx_run(sp, sl, ip, inputs.length, bp, n, Math.max(0, Math.min(12, Math.round(decimals))), np, names.length, op) === 1;
       const meta = text(x);
       // Copied out: the module's memory is written again by the next.
-      return ok ? { meta, values: new Float64Array(x.memory.buffer, x.fx_values_ptr(), x.fx_values_len()).slice() } : { error: meta };
+      return ok ? { meta, values: new Float64Array(x.memory.buffer, x.fx_values_ptr(), x.fx_values_len()).slice(), alerts: alertsOf(meta) } : { error: meta };
     } finally {
       x.fx_free(ip, inputs.length * 8);
       x.fx_free(bp, n * COLUMNS * 8);
@@ -143,7 +163,7 @@ export interface InnerBars {
  * A strategy run over the bars: what it draws, as `runFormula` gives it, and its report's
  * numbers as the module writes them (crates/frost-script-wasm `fx_backtest`).
  */
-export function runBacktest(x: Exports, src: string, inputs: readonly number[], bars: FormulaBars, decimals: number, settings: readonly number[], inner: InnerBars | null, funding: { time: Float64Array; rate: Float64Array } | null): { meta: string; values: Float64Array; report: Float64Array } | { error: string } {
+export function runBacktest(x: Exports, src: string, inputs: readonly number[], bars: FormulaBars, decimals: number, settings: readonly number[], inner: InnerBars | null, funding: { time: Float64Array; rate: Float64Array } | null): { meta: string; values: Float64Array; alerts: FormulaAlert[]; report: Float64Array } | { error: string } {
   const n = bars.time.length;
   const ni = inner?.time.length ?? 0;
   const nf = funding?.time.length ?? 0;
@@ -169,6 +189,7 @@ export function runBacktest(x: Exports, src: string, inputs: readonly number[], 
       return {
         meta,
         values: new Float64Array(x.memory.buffer, x.fx_values_ptr(), x.fx_values_len()).slice(),
+        alerts: alertsOf(meta),
         report: new Float64Array(x.memory.buffer, x.fx_report_ptr(), x.fx_report_len()).slice(),
       };
     } finally {
@@ -179,12 +200,12 @@ export function runBacktest(x: Exports, src: string, inputs: readonly number[], 
   return result;
 }
 
-/** A formula checked, and what it offers: its settings, lines and marks, or the first mistake in it. */
-export function describeFormula(x: Exports, src: string): FormulaDescription {
+/** A formula checked, and what it offers: its settings, lines, marks and how many alerts, or the first mistake in it. */
+export function describeFormula(x: Exports, src: string): FormulaDescription & { alerts?: number } {
   const result = using(x, src, (sp, sl) => ({ ok: x.fx_describe(sp, sl) === 1, t: text(x) }));
   if ('message' in result) return { ok: false, ...result };
   if (!result.ok) return { ok: false, ...parseError(result.t) };
-  const d: FormulaDescription & { ok: true } = { ok: true, ownPane: false, inputs: [], plots: [], marks: [], draws: false, strategy: false };
+  const d: FormulaDescription & { ok: true; alerts: number } = { ok: true, ownPane: false, inputs: [], plots: [], marks: [], draws: false, strategy: false, alerts: 0 };
   const kinds = new Set(['number', 'bool', 'colour', 'choice', 'time']);
   for (const row of result.t.split('\n')) {
     const f = row.split('\t');
@@ -198,6 +219,7 @@ export function describeFormula(x: Exports, src: string): FormulaDescription {
     else if (f[0] === 'mark') d.marks.push(f[1] ?? '');
     else if (f[0] === 'draws') d.draws = true;
     else if (f[0] === 'strategy') d.strategy = true;
+    else if (f[0] === 'alerts') d.alerts = Number(f[1]) || 0;
   }
   return d;
 }

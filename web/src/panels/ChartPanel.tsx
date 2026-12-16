@@ -9,8 +9,8 @@ import { barJump, pricePick, armedTool, chartControllers, clearWallFeed, control
 import { drawFavs, DrawingRail, favsOnChart, toolName, TOOLS } from './DrawingRail';
 import { call, debugClient, heardAt, holdChart, lastPrice, releaseChart, send } from '../engine/client';
 import { isIdxMarket, unsupportedIdxStudies } from '../engine/idx-guard';
-import type { BacktestResult, ChartEvent, ChartStatus, DrawingPoint, FootprintDetail, HeatmapMatrix, Legend, LiveStatus, PointerKind, ReplayState, StrategyRun, StudyMeta, TpoHover } from '../engine/protocol';
-import { FlowHistoryFeed } from '../lib/flow-history-feed';
+import type { BacktestResult, BookWallsSnapshot, ChartEvent, ChartStatus, DrawingPoint, FootprintDetail, HeatmapMatrix, Legend, LiveStatus, PointerKind, ReplayState, StrategyRun, StudyMeta, TpoHover } from '../engine/protocol';
+import { browserFootprintWanted, FlowHistoryFeed, MAX_HISTORY_BARS, MAX_HISTORY_LEVELS, orderflowInstrument, profileNeedBeforeMs } from '../lib/flow-history-feed';
 import type { BacktestState } from '../lib/backtest-state';
 import { api, catalog, errorText, type AlertStyle, type ChartKind, type Drawing, type Product } from '../lib/api';
 import { workspaceScope } from '../lib/workspace-scope';
@@ -21,7 +21,7 @@ import { captureChart } from '../lib/capture';
 import { demoRate, forceFlatRenderer } from '../lib/demo';
 import { flowMarks, watchFlowMarks } from '../lib/flow-marks';
 import { watchBigTrades, type BigTradesWatch } from '../lib/big-trades-feed';
-import { fetchFootprint, flatten, foldMinutes, fromHours, recordedMarkets, SeenBars, type Levels, type Minute } from '../lib/footprint';
+import { fetchFootprint, flatten, foldMinutes, footprintUnitPatch, fromHours, recordedMarkets, withFootprintUnit, type Levels } from '../lib/footprint';
 import { formulaOf, formulaRuns } from '../lib/formulas';
 import { replayFootprint, REPLAY_SPEEDS, REPLAY_STEPS } from '../lib/replay';
 import { recordable, recorderSettings } from '../lib/fp-settings';
@@ -210,7 +210,7 @@ const panelSnapshots = new Map<string, { status: ChartStatus; studies: StudyMeta
 const panelBigWatches = new Map<string, { market: string; sid: string; watch: BigTradesWatch }>();
 const panelFlowFeeds = new Map<string, FlowHistoryFeed>();
 const panelFpDrawn = new Map<string, string>();
-const panelFpHeld = new Map<string, { drawing: string; by?: number; held: Map<number, Levels>; bars: readonly Levels[] }>();
+const panelFpHeld = new Map<string, { drawing: string; by?: number; readAt?: number; held: Map<number, Levels>; bars: readonly Levels[] }>();
 const panelBubbleState = new Map<string, { key: string; held: Map<number, Levels> }>();
 
 export function disposePanel(panelId: string): void {
@@ -263,6 +263,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   const [studies, setStudies] = createSignal<StudyMeta[]>([]);
   const [status, setStatus] = createSignal<ChartStatus>({ loading: true, error: null, bars: 0, source: null, live: 'off', relayed: false, exhausted: false });
   const [cursor, setCursor] = createSignal('crosshair');
+  /** Moves when the engine dropped its live trades: what was read before no longer joins them. */
+  const tapeGap = createMemo(() => status().tapeGap ?? 0);
   // The tool armed is every chart's: picked on a rail, it draws on whichever chart is clicked next.
   const tool = armedTool;
   const setTool = setArmedTool;
@@ -465,8 +467,12 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   });
   /** The recorder, trade streams and minute book, once this chart has needed them. */
   const [kit, setKit] = createSignal<FpKit | null>(cachedKit);
-  /** The footprint comes from this browser's own recordings, not the server's. */
-  const browserFootprint = () => !recorded().has(market()) && recorderSettings().on && recordable(market());
+  /**
+   * The footprint is built here, not read from the server: the history feed's bars where the venue has
+   * them (recorder on or off), plus this browser's own recordings where it records.
+   */
+  const browserFootprint = () =>
+    browserFootprintWanted({ market: market(), serverRecorded: recorded().has(market()), recorderOn: recorderSettings().on, recordable: recordable(market()) });
   /** Whether this market's footprint can be asked for at all. */
   const footprintable = () => recorded().has(market()) || browserFootprint();
   // Every chart's market recorded here while it is open, so its footprint is there when asked for.
@@ -529,6 +535,11 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   /** The oldest bar this browser's recordings reach, once read. */
   const [fpSince, setFpSince] = createSignal<number | null>(null);
   const [fpHistoryCovered, setFpHistoryCovered] = createSignal(false);
+  /** The feed's older pages are being read, back to the start of what the chart draws. */
+  const [fpHistoryLoading, setFpHistoryLoading] = createSignal(false);
+  /** The history feed's bars hit their cap: the oldest bar it still holds, the chart before it has no per-price history. */
+  const [fpHistoryFrom, setFpHistoryFrom] = createSignal<number | null>(null);
+  const capTip = `The footprint history is held to ${MAX_HISTORY_BARS.toLocaleString('en-US')} bars or ${MAX_HISTORY_LEVELS.toLocaleString('en-US')} price levels per market and timeframe, whichever comes first: what lies before the time shown has no per-price history on this chart. A longer timeframe reaches further back.`;
   /**
    * What the footprint is doing, said in the legend, and how far along a thin
    * line over the chart shows: a share done, `busy` while there is no telling, or none.
@@ -540,6 +551,16 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     const byHand = hand()?.note(market());
     if (byHand) return byHand;
     if (!browserFootprint()) return fpLoading() ? { text: 'loading footprint…', tip: "The server's recorded footprint for these bars", progress: 'busy' } : null;
+    if (fpHistoryLoading()) return { text: 'loading footprint…', tip: "The data feed's per-price history, read back to the start of the profiles drawn; the delta count on each profile says how much of it has arrived", progress: 'busy' };
+    // Recording is off: the feed's history is all this footprint is, and nothing is connecting.
+    if (!recorderSettings().on) {
+      if (fpLoading()) return { text: 'reading footprint…', tip: "The data feed's per-price history", progress: 'busy' };
+      const cut = fpHistoryFrom();
+      if (fpHistoryCovered() && cut !== null) return { text: `footprint · history from ${formatDateTime(cut).slice(0, 16)}`, tip: capTip, progress: null };
+      return fpHistoryCovered()
+        ? { text: 'footprint · history + live (not saved)', tip: 'Recording is off in Settings: bars are the data feed\'s history, with this page\'s live trades laid over its newest bars since it opened. Those live trades are not saved: a reload starts them again. The bar under way when the page opened or reconnected holds only the trades seen since then, until its full history row arrives after it closes', progress: null }
+        : { text: 'footprint: no history for these bars', tip: 'Recording is off, and the data feed has no per-price history for this market and timeframe', progress: null, warn: true };
+    }
     const status = kit()?.recordStatus(market());
     const filling = status?.filling;
     if (filling && !fpHistoryCovered()) {
@@ -563,13 +584,15 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         warn: true,
       };
     }
+    const cut = fpHistoryFrom();
+    if (fpHistoryCovered() && cut !== null) return { text: `footprint · history from ${formatDateTime(cut).slice(0, 16)}`, tip: capTip, progress: null };
     const since = fpSince();
     if (since === null) return { text: 'footprint: recording, the first cells come with the next trades', tip: 'Recorded in this browser from now on', progress: null };
     const at = Date.now() - since < 86_400_000 ? formatClock(since).slice(0, 5) : formatDateTime(since).slice(0, 16);
     const fills = /^Binance/.test(venue);
     return {
       text: `footprint · history + live (${at})`,
-      tip: `Historical order flow from the data feed + live browser recordings (${recorderSettings().days}d kept).${fills ? ' Binance backfill active.' : ''}`,
+      tip: `Historical order flow from the data feed + live browser recordings (${recorderSettings().days}d kept). The bar under way when the page opened or reconnected holds only the trades seen since then, until its full history row arrives after it closes.${fills ? ' Binance backfill active.' : ''}`,
       progress: null,
     };
   };
@@ -650,7 +673,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     let alive = true;
     let busy = false;
     let again: boolean | null = null;
-    /** The bars read so far, by time: after the first read only the bar under way and any after it are read again. */
+    /** The bars read so far, by time: a warm chart reads only the newest of them and any after it again. */
     let held = isWarmBubble ? cached!.held : new Map<number, Levels>();
     panelBubbleState.set(id, { key: bKey, held });
     const load = async (full: boolean) => {
@@ -662,15 +685,14 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         // Whole bars only, from when the recording put each trade in the row it falls in.
         const from = Math.ceil(Math.max(floorFrom, Date.now() - recorderSettings().days * 86_400_000) / barMs) * barMs;
         const since = full || held.size === 0 ? from : Math.max(from, ...held.keys());
+        const askedAt = Date.now();
         const fp = await k.recordedFootprint(market_, barMs, since, { ticks: by, unit: 'coins' }, by).catch(() => null);
         if (alive && fp) {
-          if (since === from) {
-            held = new Map();
-            panelBubbleState.set(id, { key: bKey, held });
-          }
+          if (since === from) held = new Map();
           for (const bar of fp.bars) held.set(bar.time, bar);
           for (const t of held.keys()) if (t < from) held.delete(t);
-          send({ t: 'bubbleBins', id: sid, flat: flatten([...held.values()].sort((a, b) => a.time - b.time)), bin: by * level });
+          panelBubbleState.set(id, { key: bKey, held });
+          send({ t: 'bubbleBins', id: sid, flat: flatten([...held.values()].sort((a, b) => a.time - b.time)), bin: by * level, readAt: askedAt });
         }
       }
       busy = false;
@@ -681,24 +703,15 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       }
     };
     void load(!isWarmBubble);
-    // The recording tells of new trades every second: read again at most every two seconds,
-    // not only once it falls quiet, which it never does on a busy market.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let pendingFull = false;
+    // Live trades go to the engine as they come (worker.ts): the recording is read again only
+    // where it was backfilled, after a gap, or while it has given nothing yet.
     const off = k.onRecorded(market_, (full) => {
-      pendingFull ||= full;
-      if (timer) return;
-      timer = setTimeout(() => {
-        timer = undefined;
-        const f = pendingFull;
-        pendingFull = false;
-        void load(f);
-      }, 2_000);
+      if (full || held.size === 0) void load(true);
     });
+    createEffect(on(tapeGap, () => void load(true), { defer: true }));
     onCleanup(() => {
       alive = false;
       off();
-      clearTimeout(timer);
     });
   });
   // The kit loaded the first time this chart shows a footprint, splits a profile by side, or
@@ -744,10 +757,10 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     }
     const market_ = market();
     const barMs = tfMs(timeframe());
-    const settings = flow ? { ticks: 0, unit: 'coins' as const } : { ticks: props.panel.footprintTicks, unit: props.panel.footprintUnit === 'usd' ? ('usd' as const) : ('coins' as const) };
+    const settings = { ticks: flow ? 0 : props.panel.footprintTicks, unit: 'coins' as const };
     // What was drawn is another market's or timeframe's: gone until this one's
     // lands. Going in or out of a replay it is the same bars, and stays.
-    const drawing = `${market_}|${barMs}|${settings.ticks}|${settings.unit}|${flow}`;
+    const drawing = `${market_}|${barMs}|${settings.ticks}|${flow}`;
     const prevFp = panelFpHeld.get(id);
     const warmFp = warmSlot && prevFp?.drawing === drawing ? prevFp : undefined;
     const warmHistory = Boolean(warmFp && panelFlowFeeds.get(id)?.hasHistory() && warmFp.held.size > 0);
@@ -802,6 +815,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       let dropped = false;
       let by: number | undefined = warmFp?.by;
       let held = warmFp?.held ?? new Map<number, Levels>();
+      /** When the rows held were last read: the live trades join them from here. */
+      let readAt = warmHistory ? warmFp?.readAt : undefined;
       let busy = false;
       let again: boolean | null = null;
       if (warmHistory) setFpHistoryCovered(true);
@@ -809,11 +824,13 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         const recordedBars = [...held.values()].sort((a, b) => a.time - b.time);
         const packed = flowHistory.pack(recordedBars);
         setFpHistoryCovered(flowHistory.hasHistory());
+        setFpHistoryFrom(flowHistory.isCapped() ? flowHistory.oldestTime() : null);
         fpBars = recordedBars;
-        panelFpHeld.set(id, { drawing, by, held, bars: recordedBars });
+        // The tape owns the feed's newest bar and what follows (the pack leaves that row out), so it joins
+        // at that bar's open: a trade the feed's row held after this page asked is never counted twice.
+        const joinAt = flowHistory.joinAt() ?? readAt;
+        panelFpHeld.set(id, { drawing, by, readAt: joinAt, held, bars: recordedBars });
         if (packed.count > 0) {
-          // Only what changed past the bars the worker already holds, handed over rather than copied:
-          // the history is days of bars, and the recording tells of new trades every second.
           send(
             {
               t: 'footprintExt',
@@ -822,6 +839,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
               keep: packed.keep,
               grid: settings.ticks > 0 ? (recorded().get(market_) ?? packed.grid) * settings.ticks : packed.grid,
               fitted: settings.ticks === 0,
+              ...(joinAt ? { readAt: joinAt } : {}),
             },
             [packed.flat.buffer],
           );
@@ -829,13 +847,14 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           setFpSince(recordedBars.find((b) => b.levels.length > 0)?.time ?? Date.now() - barMs * packed.count);
         } else {
           flowHistory.forgetSent();
-          send({ t: 'footprint', id: sid, flat: flatten(recordedBars), grid: packed.grid, fitted: settings.ticks === 0 });
+          send({ t: 'footprint', id: sid, flat: flatten(recordedBars), grid: packed.grid, fitted: settings.ticks === 0, ...(joinAt ? { readAt: joinAt } : {}) });
           setFpNone(recordedBars.length === 0);
         }
       };
       const load = async (full: boolean) => {
         if (busy) return void (again = (again ?? false) || full);
         busy = true;
+        const askedAt = Date.now();
         const last = Math.max(from, ...held.keys());
         const [fp] = await Promise.all([
           k.recordedFootprint(market_, barMs, full ? from : last, settings, full ? undefined : by),
@@ -850,6 +869,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           }
           for (const bar of fp.bars) held.set(bar.time, bar);
         }
+        readAt = askedAt;
         pushMerged();
         setFpLoading(false);
         if (again !== null) {
@@ -859,23 +879,74 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         }
       };
       void load(!warmHistory);
-      const off = k.onRecorded(market_, (full) => void load(full));
+      // Live trades go to the engine as they come (worker.ts): the recording is read again only
+      // where it was backfilled, after a gap, or while it has given nothing yet.
+      const off = k.onRecorded(market_, (full) => {
+        if (full || held.size === 0) void load(true);
+      });
+      // A gap in the live trades: the feed's cached latest page is stale, and is read again.
+      createEffect(
+        on(
+          tapeGap,
+          () => {
+            flowHistory.onGap();
+            void load(true);
+          },
+          { defer: true },
+        ),
+      );
+      // How far back the history must reach: the screen's left edge, and the start of every
+      // session, TPO period and fixed-range profile drawn.
+      const need = createMemo(() =>
+        profileNeedBeforeMs({
+          visibleFromMs: status().visibleFromMs,
+          studies: props.panel.studies,
+          hidden: props.panel.hidden,
+          tpoSplit: split(),
+          tpoFlow: tpoFlow(),
+          // Only the profiles on screen or reaching into it: one drawn months back, off to the left, waits for a scroll.
+          vprofiles: drawings()
+            .filter((d) => d.kind === 'vprofile')
+            .map((d) => d.points.map((p) => p.time)),
+        }),
+      );
+      let paging = false;
       const pullOlder = () => {
-        const edge = status().visibleFromMs;
-        if (edge && Number.isFinite(edge)) {
-          void flowHistory.ensure(market_, timeframe(), edge).then((added) => {
+        const from_ = need();
+        if (paging || dropped || !orderflowInstrument(market_) || !flowHistory.needsOlder(from_)) return;
+        paging = true;
+        setFpHistoryLoading(true);
+        void flowHistory
+          .ensure(market_, timeframe(), from_, () => {
+            if (!dropped) pushMerged();
+          })
+          .then((added) => {
             if (added && !dropped) pushMerged();
+          })
+          .finally(() => {
+            paging = false;
+            if (!dropped) setFpHistoryLoading(false);
           });
-        }
       };
       const histTimer = setInterval(pullOlder, 1500);
+      // The bar the page opened in (or came back to after a gap) closes: the feed's row for it is whole by
+      // then, and is read again so the tape lets go of the bar and the history takes it over (a bar left
+      // as the tape heard it would stay short for the rest of the visit). `latestDue` is false inside a
+      // failure's wait, so this reaches the feed once per bar, not once per tick.
+      const closeTimer = setInterval(() => {
+        if (!dropped && flowHistory.latestDue()) void load(false);
+      }, 1000);
       createEffect(() => {
-        if (status().visibleFromMs) pullOlder();
+        need();
+        pullOlder();
       });
       onCleanup(() => {
         dropped = true;
         off();
+        clearInterval(closeTimer);
         setFpHistoryCovered(false);
+        setFpHistoryLoading(false);
+        setFpHistoryFrom(null);
         clearInterval(histTimer);
       });
       return;
@@ -897,33 +968,25 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     let shown: Levels[] = [];
     let grid = 0;
     let fitted = true;
-    // The bar under way, trade by trade: the server's finished minutes of it,
-    // and what traded since off the exchange's own socket — the server itself
-    // is asked only now and then, and hands out finished minutes alone.
+    // Server-recorded history covers finished minutes/hours; live trades since the read
+    // are folded in Rust via `push_trades` and joined via `set_trade_join(readAt)`.
     const tick = recorded().get(market_) ?? 0;
-    const book = !flow && tick > 0 ? new k.MinuteBook(tick, Date.now()) : null;
-    let barMinutes: Minute[] = [];
-    let lastServer = 0;
-    const seen = new SeenBars(barMs);
-    const filled = flow ? null : k.filledOver(market_, barMs, settings, tick, () => draw());
-    const draw = () => {
+    let lastReadAt = 0;
+    const historyJoinAt = (asked: number, bars: readonly Levels[]) => {
+      const minFloor = Math.floor(asked / 60_000) * 60_000;
+      const newestBar = bars.length > 0 ? bars[bars.length - 1]!.time : -Infinity;
+      return hours || newestBar >= minFloor ? asked : minFloor;
+    };
+    const filled = flow ? null : k.filledOver(market_, barMs, settings, tick, () => draw(lastReadAt || undefined));
+    const draw = (readAt?: number) => {
       if (dropped) return;
       let bars = shown;
-      if (book && grid > 0) {
-        const barStart = Math.floor(Date.now() / barMs) * barMs;
-        const since = [...book.minutes].filter(([at]) => at > lastServer && at >= barStart).map(([at, levels]) => k.toMinute(at, levels, tick));
-        const minutes = [...barMinutes.filter((m) => m.at >= barStart), ...since];
-        const bar = minutes.length > 0 ? foldMinutes(minutes, tick, barMs, settings, Math.max(1, Math.round(grid / tick))).bars.find((b) => b.time === barStart) : undefined;
-        bars = seen.over(shown, bar, barStart);
-      }
       if (filled) bars = filled.over(bars, grid);
       fpBars = bars;
-      // The bars the worker already holds as they are, on the same grid, are not sent again:
-      // twice a second, days of them were copied for the one bar under way.
       let same = 0;
       if (grid === sentGrid && fitted === sentFitted) while (same < bars.length && same < sent.length && bars[same] === sent[same]) same += 1;
       const flat = flatten(bars.slice(same));
-      send({ t: 'footprint', id: sid, flat, grid, fitted, keep: sentAt[same] ?? 0 }, [flat.buffer]);
+      send({ t: 'footprint', id: sid, flat, grid, fitted, keep: sentAt[same] ?? 0, ...(readAt ? { readAt } : {}) }, [flat.buffer]);
       sentAt.length = same + 1;
       for (let i = same; i < bars.length; i++) sentAt[i + 1] = sentAt[i]! + 4 + 3 * bars[i]!.levels.length;
       [sent, sentGrid, sentFitted] = [bars, grid, fitted];
@@ -940,7 +1003,6 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         (fp) => {
           if (dropped) return;
           if ('by' in fp && typeof fp.by === 'number') by = fp.by;
-          seen.answered(fp.bars, asked);
           let bars = fp.bars;
           if (flow) {
             held = new Map([...held, ...bars.map((b) => [b.time, b] as const)]);
@@ -949,7 +1011,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           shown = bars;
           grid = fp.grid;
           fitted = fp.fitted;
-          draw();
+          lastReadAt = Math.max(lastReadAt, historyJoinAt(asked, bars));
+          draw(lastReadAt);
           setFpLoading(false);
         },
         () => setFpLoading(false),
@@ -968,43 +1031,18 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       const kept = new Map(shown.map((b) => [b.time, b] as const));
       for (const bar of fresh) kept.set(bar.time, bar);
       shown = [...kept.values()].sort((a, b) => a.time - b.time);
-      seen.answered(fresh, asked);
-      draw();
+      lastReadAt = Math.max(lastReadAt, historyJoinAt(asked, fresh));
+      draw(lastReadAt);
     };
     const timer = setInterval(() => {
       refreshes += 1;
       if (!flow && !hours && by > 0 && refreshes % 30 !== 0) void recent();
       else void load(flow && !hours ? 1 : days);
     }, flow || hours ? 60_000 : 20_000);
-    let offPrints = () => {};
-    let tailTimer: ReturnType<typeof setInterval> | undefined;
-    if (book) {
-      const tail = async () => {
-        const barStart = Math.floor(Date.now() / barMs) * barMs;
-        const answer = await api.footprint(market_, barStart, Date.now()).catch(() => null);
-        if (!answer || dropped) return;
-        barMinutes = answer.bars.map((b) => ({ at: b.at, levels: b.levels }));
-        lastServer = Math.max(barStart - 1, ...barMinutes.map((m) => m.at));
-        // What the server has now is the server's: the browser's own count of those minutes goes.
-        book.take(lastServer + 1);
-        draw();
-      };
-      let pending: ReturnType<typeof setTimeout> | undefined;
-      offPrints = k.listenPrints(market_, {
-        print(time, price, qty, buy) {
-          if (book.add(time, price, qty, buy)) pending ??= setTimeout(() => ((pending = undefined), draw()), 500);
-        },
-        state() {},
-      });
-      void tail();
-      tailTimer = setInterval(() => void tail(), 15_000);
-      onCleanup(() => clearTimeout(pending));
-    }
+    createEffect(on(tapeGap, () => void load(days), { defer: true }));
     onCleanup(() => {
       dropped = true;
       clearInterval(timer);
-      clearInterval(tailTimer);
-      offPrints();
       filled?.stop();
     });
   });
@@ -1067,7 +1105,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   createEffect(() => {
     const draft = alertDraft();
     const list = alertState.alerts
-      .filter((a) => a.active && a.market === market())
+      .filter((a) => a.active && a.market === market() && (a.kind ?? 'price') === 'price')
       .map((a) => ({ id: a.id, price: a.price, style: { ...(draft?.id === a.id ? draft.style : a.style) } }));
     send({ t: 'alerts', id: sid, list });
   });
@@ -1212,30 +1250,16 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         lastVer = flow.version;
         const buf = new Float64Array((bids.size + asks.size) * 2);
         let i = 0;
-        let bestB = 0;
-        let worstB = Infinity;
-        for (const [p, q] of bids) {
-          if (!(p > 0 && q > 0)) continue;
-          buf[i++] = p;
-          buf[i++] = q;
-          if (p > bestB) bestB = p;
-          if (p < worstB) worstB = p;
-        }
-        let bestA = Infinity;
-        let worstA = 0;
-        for (const [p, q] of asks) {
-          if (!(p > 0 && q > 0)) continue;
-          buf[i++] = p;
-          buf[i++] = q;
-          if (p < bestA) bestA = p;
-          if (p > worstA) worstA = p;
+        for (const side of [bids, asks]) {
+          for (const [p, q] of side) {
+            if (!(p > 0 && q > 0)) continue;
+            buf[i++] = p;
+            buf[i++] = q;
+          }
         }
         if (i === 0) return;
         const flat = i === buf.length ? buf : buf.slice(0, i);
-        const mid = bestB > 0 && Number.isFinite(bestA) ? (bestB + bestA) * 0.5 : bestB || (Number.isFinite(bestA) ? bestA : 0);
-        const bidReach = mid > 0 && Number.isFinite(worstB) ? Math.max(0, (mid - worstB) / mid) : 0;
-        const askReach = mid > 0 && worstA > 0 ? Math.max(0, (worstA - mid) / mid) : 0;
-        const reach = bidReach > 0 && askReach > 0 ? Math.min(bidReach, askReach) : Math.max(bidReach, askReach);
+        const reach = flow.book.reach();
         const tick = flow.tick() || untrack(marketTick);
         send({ t: 'liveBook', id: sid, tick, reach, flat }, [flat.buffer]);
       };
@@ -1281,7 +1305,11 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     const m = market();
     void call('bookWalls', { id: sid })
       .then((res) => {
-        if (res && m === market() && hasBookWalls()) setWallFeed({ panelId: sid, market: m, ...res });
+        if (res && m === market() && hasBookWalls()) {
+          const src = status().bookSource;
+          const snap: BookWallsSnapshot = src && !res.bookSource ? { ...res, bookSource: src } : res;
+          setWallFeed({ panelId: sid, market: m, ...snap });
+        }
       })
       .catch(() => {});
   };
@@ -1571,6 +1599,18 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       () => post(null),
     );
   });
+  // The Liquidations layer is on: neither removed from this chart nor hidden, here or on this interval.
+  const liquidationsOn = createMemo(
+    () => !splitList(props.panel.removed).includes('liquidations') && ![...splitList(props.panel.hidden), ...offOn(props.panel, timeframe())].includes('liquidations'),
+  );
+  // Its sound, while it is on: the module decides whether sounds are wanted at all.
+  createEffect(() => {
+    if (props.training || !liquidationsOn()) return;
+    const m = market();
+    if (isRatio(m) || isIdxMarket(m)) return;
+    const off = import('../lib/liquidation-sound').then((l) => l.soundIndicator(m));
+    onCleanup(() => void off.then((f) => f()).catch(() => {}));
+  });
   createEffect(() => send({ t: 'studies', id: sid, value: props.panel.studies }));
   // The reader's formulas on it, with their text: again when one is edited.
   createEffect(() => send({ t: 'formulas', id: sid, value: formulaRuns(props.panel.studies) }));
@@ -1615,9 +1655,17 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     send({
       t: 'footprintConfig',
       id: sid,
-      value: props.panel.footprintConfig || `${props.panel.footprintUnit === 'trades' ? 'trades' : props.panel.footprintUnit === 'usd' ? 'usd' : 'coin'};delta;0;1;1;1;70;1;300;0;3;1;1;0;0;1;0;0;0;100`,
+      value: withFootprintUnit(props.panel.footprintConfig, props.panel.footprintUnit),
     }),
   );
+  // A layout saved while the toolbar changed only `footprintUnit` still names the old unit in the
+  // config, which the settings dialog reads: bring it to the one setting.
+  createEffect(() => {
+    const raw = props.panel.footprintConfig;
+    if (!raw) return;
+    const synced = withFootprintUnit(raw, props.panel.footprintUnit);
+    if (synced !== raw) patchPanel(id, { footprintConfig: synced });
+  });
   createEffect(() => send({ t: 'tool', id: sid, value: offline() === null ? engineKind(tool()) : '', style: tool() ? defaultStyle(tool()) : {} }));
   createEffect(() => send({ t: 'magnet', id: sid, value: magnet() }));
   createEffect(() => send({ t: 'selected', id: sid, value: selected() }));
@@ -2341,7 +2389,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         class="tb"
         value={props.panel.footprintUnit}
         data-tip="Counted in coins, dollars, or trade count"
-        onChange={(e) => patchPanel(id, { footprintUnit: e.currentTarget.value })}
+        onChange={(e) => patchPanel(id, footprintUnitPatch(props.panel.footprintConfig, e.currentTarget.value))}
       >
         <option value="coins" selected={props.panel.footprintUnit === 'coins'}>
           {tl('Coins')}
@@ -2869,6 +2917,14 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           </Show>
           <Show when={fpProgress()}>
             {(p) => <div class="fp-progress" classList={{ busy: p().share === 'busy' }} style={{ width: p().share === 'busy' ? undefined : `${Math.max(2, Math.round((p().share as number) * 100))}%` }} />}
+          </Show>
+          {/* The heatmap's history and the walls are one exchange's book, whatever market is charted. */}
+          <Show when={status().bookSource}>
+            {(source) => (
+              <div class="dim" style={{ position: 'absolute', left: '8px', bottom: '28px', 'font-size': '.625rem', 'pointer-events': 'none' }}>
+                {tlf('Walls · heatmap: {0}', source())}
+              </div>
+            )}
           </Show>
           <Show when={DEBUG}>
             <div class="debug-line">
@@ -3751,6 +3807,8 @@ function LiveBadge(props: { market: string; live: LiveStatus; relayed: boolean; 
             tl(state().title),
           );
     const lines = [head];
+    // The route badge reads SERVER: what most often lets the browser go direct again.
+    if (props.live !== 'off' && props.relayed) lines.push(tl('This network blocks a direct connection to the exchange. Turning on Secure DNS in your browser settings often fixes it.'));
     if (props.live !== 'off' && props.latency) {
       const parts: string[] = [];
       if (props.latency.direct !== undefined && Number.isFinite(props.latency.direct)) {

@@ -6,6 +6,7 @@
 web/node_modules
 web/dist
 web/src/wasm/pkg
+web/src/wasm/rules
 web/src/wasm/frost-script
 web/src/wasm/footprint
 web/src/wasm/trade

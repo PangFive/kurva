@@ -6,7 +6,8 @@
 use crate::color::Color;
 use crate::footprint;
 use crate::paint::{Align, Baseline, Frame, Rect};
-use muara_core::indicators::profile::value_area;
+use muara_core::indicators::live_flow::{uncovered, uncovered_volume, Coverage, COVERED_SHARE};
+use muara_core::value_area::{poc_centered, value_area};
 
 /// What quantity each profile row displays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,11 +173,16 @@ pub struct VisibleProfile {
     pub area: (usize, usize),
     /// Developing VWAP points `(bar_index, vwap_price)` across the visible range.
     pub vwap: Vec<(usize, f64)>,
-    /// True if at least one visible bar used footprint orderflow levels.
-    pub used_footprint: bool,
+    /// Bar-count and volume coverage of real per-price data.
+    pub coverage: Coverage,
 }
 
 impl VisibleProfile {
+    /// The row index a price falls in, matching [`compute`].
+    pub fn row_of(&self, price: f64) -> usize {
+        (((price - self.low) / self.step + 1e-6).floor().max(0.0) as usize).min(self.total.len().saturating_sub(1))
+    }
+
     /// The middle of the POC row, or an outer edge of the value area.
     pub fn level(&self, key: &str) -> Option<f64> {
         match key {
@@ -335,9 +341,12 @@ pub fn compute(bars: &[BarInput], footprint_bars: &[footprint::Bar], tick: f64, 
 
     let mut up = vec![0.0; rows];
     let mut down = vec![0.0; rows];
+    let mut total = vec![0.0; rows];
     let row_of = |price: f64| (((price - base) / step + 1e-6).floor().max(0.0) as usize).min(rows - 1);
 
-    let mut used_footprint = false;
+    let mut bars_covered = 0usize;
+    let mut volume_covered = 0.0f64;
+    let mut volume_total = 0.0f64;
     let mut vwap = Vec::with_capacity(bars.len());
     let (mut cum_pv, mut cum_v) = (0.0, 0.0);
 
@@ -353,67 +362,85 @@ pub fn compute(bars: &[BarInput], footprint_bars: &[footprint::Bar], tick: f64, 
             }
         }
 
-        // Try exact footprint orderflow levels for this bar when enabled.
-        let mut filled_from_fp = false;
-        if opts.use_footprint && !footprint_bars.is_empty() {
-            if let Ok(idx) = footprint_bars.binary_search_by_key(&b.time, |fb| fb.time) {
-                let fb = &footprint_bars[idx];
-                if !fb.levels.is_empty() {
-                    let mut fp_sum = 0.0;
-                    for &(price, buy, sell) in &fb.levels {
+        if opts.use_footprint {
+            // Exact per-price buy/sell from footprint / live tape ONLY.
+            let (mut had_buy, mut had_sell) = (0.0, 0.0);
+            if !footprint_bars.is_empty() {
+                if let Ok(idx) = footprint_bars.binary_search_by_key(&b.time, |fb| fb.time) {
+                    for &(price, buy, sell) in &footprint_bars[idx].levels {
                         if price.is_finite() && price > 0.0 {
                             let r = row_of(price);
                             if buy.is_finite() && buy > 0.0 {
                                 up[r] += buy;
-                                fp_sum += buy;
+                                total[r] += buy;
+                                had_buy += buy;
                             }
                             if sell.is_finite() && sell > 0.0 {
                                 down[r] += sell;
-                                fp_sum += sell;
+                                total[r] += sell;
+                                had_sell += sell;
                             }
                         }
                     }
-                    if fp_sum > 0.0 {
-                        filled_from_fp = true;
-                        used_footprint = true;
+                    if had_buy + had_sell > 0.0 {
+                        // Covered as a bar only where the rows hold nearly all of it; the volume share stays exact.
+                        if !(b.volume.is_finite() && b.volume > 0.0) || had_buy + had_sell >= b.volume * COVERED_SHARE {
+                            bars_covered += 1;
+                        }
+                        volume_covered += had_buy + had_sell;
+                        volume_total += had_buy + had_sell;
                     }
                 }
             }
-        }
 
-        if !filled_from_fp && b.volume.is_finite() && b.volume > 0.0 {
+            // Uncovered volume completes total volume ONLY (labelled estimate; contributes NO delta).
+            if b.volume.is_finite() && b.volume > 0.0 {
+                let rest = uncovered_volume(b.volume, had_buy, had_sell);
+                if !(rest > 0.0) {
+                    continue;
+                }
+                let first = row_of(b.low);
+                let last = row_of(b.high).max(first);
+                let share = rest / (last - first + 1) as f64;
+                for r in first..=last {
+                    total[r] += share;
+                }
+                volume_total += rest;
+            }
+        } else if b.volume.is_finite() && b.volume > 0.0 {
+            // Explicit Source = Bars: estimate buy/sell split from candles, labelled as estimated.
+            let share = if b.close > b.open { 1.0 } else if b.close < b.open { 0.0 } else { 0.5 };
+            let (buy_vol, sell_vol) = uncovered(b.volume, b.taker_buy, share);
+            if !(buy_vol + sell_vol > 0.0) {
+                continue;
+            }
             let first = row_of(b.low);
             let last = row_of(b.high).max(first);
             let count = (last - first + 1) as f64;
-            let (buy_vol, sell_vol) = match b.taker_buy {
-                Some(tb) if tb.is_finite() && tb >= 0.0 => {
-                    let bv = tb.min(b.volume);
-                    (bv, (b.volume - bv).max(0.0))
-                }
-                _ => {
-                    if b.close >= b.open {
-                        (b.volume, 0.0)
-                    } else {
-                        (0.0, b.volume)
-                    }
-                }
-            };
             let buy_share = buy_vol / count;
             let sell_share = sell_vol / count;
             for r in first..=last {
                 up[r] += buy_share;
                 down[r] += sell_share;
+                total[r] += buy_share + sell_share;
             }
+            volume_total += buy_vol + sell_vol;
         }
     }
 
-    let total: Vec<f64> = up.iter().zip(&down).map(|(a, b)| a + b).collect();
-    let poc = (0..rows).max_by(|a, b| total[*a].total_cmp(&total[*b]))?;
+    let poc = poc_centered(&total);
     if !(total[poc] > 0.0) {
         return None;
     }
     let area = value_area(&total, poc, opts.va_pct);
-    Some(VisibleProfile { low: base, step, up, down, total, poc, area, vwap, used_footprint })
+    let coverage = Coverage {
+        bars_covered,
+        bars_total: bars.len(),
+        volume_covered,
+        volume_total,
+        estimated_source: !opts.use_footprint,
+    };
+    Some(VisibleProfile { low: base, step, up, down, total, poc, area, vwap, coverage })
 }
 
 /// Colour and visibility choices for painting the visible profile.
@@ -457,6 +484,37 @@ pub struct View<'a> {
     pub font: f32,
 }
 
+/// Small coverage note shown near the visible profile edge.
+fn coverage_note(p: &VisibleProfile, kind: ProfileType) -> Option<String> {
+    let cov = &p.coverage;
+    match kind {
+        ProfileType::Volume => {
+            if cov.estimated_source {
+                Some("vol est. (bars)".to_string())
+            } else if cov.estimated_pct() >= 0.5 {
+                Some(format!("vol: {}% est.", cov.estimated_pct().round() as u32))
+            } else {
+                None
+            }
+        }
+        ProfileType::Delta | ProfileType::DeltaAndTotal | ProfileType::BidAsk => {
+            if cov.estimated_source {
+                Some("\u{0394} est. (bars)".to_string())
+            } else if !cov.has_real_delta() {
+                if kind == ProfileType::DeltaAndTotal && cov.estimated_pct() >= 0.5 {
+                    Some(format!("\u{0394} needs trade data \u{b7} vol {}% est.", cov.estimated_pct().round() as u32))
+                } else {
+                    Some("\u{0394} needs trade data".to_string())
+                }
+            } else if kind == ProfileType::DeltaAndTotal && cov.estimated_pct() >= 0.5 {
+                Some(format!("\u{0394} {}/{} bars \u{b7} vol {}% est.", cov.bars_covered, cov.bars_total, cov.estimated_pct().round() as u32))
+            } else {
+                Some(format!("\u{0394} {}/{} bars", cov.bars_covered, cov.bars_total))
+            }
+        }
+    }
+}
+
 /// Paint the Visible Range Volume Profile, optional contour/envelope,
 /// POC/VAH/VAL lines + labels, and developing Visible VWAP curve.
 pub fn paint(f: &mut Frame, view: &View<'_>, p: &VisibleProfile, opts: Options, pal: Palette) {
@@ -467,13 +525,14 @@ pub fn paint(f: &mut Frame, view: &View<'_>, p: &VisibleProfile, opts: Options, 
     }
 
     let longest_vol = p.total[p.poc];
-    let longest_delta = p
+    let max_delta = p
         .up
         .iter()
         .zip(&p.down)
         .map(|(u, d)| (u - d).abs())
-        .fold(0.0_f64, f64::max)
-        .max(f64::MIN_POSITIVE);
+        .fold(0.0_f64, f64::max);
+    let has_delta = max_delta > 0.0 && (p.coverage.has_real_delta() || p.coverage.estimated_source);
+    let longest_delta = max_delta.max(f64::MIN_POSITIVE);
 
     let room = plot.w * opts.width_pct / 100.0;
     let anchor_x = if opts.left_side { plot.x } else { plot.right() };
@@ -494,7 +553,13 @@ pub fn paint(f: &mut Frame, view: &View<'_>, p: &VisibleProfile, opts: Options, 
     for r in 0..n {
         let total_w = (room * (p.total[r] / longest_vol) as f32).clamp(0.0, room);
         let row_w = match opts.kind {
-            ProfileType::Delta => (room * ((p.up[r] - p.down[r]).abs() / longest_delta) as f32).clamp(0.0, room),
+            ProfileType::Delta => {
+                if has_delta {
+                    (room * ((p.up[r] - p.down[r]).abs() / longest_delta) as f32).clamp(0.0, room)
+                } else {
+                    0.0
+                }
+            }
             _ => total_w,
         };
         widths.push(row_w);
@@ -548,15 +613,17 @@ pub fn paint(f: &mut Frame, view: &View<'_>, p: &VisibleProfile, opts: Options, 
                 }
             }
             ProfileType::Delta => {
-                let delta = p.up[r] - p.down[r];
-                let w = (room * (delta.abs() / longest_delta) as f32).clamp(0.0, room);
-                if w > 0.0 {
-                    let (ink, off) = if delta >= 0.0 { (pal.up, pal.up_off) } else { (pal.down, pal.down_off) };
-                    if !off {
-                        if hollow {
-                            f.stroke_rect(at(0.0, w), top, w, height, 1.0, ink.faded(alpha));
-                        } else {
-                            f.rect(at(0.0, w), top, w, height, ink.faded(alpha));
+                if has_delta {
+                    let delta = p.up[r] - p.down[r];
+                    let w = (room * (delta.abs() / longest_delta) as f32).clamp(0.0, room);
+                    if w > 0.0 {
+                        let (ink, off) = if delta >= 0.0 { (pal.up, pal.up_off) } else { (pal.down, pal.down_off) };
+                        if !off {
+                            if hollow {
+                                f.stroke_rect(at(0.0, w), top, w, height, 1.0, ink.faded(alpha));
+                            } else {
+                                f.rect(at(0.0, w), top, w, height, ink.faded(alpha));
+                            }
                         }
                     }
                 }
@@ -573,10 +640,9 @@ pub fn paint(f: &mut Frame, view: &View<'_>, p: &VisibleProfile, opts: Options, 
                         f.rect(at(0.0, total_w), top, total_w, raw_h, bg);
                     }
                 }
-                // Right-edge Delta micro-bars: intensity-graded so weak deltas form a subtle
-                // deep aura along the edge while strong buy/sell imbalances glow brightly.
+                // Right-edge Delta micro-bars: drawn only when real per-price data (or explicit Source = Bars) backs them.
                 let delta = p.up[r] - p.down[r];
-                if delta.abs() > 0.0 && total_w > 0.0 {
+                if has_delta && delta.abs() > 0.0 && total_w > 0.0 {
                     let norm = (delta.abs() / longest_delta).clamp(0.0, 1.0).powf(0.68);
                     let dw = (room * 0.58 * norm as f32).min(total_w);
                     if dw > 0.5 {
@@ -605,7 +671,9 @@ pub fn paint(f: &mut Frame, view: &View<'_>, p: &VisibleProfile, opts: Options, 
     }
 
     // 3. Crisp stepped horizontal-vertical outer contour (matching high-res stepped profile envelope).
-    let draw_contour = !pal.contour_off && (opts.style == VisualStyle::Line || opts.style == VisualStyle::Combined || opts.envelope);
+    let draw_contour = !pal.contour_off
+        && (opts.kind != ProfileType::Delta || has_delta)
+        && (opts.style == VisualStyle::Line || opts.style == VisualStyle::Combined || opts.envelope);
     if draw_contour && n >= 2 {
         let mut pts: Vec<(f32, f32)> = Vec::with_capacity(n * 2 + 2);
         let y_first_bot = (view.y_of)(p.low);
@@ -701,6 +769,21 @@ pub fn paint(f: &mut Frame, view: &View<'_>, p: &VisibleProfile, opts: Options, 
             }
         }
     }
+
+    // 5. Coverage / estimated-volume note near the profile edge.
+    if let Some(note) = coverage_note(p, opts.kind) {
+        let note_font = (view.font - 2.0).max(9.0);
+        let top_y = (view.y_of)(p.low + p.step * n as f64);
+        let note_x = if opts.left_side { plot.x + 6.0 } else { plot.right() - 6.0 };
+        let note_align = if opts.left_side { Align::Left } else { Align::Right };
+        let note_y = if top_y - note_font - 6.0 >= plot.y {
+            top_y - 4.0
+        } else {
+            plot.y + note_font + 4.0
+        }
+        .min(plot.bottom() - 4.0);
+        f.text(note_x, note_y, note, Color::hex(0x9f9fa8), note_align, Baseline::Bottom, note_font, Some(pal.label_bg), Some(plot));
+    }
 }
 
 #[cfg(test)]
@@ -723,7 +806,9 @@ mod tests {
         ];
         let opts = Options { row_ticks: 10, ..Options::from_params(&[]) };
         let p = compute(&bars, &fp, 0.1, opts).expect("profile");
-        assert!(p.used_footprint);
+        assert!(p.coverage.has_real_delta());
+        assert_eq!((p.coverage.bars_covered, p.coverage.bars_total), (2, 2));
+        assert!((p.coverage.volume_share() - 1.0).abs() < 1e-9);
         assert!((p.step - 1.0).abs() < 1e-9);
         // Row at 101.0 has buy=35, sell=85 -> total=120 (POC), delta=-50.
         let r101 = ((101.0 - p.low) / p.step).round() as usize;
@@ -851,7 +936,7 @@ mod tests {
             ("manual", Options { row_ticks: 3, ..Options::from_params(&[]) }),
         ] {
             let p = compute(&bars_sol, &fp_sol, 0.01, opts).expect("sol profile");
-            assert!(p.used_footprint);
+            assert!(p.coverage.has_real_delta() && p.coverage.bars_covered == 1);
             assert!((p.step - 0.03).abs() < 1e-12, "{label}: expected step 0.03, got {}", p.step);
             assert!((p.low - 60.0).abs() < 1e-9, "{label}: expected base 60.0, got {}", p.low);
             assert_eq!(p.total.len(), 101, "{label}: expected 101 rows, got {}", p.total.len());
@@ -955,5 +1040,125 @@ mod tests {
             let count = aligned_row_count(lo, hi, s);
             assert!(count <= cap, "sweep ({t}, {lo}..{hi}, cap={cap}): step={s} produced {count} > {cap}");
         }
+    }
+
+    fn test_pal() -> Palette {
+        Palette {
+            up: Color::hex(0x74ff79),
+            up_off: false,
+            down: Color::hex(0x8f4ffe),
+            down_off: false,
+            volume: Palette::DEFAULT_VOLUME,
+            volume_off: false,
+            contour: Palette::DEFAULT_CONTOUR,
+            contour_off: false,
+            poc: Palette::DEFAULT_POC,
+            poc_width: 1.2,
+            poc_off: false,
+            va: Palette::DEFAULT_VA,
+            va_width: 1.2,
+            va_off: false,
+            vwap: Palette::DEFAULT_VWAP,
+            vwap_width: 1.5,
+            vwap_off: false,
+            label_bg: Color::hex(0x0b0e14).with_alpha(200),
+        }
+    }
+
+    fn uses_rgb(f: &Frame, c: Color) -> bool {
+        f.colors.chunks(4).any(|v| v[0] == c.r && v[1] == c.g && v[2] == c.b)
+    }
+
+    #[test]
+    fn no_footprint_with_taker_buy_leaves_zero_delta_and_keeps_bar_volume() {
+        let bars = vec![
+            bar(0, 1_000, 100.0, 103.0, 100.0, 102.0, 40.0, Some(35.0)),
+            bar(1, 2_000, 102.0, 105.0, 101.0, 101.5, 60.0, Some(10.0)),
+        ];
+        let opts = Options { row_ticks: 10, ..Options::from_params(&[]) };
+        let p = compute(&bars, &[], 0.1, opts).expect("profile");
+        assert!(p.up.iter().all(|&u| u == 0.0) && p.down.iter().all(|&d| d == 0.0), "every row delta must be 0");
+        assert!((p.total.iter().sum::<f64>() - 100.0).abs() < 1e-9, "bar volume preserved");
+        assert_eq!((p.coverage.bars_covered, p.coverage.bars_total), (0, 2));
+        assert_eq!(p.coverage.volume_covered, 0.0);
+        assert!((p.coverage.volume_total - 100.0).abs() < 1e-9);
+        assert!(!p.coverage.has_real_delta() && !p.coverage.estimated_source);
+    }
+
+    #[test]
+    fn one_of_two_bars_covered_reports_covered_delta_only_and_coverage() {
+        let bars = vec![
+            bar(0, 1_000, 100.0, 102.0, 100.0, 101.5, 40.0, Some(35.0)),
+            bar(1, 2_000, 102.0, 105.0, 103.0, 104.5, 60.0, Some(55.0)),
+        ];
+        let fp = vec![footprint::Bar { time: 1_000, levels: vec![(100.0, 25.0, 5.0), (101.0, 2.0, 8.0)], ..Default::default() }];
+        let opts = Options { row_ticks: 10, ..Options::from_params(&[]) };
+        let p = compute(&bars, &fp, 0.1, opts).expect("profile");
+        let r100 = p.row_of(100.0);
+        let r101 = p.row_of(101.0);
+        let r104 = p.row_of(104.0);
+        assert!(((p.up[r100] - p.down[r100]) - 20.0).abs() < 1e-9);
+        assert!(((p.up[r101] - p.down[r101]) - (-6.0)).abs() < 1e-9);
+        assert_eq!((p.up[r104], p.down[r104]), (0.0, 0.0), "uncovered bar contributes no delta");
+        assert!((p.total.iter().sum::<f64>() - 100.0).abs() < 1e-9);
+        assert_eq!((p.coverage.bars_covered, p.coverage.bars_total), (1, 2));
+        assert!((p.coverage.volume_covered - 40.0).abs() < 1e-9);
+        assert!((p.coverage.volume_share() - 0.4).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_bar_counts_as_covered_only_where_the_rows_hold_nine_tenths_of_it() {
+        let bars = vec![bar(0, 1_000, 100.0, 102.0, 100.0, 101.5, 10.0, None)];
+        let opts = Options { row_ticks: 10, ..Options::from_params(&[]) };
+        let one = vec![footprint::Bar { time: 1_000, levels: vec![(100.0, 1.0, 0.0)], ..Default::default() }];
+        let p = compute(&bars, &one, 0.1, opts).expect("profile");
+        assert_eq!(p.coverage.bars_covered, 0, "1 coin of 10 is not a covered bar");
+        assert!(p.coverage.has_real_delta() && (p.coverage.volume_share() - 0.1).abs() < 1e-9, "its volume still counts, exactly");
+        let nine = vec![footprint::Bar { time: 1_000, levels: vec![(100.0, 6.0, 3.0)], ..Default::default() }];
+        let p = compute(&bars, &nine, 0.1, opts).expect("profile");
+        assert_eq!(p.coverage.bars_covered, 1, "9 of 10 is");
+    }
+
+    #[test]
+    fn a_flat_bar_under_the_bars_source_splits_fifty_fifty() {
+        let bars = vec![bar(0, 1_000, 100.0, 102.0, 100.0, 101.0, 10.0, None), bar(1, 2_000, 101.0, 102.0, 100.0, 101.0, 10.0, None)];
+        let opts = Options { row_ticks: 10, use_footprint: false, ..Options::from_params(&[]) };
+        let p = compute(&bars, &[], 0.1, opts).expect("profile");
+        // bar 0 closes up (all bought), bar 1 is flat (half and half)
+        let (up, down): (f64, f64) = (p.up.iter().sum(), p.down.iter().sum());
+        assert!((up - 15.0).abs() < 1e-9 && (down - 5.0).abs() < 1e-9, "up {up} down {down}");
+    }
+
+    #[test]
+    fn render_with_no_footprint_draws_no_delta_rects_and_shows_coverage_note() {
+        let bars = vec![
+            bar(0, 1_000, 100.0, 104.0, 98.0, 103.0, 200.0, Some(150.0)),
+            bar(1, 2_000, 103.0, 105.0, 101.0, 102.0, 300.0, Some(100.0)),
+        ];
+        let pal = test_pal();
+        let x_of = |i: usize| 100.0 + i as f32 * 40.0;
+        let y_of = |price: f64| ((106.0 - price) / 10.0 * 400.0) as f32;
+        let view = View { plot: Rect { x: 0.0, y: 0.0, w: 800.0, h: 400.0 }, x_of: &x_of, y_of: &y_of, font: 11.0 };
+
+        for kind in [ProfileType::Delta, ProfileType::DeltaAndTotal] {
+            let opts = Options { kind, use_footprint: true, ..Options::from_params(&[]) };
+            let p = compute(&bars, &[], 0.1, opts).expect("profile");
+            let mut f = Frame::default();
+            f.begin(800.0, 400.0, 1.0, Color::hex(0x0b0e14));
+            paint(&mut f, &view, &p, opts, pal);
+            assert!(!uses_rgb(&f, pal.up), "{kind:?}: no positive delta rects without footprint");
+            assert!(!uses_rgb(&f, pal.down), "{kind:?}: no negative delta rects without footprint");
+            assert!(f.texts.iter().any(|t| t.text.contains("\u{0394} needs trade data")), "{kind:?}: coverage note present: {:?}", f.texts);
+        }
+
+        // Explicit Source = Bars draws estimated delta and labels it "est.".
+        let bars_opts = Options { kind: ProfileType::DeltaAndTotal, use_footprint: false, ..Options::from_params(&[]) };
+        let pb = compute(&bars, &[], 0.1, bars_opts).expect("bars profile");
+        assert!(pb.coverage.estimated_source);
+        let mut fb = Frame::default();
+        fb.begin(800.0, 400.0, 1.0, Color::hex(0x0b0e14));
+        paint(&mut fb, &view, &pb, bars_opts, pal);
+        assert!(uses_rgb(&fb, pal.up) || uses_rgb(&fb, pal.down), "Source = Bars draws estimated delta");
+        assert!(fb.texts.iter().any(|t| t.text.contains("est.")), "Source = Bars shows est. note: {:?}", fb.texts);
     }
 }

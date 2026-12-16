@@ -318,6 +318,10 @@ pub struct VolumeProfileData {
     pub vah_price: f64,
     pub val_price: f64,
     pub total_vol: f64,
+    /// Volume backed by real per-price buy/sell rows (the part `net_delta` is made from).
+    pub real_vol: f64,
+    /// True when real per-price buy/sell backs `net_delta`; false means there is no delta to show.
+    pub has_delta: bool,
     pub net_delta: f64,
     pub max_vol: f64,
     pub max_abs_delta: f64,
@@ -1750,10 +1754,26 @@ fn paint_vprofile(frame: &mut Frame, d: &Placed<'_>, a: (f32, f32), b: (f32, f32
     }
 
     if style.vp_summary.unwrap_or(true) {
-        let d_pct = if vp.total_vol > 0.0 { vp.net_delta / vp.total_vol * 100.0 } else { 0.0 };
-        let sign = if vp.net_delta >= 0.0 { "+" } else { "" };
-        let txt = format!("Vol {}  ·  Δ {}{} ({}%)  ·  VWAP {}", fmt_vp_vol(vp.total_vol), sign, fmt_vp_vol(vp.net_delta), fixed(d_pct, 1), format_price(vp.vwap, digits));
-        let fg = if vp.net_delta >= 0.0 { dpos_base } else { dneg_base };
+        let vol = fmt_vp_vol(vp.total_vol);
+        let vwap = format_price(vp.vwap, digits);
+        // The short text first, and the one that says how much of the volume the delta covers where it fits.
+        let (mut txt, fg, long) = if vp.has_delta {
+            // The percent is over the volume the delta is made from, not the estimated rest.
+            let base = if vp.real_vol > 0.0 { vp.real_vol } else { vp.total_vol };
+            let d_pct = fixed(if base > 0.0 { vp.net_delta / base * 100.0 } else { 0.0 }, 1);
+            let sign = if vp.net_delta >= 0.0 { "+" } else { "" };
+            let delta = fmt_vp_vol(vp.net_delta);
+            let long = (vp.total_vol > 0.0 && vp.real_vol < vp.total_vol * 0.995)
+                .then(|| format!("Vol {vol}  ·  Δ {sign}{delta} ({d_pct}% of {}% vol)  ·  VWAP {vwap}", (vp.real_vol / vp.total_vol * 100.0).round() as u32));
+            (format!("Vol {vol}  ·  Δ {sign}{delta} ({d_pct}%)  ·  VWAP {vwap}"), if vp.net_delta >= 0.0 { dpos_base } else { dneg_base }, long)
+        } else {
+            (format!("Vol {vol}  ·  Δ —  ·  VWAP {vwap}"), Color::hex(0x9f9fa8), None)
+        };
+        if let Some(long) = long {
+            if (long.chars().count() as f32 * (font * 0.62) + 12.0).max(80.0) <= x1 - x0.max(plot.x + 4.0) {
+                txt = long;
+            }
+        }
         let bx = x0.max(plot.x + 4.0);
         let by = (vp.y_bot + 4.0).min(plot.bottom() - 18.0);
         let bg = Color::hex(0x121216).with_alpha(230);

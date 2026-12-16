@@ -22,7 +22,7 @@ import {
   titleOf,
   unread,
 } from '../lib/alerts';
-import { api, errorText, type Alert, type AlertCondition } from '../lib/api';
+import { api, errorText, type Alert, type AlertCondition, type AlertLog } from '../lib/api';
 import { useDismiss } from '../lib/dismiss';
 import { confirmDialog } from '../lib/dialog';
 import { ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
@@ -48,9 +48,37 @@ interface Form {
   condition: AlertCondition;
   price: string;
   message: string;
+  repeat: boolean;
+  server: boolean;
 }
 
-const failed = (what: string) => (e: unknown) => toast({ tone: 'warn', title: what, body: errorText(e) });
+/** The venues the server can watch a price on with no page open. */
+const SERVER_VENUES: string[] = ['binance-spot', 'binance-perp', 'bybit-spot', 'bybit-perp'];
+const serverWatches = (market: string) => SERVER_VENUES.includes(parseMarket(market)?.venue ?? '');
+
+/** What a rule or script alert carries that a price alert has not. */
+type StudyAlert = Alert & {
+  timeframe?: string;
+  markets?: string[];
+  rule?: { any?: boolean; rows?: { source: string; op: string; target?: string }[] };
+};
+
+const isPriced = (a: Alert) => (a.kind ?? 'price') === 'price';
+
+/** A rule's or a script's alert has no level to be named by: its markets, kind and timeframe say it. */
+function studyTitle(a: StudyAlert): string {
+  const count = a.markets?.length ?? 0;
+  return [count > 1 ? tlf('{0} markets', count) : symbolOf(a.market), a.kind === 'rule' ? tl('Rule') : tl('Script'), a.timeframe].filter(Boolean).join(' · ');
+}
+
+/** A rule's rows, led by whether one of them or all of them must hold. */
+function ruleText(a: StudyAlert): string {
+  const rows = a.rule?.rows ?? [];
+  if (!rows.length) return '';
+  return `${a.rule?.any ? tl('any of') : tl('all of')}: ${rows.map((r) => [r.source, r.op, r.target].filter(Boolean).join(' ')).join(', ')}`;
+}
+
+const failed =(what: string) => (e: unknown) => toast({ tone: 'warn', title: what, body: errorText(e) });
 
 function MarketTag(props: { market: string }) {
   return (
@@ -129,9 +157,17 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
     const market = marketOf(chart);
     const p = lastPrice(chart.id);
     const price = p && p.market === market ? formatPrice(p.price, digitsFor(market, p.price)).replaceAll(',', '') : '';
-    setForm({ id: null, market, condition: 'crossing', price, message: '' });
+    setForm({ id: null, market, condition: 'crossing', price, message: '', repeat: false, server: false });
   };
-  const edit = (a: Alert) => setForm({ id: a.id, market: a.market, condition: a.condition, price: String(a.price), message: a.message ?? '' });
+  const edit = (a: Alert) =>
+    setForm({ id: a.id, market: a.market, condition: a.condition, price: String(a.price), message: a.message ?? '', repeat: !!a.repeat, server: !!a.server });
+
+  /** A log entry names no kind and keeps no level for a rule or script: the alert it came from says, while it lasts. */
+  const logTitle = (l: AlertLog) => {
+    if (l.price > 0) return titleOf(l);
+    const from = alertState.alerts.find((a) => a.id === l.alertId);
+    return from && !isPriced(from) ? studyTitle(from) : `${symbolOf(l.market)} · ${tl('Alert')}`;
+  };
 
   /** What the market costs now, which says which way a level is reached. */
   const marketPrice = (market: string): number | undefined => {
@@ -149,9 +185,10 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
       return;
     }
     const atPrice = marketPrice(f.market);
+    const server = f.server && serverWatches(f.market);
     try {
-      if (f.id === null) await createAlert(f.market, f.condition, price, f.message.trim() || null, atPrice);
-      else await editAlert(f.id, { condition: f.condition, price, message: f.message.trim() || null, atPrice });
+      if (f.id === null) await createAlert(f.market, f.condition, price, f.message.trim() || null, atPrice, { repeat: f.repeat, server });
+      else await editAlert(f.id, { condition: f.condition, price, message: f.message.trim() || null, atPrice, repeat: f.repeat, server });
       setForm(null);
     } catch (e) {
       failed(f.id === null ? 'Alert not created' : 'Alert not saved')(e);
@@ -301,6 +338,20 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
               {tl('Message')}
               <input placeholder={tl('Optional')} maxLength={280} value={f().message} onInput={(e) => setForm({ ...f(), message: e.currentTarget.value })} />
             </label>
+            <label>
+              {tl('Fires')}
+              <select value={f().repeat ? 'every' : 'once'} onChange={(e) => setForm({ ...f(), repeat: e.currentTarget.value === 'every' })}>
+                <option value="once">{tl('Once')}</option>
+                <option value="every">{tl('Every time')}</option>
+              </select>
+            </label>
+            <label class="al-check">
+              <input type="checkbox" checked={f().server && serverWatches(f().market)} disabled={!serverWatches(f().market)} onChange={(e) => setForm({ ...f(), server: e.currentTarget.checked })} />
+              <span>{tl('Watch on server when no page is open')}</span>
+            </label>
+            <Show when={!serverWatches(f().market)}>
+              <div class="al-form-hint">{tl('Binance and Bybit only')}</div>
+            </Show>
             <div class="al-form-actions">
               <button type="button" class="tb" onClick={() => setForm(null)}>
                 {tl('Cancel')}
@@ -319,8 +370,10 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
             {(a) => (
               <div class="al-row" classList={{ stopped: !a.active }} onClick={() => openMarket(a.market)}>
                 <div class="al-title">
-                  <Way condition={a.condition} level={a.price} startPrice={a.startPrice} />
-                  {titleOf(a)}
+                  <Show when={isPriced(a)} fallback={studyTitle(a)}>
+                    <Way condition={a.condition} level={a.price} startPrice={a.startPrice} />
+                    {titleOf(a)}
+                  </Show>
                 </div>
                 <Show when={a.message}>
                   <div class="al-message">{a.message}</div>
@@ -334,6 +387,15 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
                   <Show when={!a.active && a.triggeredAt}>
                     <span class="dim">• {formatAlertTime(a.triggeredAt!)}</span>
                   </Show>
+                  <Show when={a.repeat}>
+                    <span class="al-tag">{tl('every time')}</span>
+                  </Show>
+                  <Show when={a.server}>
+                    <span class="al-tag">{tl('server')}</span>
+                  </Show>
+                  <Show when={a.kind === 'rule' && ruleText(a)}>
+                    <span class="al-rows">{ruleText(a)}</span>
+                  </Show>
                 </div>
                 <div class="al-actions" onClick={(e) => e.stopPropagation()}>
                   <Show when={!a.active}>
@@ -341,9 +403,11 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
                       <Icon name="reset" size={13} />
                     </button>
                   </Show>
-                  <button data-tip="Edit" aria-label={tl('Edit')} onClick={() => edit(a)}>
-                    <Icon name="pencil" size={13} />
-                  </button>
+                  <Show when={isPriced(a)}>
+                    <button data-tip="Edit" aria-label={tl('Edit')} onClick={() => edit(a)}>
+                      <Icon name="pencil" size={13} />
+                    </button>
+                  </Show>
                   <button class="del" data-tip="Delete" aria-label={tl('Delete')} onClick={() => deleteAlert(a.id).catch(failed('Alert not deleted'))}>
                     <Icon name="trash" size={13} />
                   </button>
@@ -357,8 +421,10 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
             {(l) => (
               <div class="al-row" onClick={() => openMarket(l.market)}>
                 <div class="al-title">
-                  <Way condition={l.condition} level={l.price} startPrice={l.startPrice} />
-                  {titleOf(l)}
+                  <Show when={l.price > 0}>
+                    <Way condition={l.condition} level={l.price} startPrice={l.startPrice} />
+                  </Show>
+                  {logTitle(l)}
                 </div>
                 <Show when={l.message}>
                   <div class="al-message">{l.message}</div>
@@ -366,9 +432,11 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
                 <div class="al-sub">
                   <MarketTag market={l.market} />
                   <span class="dim">•</span>
-                  <span>
-                    {conditionLabel(l.condition)} {tl('at')} {formatPrice(l.value, digitsFor(l.market, l.value))}
-                  </span>
+                  <Show when={Number.isFinite(l.value)}>
+                    <span>
+                      {l.price > 0 ? conditionLabel(l.condition) : ''} {tl('at')} {formatPrice(l.value, digitsFor(l.market, l.value))}
+                    </span>
+                  </Show>
                   <span class="dim">• {formatAlertTime(l.time)}</span>
                 </div>
               </div>
