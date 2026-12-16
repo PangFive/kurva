@@ -318,16 +318,18 @@ function Dashboard(props: { onLocked(): void }) {
       <Show when={picking()}>
         {/* In a portal: closing the search on a press outside must not land that click on this dialog's backdrop. */}
         <Portal>
-          <SymbolSearch
-            initial=""
-            title={tl('Pair to record')}
-            onClose={() => setPicking(false)}
-            onSelect={(market) => {
-              const [venue, symbol] = market.split(':');
-              if (venue && symbol) addPair(venue, symbol);
-              else setPicking(false);
-            }}
-          />
+          <div class="adm-pick">
+            <SymbolSearch
+              initial=""
+              title={tl('Pair to record')}
+              onClose={() => setPicking(false)}
+              onSelect={(market) => {
+                const [venue, symbol] = market.split(':');
+                if (venue && symbol) addPair(venue, symbol);
+                else setPicking(false);
+              }}
+            />
+          </div>
         </Portal>
       </Show>
     </>

@@ -8,3 +8,6 @@
 
 .adm-kinds { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .adm-kinds .set-check { font-size: .8125rem; color: var(--muted); }
+
+/* SymbolSearch opened from Settings → Admin must sit above `.isd-backdrop` (z-index: 60). */
+.adm-pick > .backdrop { z-index: 80; }
