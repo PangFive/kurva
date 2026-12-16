@@ -56,6 +56,14 @@ const page = (step: number, columns: [time: number, price: number][], headers: R
   new Response(Float64Array.from([step, ...columns.flatMap(([t, price]) => [t, 1, price, price, 5])]).buffer, {
     headers: { 'content-type': 'application/octet-stream', ...headers },
   });
+const multiPage = (step: number, columns: [time: number, levels: [price: number, value: number][]][], headers: Record<string, string> = {}) =>
+  new Response(
+    Float64Array.from([
+      step,
+      ...columns.flatMap(([t, lvls]) => [t, lvls.length, lvls[0]?.[0] ?? 0, ...lvls.flat()]),
+    ]).buffer,
+    { headers: { 'content-type': 'application/octet-stream', ...headers } },
+  );
 const ownHeaders = (full = false, open = T + 10 * HOUR) => ({ 'x-book-interval-ms': String(HOUR), 'x-book-full': full ? '1' : '0', 'x-book-open': String(open) });
 
 const flush = async () => {
@@ -216,6 +224,83 @@ test('stop() forgets which source the columns came from', async () => {
         assert.equal(feeds.bookMeta().source, 'feed');
         feeds.stop();
         assert.equal(feeds.bookMeta().source, undefined);
+      } finally {
+        feeds.stop();
+      }
+    },
+  );
+});
+
+test('a narrow recording does not overwrite a wide feed column, and falls back when feed is absent', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  let feedDown = false;
+  await withFetch(
+    (u) => {
+      if (isOwn(u)) {
+        // Narrow ±$125 recording around mid, while feed spans $42,500.
+        return multiPage(
+          2,
+          [
+            [T + HOUR, [[42_500, 10], [42_750, 10]]],
+            [T + 2 * HOUR, [[42_520, 10], [42_770, 10]]],
+          ],
+          ownHeaders(true, T + 10 * HOUR),
+        );
+      }
+      if (feedDown) return new Response('unavailable', { status: 503 });
+      return multiPage(10, [
+        [T, [[21_500, 5], [64_000, 5]]],
+        [T + HOUR, [[21_500, 5], [64_000, 5]]],
+      ]);
+    },
+    async () => {
+      const { held, engine } = fakeEngine();
+      const feeds = new StudyFeeds(() => engine);
+      try {
+        feeds.follow('binance-perp:BTCUSDT', '1h', 'bookheat');
+        await flush();
+        // T + HOUR has wide feed: narrow recording does NOT overwrite it.
+        assert.equal(held.cols.get(T + HOUR), 21_500);
+        // T + 2*HOUR has no feed column: narrow recording fills it as fallback.
+        assert.equal(held.cols.get(T + 2 * HOUR), 42_520);
+        assert.equal(feeds.bookMeta().source, 'own+feed');
+
+        // On an older page where own claims full=1, narrow own still lets the feed be fetched.
+        feeds.visibleFrom(T);
+        await flush();
+        assert.equal(held.cols.get(T), 21_500);
+      } finally {
+        feeds.stop();
+      }
+    },
+  );
+});
+
+test('a wide feed column arriving later replaces an earlier narrow recording', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  let feedAvailable = false;
+  await withFetch(
+    (u) => {
+      if (isOwn(u)) {
+        return multiPage(2, [[T + HOUR, [[42_500, 10], [42_750, 10]]]], ownHeaders(false, T + 10 * HOUR));
+      }
+      if (!feedAvailable) return new Response('unavailable', { status: 503 });
+      return multiPage(10, [[T + HOUR, [[21_500, 5], [64_000, 5]]]]);
+    },
+    async () => {
+      const { held, engine } = fakeEngine();
+      const feeds = new StudyFeeds(() => engine);
+      try {
+        feeds.follow('binance-perp:BTCUSDT', '1h', 'bookheat');
+        await flush();
+        assert.equal(held.cols.get(T + HOUR), 42_500);
+        assert.equal(feeds.bookMeta().source, 'own');
+
+        feedAvailable = true;
+        t.mock.timers.tick(5_000);
+        await flush();
+        assert.equal(held.cols.get(T + HOUR), 21_500);
+        assert.equal(feeds.bookMeta().source, 'feed');
       } finally {
         feeds.stop();
       }

@@ -130,6 +130,38 @@ async function readBook(url: string, signal?: AbortSignal): Promise<BookRead | n
   }
 }
 
+/** A recorded column narrower than this share of the feed's price span is too thin to replace it. */
+const OWN_MIN_FEED_SPAN_RATIO = 0.25;
+
+/** Price span (`max - min`) of a column's `[price, value, …]` levels; 0 with fewer than two distinct prices. */
+function columnPriceSpan(levels: Float64Array): number {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (let i = 0; i + 1 < levels.length; i += 2) {
+    const p = levels[i]!;
+    if (Number.isFinite(p) && p > 0) {
+      if (p < lo) lo = p;
+      if (p > hi) hi = p;
+    }
+  }
+  return hi > lo ? hi - lo : 0;
+}
+
+/** Widest price span across every column in a binary heatmap page. */
+function pageMaxSpan(all: Float64Array | null | undefined): number {
+  if (!all || all.length < 4) return 0;
+  let maxSpan = 0;
+  let i = 1;
+  while (i + 2 < all.length) {
+    const n = Math.max(0, all[i + 1]!);
+    const levels = all.subarray(i + 3, i + 3 + n * 2);
+    i += 3 + n * 2;
+    const span = columnPriceSpan(levels);
+    if (span > maxSpan) maxSpan = span;
+  }
+  return maxSpan;
+}
+
 /** The liquidity heatmap as loaded so far: its columns by time, each `[price, value, …]`. */
 interface BookPages {
   key: string;
@@ -145,6 +177,8 @@ interface BookPages {
   interval: number;
   loading: boolean;
   done: boolean;
+  /** Widest price span seen in the feed's columns, used to reject narrow recordings. */
+  feedSpan: number;
   /** The server's recording of this market, asked until it says there is none. */
   own?: { url: string; tailUrl: string };
   /** The times whose column is the recording's. */
@@ -271,11 +305,15 @@ export class StudyFeeds {
       const at = end === undefined ? '' : `&end=${Math.floor(end)}`;
       const feedUrl = overrideUrl ?? `${book.url}${at}`;
       const own = book.own ? readBook(`${overrideUrl ? book.own.tailUrl : book.own.url}${at}`, signal) : null;
-      // The newest page asks both at once; an older one asks the feed only for what the recording does not wholly cover.
+      // The newest page asks both at once; an older one asks the feed only when the recording does not wholly cover it with comparable price depth.
       const feed =
         !own || end === undefined
           ? readBook(feedUrl, signal)
-          : own.then((o) => (o?.full ? null : readBook(feedUrl, signal)));
+          : own.then((o) =>
+              o?.full && !(book.feedSpan > 0 && pageMaxSpan(o.values) < book.feedSpan * OWN_MIN_FEED_SPAN_RATIO)
+                ? null
+                : readBook(feedUrl, signal),
+            );
       const [mine, theirs] = await Promise.all([own, feed]);
       if (this.book !== book) return;
       // No recording of this market: not asked again on this chart.
@@ -285,6 +323,8 @@ export class StudyFeeds {
         book.ownOpen = mine.open;
       }
       if (!mine?.values && !theirs?.values) return;
+      const theirsSpan = pageMaxSpan(theirs?.values);
+      if (theirsSpan > book.feedSpan) book.feedSpan = theirsSpan;
       const before = book.oldest;
       if (theirs?.values) this.mergeBook(book, theirs.values, false);
       if (mine?.values) this.mergeBook(book, mine.values, true);
@@ -320,9 +360,19 @@ export class StudyFeeds {
       if (own) {
         // The column still filling is the feed's while it has one: the recording writes it up to a minute late.
         if (t >= book.ownOpen && book.cols.has(t) && !book.ownTimes.has(t)) continue;
+        // A recording covering far less price range than the feed must not replace a full-range feed column.
+        if (book.feedSpan > 0 && columnPriceSpan(levels) < book.feedSpan * OWN_MIN_FEED_SPAN_RATIO && book.cols.has(t) && !book.ownTimes.has(t)) {
+          continue;
+        }
         book.ownTimes.add(t);
       } else {
-        if (book.ownTimes.has(t) && t < book.ownOpen) continue;
+        if (book.ownTimes.has(t) && t < book.ownOpen) {
+          const prev = book.cols.get(t);
+          const colSpan = columnPriceSpan(levels);
+          const prevSpan = prev !== undefined ? columnPriceSpan(prev) : 0;
+          const prevNarrow = prev !== undefined && book.feedSpan > 0 && prevSpan < book.feedSpan * OWN_MIN_FEED_SPAN_RATIO && colSpan > prevSpan;
+          if (!prevNarrow) continue;
+        }
         book.ownTimes.delete(t);
       }
       book.cols.set(t, levels);
@@ -454,7 +504,7 @@ export class StudyFeeds {
           const own = mode === 'single' && RECORDABLE_VENUES.has(parseMarket(market)?.venue ?? '')
             ? { url: recorded(BOOK_PAGE), tailUrl: recorded(BOOK_TAIL_LIMIT) }
             : undefined;
-          this.book = { key: sig, sym, url, tailUrl, unit, mode, step: 0, cols: new Map(), mids: new Map(), oldest: Infinity, interval: 0, loading: false, done: false, own, ownTimes: new Set(), ownInterval: 0, ownOpen: 0 };
+          this.book = { key: sig, sym, url, tailUrl, unit, mode, step: 0, cols: new Map(), mids: new Map(), oldest: Infinity, interval: 0, loading: false, done: false, feedSpan: 0, own, ownTimes: new Set(), ownInterval: 0, ownOpen: 0 };
           this.bookPending = true;
         }
         jobs.push(this.bookPage(this.book!, undefined, ac.signal, fresh || this.book!.cols.size === 0 ? undefined : tailUrl));
