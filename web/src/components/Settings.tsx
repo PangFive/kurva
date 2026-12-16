@@ -210,7 +210,6 @@ function Row(props: { label: string; tip?: string; children: JSX.Element }) {
 function AccountSection() {
   return (
     <>
-      <h2>{tl('Account')}</h2>
       <p class="lead">
         {tl('Your drawings, journal, layout, watchlists and alerts are kept on the server. Sign in with Telegram and they follow you — after clearing this browser\'s history, or on another device, sign in again to have them back.')}
       </p>
@@ -278,7 +277,6 @@ function TelegramSection() {
 
   return (
     <>
-      <h2>{tl('Telegram alerts')}</h2>
       <p class="lead">{tl('Price alerts and the signals you turn on fire on the server, so they reach these chats whether or not a tab is open.')}</p>
       <Show when={status()} fallback={<div class="dim">{error() ?? tl('Reading…')}</div>}>
         {(s) => (
@@ -632,7 +630,6 @@ function ThemesSection() {
 function LayoutsSection() {
   return (
     <>
-      <h2>{tl('Layouts')}</h2>
       <p class="lead">{tl('Start from a recommended layout, keep your own by name, or carry one as a file. The same as Layouts in the top bar.')}</p>
       <div class="set-card">
         <LayoutsMenu inSettings />
@@ -721,7 +718,6 @@ function ExchangesCard() {
 function AdvancedSection(props: { onClose(): void }) {
   return (
     <>
-      <h2>{tl('Advanced')}</h2>
       <p class="lead">{tl('What signing in does for you, by hand, and the switches to start over.')}</p>
       <div class="set-card">
         <h3>{tl('Browser id')}</h3>
@@ -1255,12 +1251,12 @@ const CHART_SECTIONS: { id: string; label: string; icon: IconName; keywords: str
   { id: 'account', label: 'Account', icon: 'user', keywords: 'account profile sync telegram trading layouts advanced' },
   { id: 'admin', label: 'Admin', icon: 'disk', keywords: 'admin recorder record recording server password pairs pair retention keep prune order book trades bubbles' },
 ];
-const ACCOUNT_SECTIONS: { id: string; label: string; icon: IconName }[] = [
-  { id: 'account', label: 'Account', icon: 'user' },
-  { id: 'telegram', label: 'Telegram', icon: 'send' },
-  { id: 'trading', label: 'Trading accounts', icon: 'layers' },
-  { id: 'layouts', label: 'Layouts', icon: 'layout' },
-  { id: 'advanced', label: 'Advanced', icon: 'command' },
+const ACCOUNT_TABS: { id: string; label: string }[] = [
+  { id: 'account', label: 'Account' },
+  { id: 'telegram', label: 'Telegram' },
+  { id: 'trading', label: 'Trading accounts' },
+  { id: 'layouts', label: 'Layouts' },
+  { id: 'advanced', label: 'Advanced' },
 ];
 /** The section open last, for the next time Settings opens. */
 const section = settingsSection;
@@ -1276,7 +1272,7 @@ const tradingOpen = () => import.meta.env.DEV || !!session();
 
 export function Settings(props: { onClose(): void }) {
   const [query, setQuery] = createSignal('');
-  const isAccountMode = () => ACCOUNT_SECTIONS.some((s) => s.id === section());
+  const isAccountTab = () => ACCOUNT_TABS.some((s) => s.id === section());
   const visibleChartSections = () => {
     const q = query().trim().toLowerCase();
     if (!q) return CHART_SECTIONS;
@@ -1298,14 +1294,13 @@ export function Settings(props: { onClose(): void }) {
       d.theme = base;
     });
   };
-  const activeSectionLabel = () =>
-    [...CHART_SECTIONS, ...ACCOUNT_SECTIONS].find((s) => s.id === section())?.label ?? '';
+  const activeSectionLabel = () => (isAccountTab() ? 'Account' : CHART_SECTIONS.find((s) => s.id === section())?.label ?? '');
   return (
     <div class="isd-backdrop" onPointerDown={() => props.onClose()}>
       <div
         class="isd isd-settings dialog settings"
         role="dialog"
-        aria-label={tl(isAccountMode() ? 'Account & workspace' : 'Chart settings')}
+        aria-label={tl('Chart settings')}
         tabIndex={-1}
         ref={(el) => queueMicrotask(() => el.focus())}
         onPointerDown={(e) => e.stopPropagation()}
@@ -1317,61 +1312,53 @@ export function Settings(props: { onClose(): void }) {
         }}
       >
         <aside class="isd-side">
-          <div class="isd-title">{tl(isAccountMode() ? 'Account & workspace' : 'Chart settings')}</div>
-          <div class="isd-place">{tl(isAccountMode() ? 'Sync & profile' : 'Applies to all charts')}</div>
+          <div class="isd-title">{tl('Chart settings')}</div>
+          <div class="isd-place">{tl('Applies to all charts')}</div>
           <nav class="isd-nav set-nav">
-            <Show
-              when={!isAccountMode()}
-              fallback={
-                <>
-                  <button onClick={() => setSection('appearance')}>
-                    <span>← {tl('Chart settings')}</span>
-                  </button>
-                  <For each={ACCOUNT_SECTIONS.filter((s) => s.id !== 'trading' || tradingOpen())}>
-                    {(s) => (
-                      <button classList={{ on: section() === s.id }} onClick={() => setSection(s.id)}>
-                        <Icon name={s.icon} size={14} />
-                        <span>{tl(s.label)}</span>
-                      </button>
-                    )}
-                  </For>
-                  <button onClick={() => setSection('admin')}>
-                    <Icon name="disk" size={14} />
-                    <span>{tl('Admin')}</span>
-                  </button>
-                </>
-              }
-            >
-              <For each={visibleChartSections()}>
-                {(s) => (
-                  <button classList={{ on: section() === s.id }} onClick={() => setSection(s.id)}>
-                    <Icon name={s.icon} size={14} />
-                    <span>{tl(s.label)}</span>
-                  </button>
-                )}
-              </For>
-            </Show>
+            <For each={visibleChartSections()}>
+              {(s) => (
+                <button classList={{ on: section() === s.id || (s.id === 'account' && isAccountTab()) }} onClick={() => setSection(s.id)}>
+                  <Icon name={s.icon} size={14} />
+                  <span>{tl(s.label)}</span>
+                </button>
+              )}
+            </For>
           </nav>
         </aside>
         <section class="isd-main">
           <header>
             <span class="isd-heading">{tl(activeSectionLabel())}</span>
-            <Show when={!isAccountMode()}>
-              <input
-                class="isd-search"
-                placeholder={tl('Search settings')}
-                value={query()}
-                onInput={(e) => {
-                  setQuery(e.currentTarget.value);
-                  const first = visibleChartSections()[0];
-                  if (first && !visibleChartSections().some((s) => s.id === section())) setSection(first.id);
-                }}
-              />
-            </Show>
+            <input
+              class="isd-search"
+              placeholder={tl('Search settings')}
+              value={query()}
+              onInput={(e) => {
+                setQuery(e.currentTarget.value);
+                const first = visibleChartSections()[0];
+                if (first && !visibleChartSections().some((s) => s.id === section() || (s.id === 'account' && isAccountTab()))) setSection(first.id);
+              }}
+            />
             <button class="isd-x" aria-label={tl('Close')} onClick={() => props.onClose()}>
               ✕
             </button>
           </header>
+          <Show when={isAccountTab()}>
+            <nav class="set-tabs" role="tablist" aria-label={tl('Account')}>
+              <For each={ACCOUNT_TABS.filter((s) => s.id !== 'trading' || tradingOpen())}>
+                {(t) => (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={section() === t.id}
+                    classList={{ on: section() === t.id }}
+                    onClick={() => setSection(t.id)}
+                  >
+                    {tl(t.label)}
+                  </button>
+                )}
+              </For>
+            </nav>
+          </Show>
           <div class="isd-body set-body">
             <Show when={section() === 'appearance'}><AppearanceSection /></Show>
             <Show when={section() === 'text'}><TextSection /></Show>
@@ -1394,7 +1381,7 @@ export function Settings(props: { onClose(): void }) {
             <Show when={section() === 'advanced'}><AdvancedSection onClose={props.onClose} /></Show>
           </div>
           <footer>
-            <Show when={!isAccountMode() && section() !== 'admin' && section() !== 'sounds'}>
+            <Show when={!isAccountTab() && section() !== 'admin' && section() !== 'sounds'}>
               <button class="isd-restore" onClick={resetAllChartSettings}>
                 {tl('Reset all')}
               </button>

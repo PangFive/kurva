@@ -2776,6 +2776,12 @@ body { background: var(--border); font-feature-settings: 'tnum' 1; }
 .dom-walls-row.sel .num { color: #facc15; font-weight: 700; }
 
 /* ---- Dark Matte Dialog UI (matched to IndicatorDialog `.isd`) ---- */
+.isd-settings .set-tabs { display: flex; gap: 4px; padding: 0 20px 10px; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; flex: none; }
+.isd-settings .set-tabs::-webkit-scrollbar { display: none; }
+.isd-settings .set-tabs button { flex: none; padding: 6px 12px; border-radius: 8px; border: 0; color: var(--dim); font-size: .75rem; font-weight: 500; white-space: nowrap; }
+.isd-settings .set-tabs button:hover { color: var(--text); background: var(--surface-2); }
+.isd-settings .set-tabs button.on { background: var(--surface-3); color: var(--text); font-weight: 600; }
+.isd-settings .set-tabs + .set-body { padding-top: 14px; }
 .isd-settings .set-body { padding: 4px 20px 14px; gap: 14px; font-size: .8125rem; }
 .isd-settings .set-body h2 { font-size: .875rem; font-weight: 600; margin: 4px 0 0; }
 .isd-settings .set-card { background: color-mix(in oklab, var(--surface-2) 65%, var(--surface)); border-color: var(--border); border-radius: 10px; padding: 14px 16px; gap: 10px; }
@@ -2796,6 +2802,7 @@ body { background: var(--border); font-feature-settings: 'tnum' 1; }
 .isd-settings .btn { height: 30px; padding: 0 12px; border-radius: 8px; font-size: .75rem; }
 .isd-settings .btn.primary { height: 32px; padding: 0 16px; background: var(--text); border-color: var(--text); color: var(--surface); font-weight: 600; border-radius: 8px; }
 @media (max-width: 640px) {
+  .isd-settings .set-tabs { padding: 0 14px 10px; }
   .isd-settings .set-row .label { flex-basis: 100%; }
 }
 .dom-walls-empty { padding: 18px 12px; text-align: center; color: var(--text-3); }
