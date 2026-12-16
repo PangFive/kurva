@@ -79,8 +79,7 @@ export const RETENTIONS: readonly { value: Retention; label: string }[] = [
 /** The kinds a pair can record, with the view each one feeds. */
 export const KIND_CHOICES: readonly { value: Kind; label: string; tip: string }[] = [
   { value: 'book', label: 'Order book', tip: 'Columns for the depth heatmap, sampled every two seconds' },
-  { value: 'trades', label: 'All trades', tip: 'Every print, for the footprint' },
-  { value: 'orders', label: 'Large orders', tip: 'Taker orders over the floor, for the bubbles' },
+  { value: 'trades', label: 'All trades', tip: 'Every print, for footprint, delta and bubbles' },
 ];
 
 /** The venues whose streams this build records: spot and perpetuals of two exchanges. */

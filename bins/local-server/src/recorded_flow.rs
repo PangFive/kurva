@@ -347,7 +347,6 @@ struct LargeAsk {
     to: i64,
     min_usd: f64,
     min_qty: f64,
-    floor: f64,
 }
 
 /// The newest `MAX_ROWS` large trades of the span, keyed by time and place among its millisecond.
@@ -388,43 +387,42 @@ fn read_large(pair: &Path, ask: &LargeAsk) -> Option<Value> {
     let older_days = days.len() > MAX_DAYS;
     let days = &days[days.len().saturating_sub(MAX_DAYS)..];
 
-    let fits = |o: &Trade, floor: f64| {
-        o.time >= ask.from && o.time <= ask.to && o.price * o.qty >= floor && o.qty >= ask.min_qty
+    let fits = |o: &Trade| {
+        o.time >= ask.from && o.time <= ask.to && o.price * o.qty >= ask.min_usd && o.qty >= ask.min_qty
     };
     let mut rows = Rows::default();
     let mut cover = Cover::default();
-    // Joins the raw prints of the days that have no orders file, as the recorder joins them.
+    // Joins the raw prints per taker order on the fly from the stored per-tick trades.
     let mut joiner = Aggregator::new(4_096, 1.0);
-    let floor = ask.min_usd.max(ask.floor);
     let gap = |time: i64| move |prev: i64| time - prev > LARGE_GAP_MS;
     let (from, to) = (ask.from.saturating_sub(LARGE_GAP_MS), ask.to.saturating_add(1));
     for &day in days {
-        if let Some(path) = orders_files.get(&day) {
-            if let Some(o) = joiner.flush_open() {
-                rows.push(o, fits(&o, floor));
-            }
-            blocks_between(std::iter::once(path), Kind::Orders, from, to, |head, payload| {
-                let Ok(block) = orders::decode(payload, u32::from(head.decimals), head.base_time) else { return };
-                for o in block {
-                    cover.push(o.time, gap(o.time));
-                    rows.push(o, fits(&o, ask.min_usd));
-                }
-            });
-        } else if let Some(path) = trades_files.get(&day) {
+        if let Some(path) = trades_files.get(&day) {
             blocks_between(std::iter::once(path), Kind::Trades, from, to, |head, payload| {
                 let Ok(block) = rawtrades::decode(payload, head.base_time) else { return };
                 for t in block {
                     cover.push(t.time, gap(t.time));
                     joiner.push(t.time, t.price, t.qty, t.buy);
                     for o in joiner.take_closed() {
-                        rows.push(o, fits(&o, floor));
+                        rows.push(o, fits(&o));
                     }
+                }
+            });
+        } else if let Some(path) = orders_files.get(&day) {
+            if let Some(o) = joiner.flush_open() {
+                rows.push(o, fits(&o));
+            }
+            blocks_between(std::iter::once(path), Kind::Orders, from, to, |head, payload| {
+                let Ok(block) = orders::decode(payload, u32::from(head.decimals), head.base_time) else { return };
+                for o in block {
+                    cover.push(o.time, gap(o.time));
+                    rows.push(o, fits(&o));
                 }
             });
         }
     }
     if let Some(o) = joiner.flush_open() {
-        rows.push(o, fits(&o, floor));
+        rows.push(o, fits(&o));
     }
 
     // Where the page was filled it starts at its oldest row; where older days were left, at the first day read.
@@ -513,24 +511,21 @@ pub async fn orderflow(State(state): State<AppState>, Query(q): Query<FlowQuery>
 
 /// `GET /api/recorded/large-trades`: see `docs/recorder-api.md`.
 pub async fn large_trades(State(state): State<AppState>, Query(q): Query<LargeQuery>) -> Response {
-    let Some((venue, symbol, pair)) = q.market.as_deref().and_then(|m| pair_of(&state.recorder.root(), m)) else {
+    let Some((_, _, pair)) = q.market.as_deref().and_then(|m| pair_of(&state.recorder.root(), m)) else {
         return not_recorded();
     };
-    let floor = state
-        .recorder
-        .config()
-        .await
-        .pairs
-        .iter()
-        .find(|p| p.venue == venue && p.symbol.eq_ignore_ascii_case(&symbol))
-        .map_or(DEFAULT_FLOOR, |p| p.floor);
+    let min_qty = q.min_qty.filter(|v| v.is_finite()).unwrap_or(0.0).max(0.0);
+    let min_usd = match q.min.filter(|v| v.is_finite()) {
+        Some(m) => m.max(0.0),
+        None if min_qty > 0.0 => 0.0,
+        None => DEFAULT_FLOOR,
+    };
     let to = q.to.filter(|v| *v > 0).map_or_else(now_ms, epoch_ms).min(now_ms());
     let ask = LargeAsk {
         from: q.from.filter(|v| *v > 0).map_or_else(|| to.saturating_sub(DAY), epoch_ms).min(to),
         to,
-        min_usd: q.min.filter(|v| v.is_finite()).unwrap_or(0.0).max(0.0),
-        min_qty: q.min_qty.filter(|v| v.is_finite()).unwrap_or(0.0).max(0.0),
-        floor,
+        min_usd,
+        min_qty,
     };
     read_page(move || read_large(&pair, &ask)).await
 }
@@ -706,13 +701,16 @@ mod tests {
         let (_, coins) = get(addr, &format!("{base}&minQty=300")).await;
         assert_eq!(coins["list"][0]["turnoverTime"], t + 30_000);
 
-        // A day with prints and no orders: joined per taker order, over the pair's floor.
+        // A day with prints and no orders: joined per taker order, over the requested floor (default $10k).
         let raw = state.recorder.root().join("binance-spot/BTCUSDT");
-        write_trades(&raw, &[print(t, 100.0, 80.0, true, 1), print(t + 2, 100.0, 40.0, true, 2), print(t + 1_000, 100.0, 1.0, false, 3), print(t + 2_000, 100.0, 1.0, true, 4)]);
+        write_trades(&raw, &[print(t, 100.0, 80.0, true, 1), print(t + 2, 100.0, 40.0, true, 2), print(t + 1_000, 100.0, 1.0, false, 3), print(t + 2_000, 100.0, 30.0, true, 4)]);
         let (_, joined) = get(addr, &format!("large-trades?market=binance-spot:BTCUSDT&from={t}&to={}", t + 5_000)).await;
         let list = joined["list"].as_array().unwrap();
         assert_eq!(list.len(), 1, "{joined}");
         assert_eq!((list[0]["baseVol"].clone(), list[0]["turnoverNumber"].clone()), (json!(120.0), json!(2)));
+        // Lowering min below $10k recalculates from stored per-tick trades.
+        let (_, smaller) = get(addr, &format!("large-trades?market=binance-spot:BTCUSDT&from={t}&to={}&min=2500", t + 5_000)).await;
+        assert_eq!(smaller["list"].as_array().unwrap().len(), 2, "{smaller}");
     }
 
     #[tokio::test]

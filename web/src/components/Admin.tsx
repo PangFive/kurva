@@ -6,7 +6,7 @@
  */
 import { createSignal, For, onMount, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
-import { admin, type AdminStatus, KIND_CHOICES, type Kind, type PairConfig, pairMarket, RECORDABLE, RECORDABLE_VENUES, type RecorderConfig, type Retention, RETENTIONS } from '../lib/admin';
+import { admin, type AdminStatus, KIND_CHOICES, type Kind, type PairConfig, pairMarket, RECORDABLE, type RecorderConfig, type Retention, RETENTIONS } from '../lib/admin';
 import { errorText } from '../lib/api';
 import { confirmDialog } from '../lib/dialog';
 import { ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
@@ -22,7 +22,15 @@ const size = (bytes: number): string =>
 /** `Binance Perp`, `Bybit`: a venue as the pair's own venue label names it. */
 const venueName = (venue: string): string => exchangeOfVenue(venue).name + (venue.endsWith('-perp') ? ` ${tl('Perp')}` : '');
 
-const clone = (config: RecorderConfig): RecorderConfig => JSON.parse(JSON.stringify(config)) as RecorderConfig;
+const clone = (config: RecorderConfig): RecorderConfig => {
+  const next = JSON.parse(JSON.stringify(config)) as RecorderConfig;
+  next.pairs = next.pairs.map((p) => ({
+    ...p,
+    kinds: p.kinds.filter((k) => k === 'book' || k === 'trades'),
+    bookVenue: p.venue,
+  }));
+  return next;
+};
 
 /** The password field, until the cookie is set. */
 function Unlock(props: { onOpen(): void }) {
@@ -92,8 +100,7 @@ function Dashboard(props: { onLocked(): void }) {
     const pair = pairs()[i];
     if (!pair) return;
     const kinds = pair.kinds.includes(kind) ? pair.kinds.filter((k) => k !== kind) : [...pair.kinds, kind];
-    const bookVenue = kind === 'book' && !pair.bookVenue ? (RECORDABLE.has(pair.venue) ? pair.venue : RECORDABLE_VENUES[0]) : pair.bookVenue;
-    setPair(i, { kinds, bookVenue });
+    setPair(i, { kinds, bookVenue: pair.venue });
   };
   const addPair = (venue: string, symbol: string) => {
     setPicking(false);
@@ -106,7 +113,7 @@ function Dashboard(props: { onLocked(): void }) {
       return;
     }
     setError(null);
-    setDraft((d) => (d ? { ...d, pairs: [...d.pairs, { venue, symbol, kinds: ['trades', 'orders'], bookVenue: venue, floor: 10_000 }] } : d));
+    setDraft((d) => (d ? { ...d, pairs: [...d.pairs, { venue, symbol, kinds: ['trades'], bookVenue: venue, floor: 10_000 }] } : d));
   };
 
   const save = async () => {
@@ -231,39 +238,6 @@ function Dashboard(props: { onLocked(): void }) {
                 </For>
               </div>
             </div>
-            <Show when={pair.kinds.includes('book')}>
-              <div class="set-row">
-                <span class="label" data-tip={tl('Whose order book this pair records. Its own venue unless another is picked.')}>
-                  {tl('Book from')}
-                </span>
-                <div class="grow">
-                  <select class="box wide" value={pair.bookVenue ?? pair.venue} onChange={(e) => setPair(i(), { bookVenue: e.currentTarget.value })}>
-                    <For each={RECORDABLE_VENUES}>{(v) => <option value={v}>{venueName(v)}</option>}</For>
-                  </select>
-                </div>
-              </div>
-            </Show>
-            <Show when={pair.kinds.includes('orders')}>
-              <div class="set-row">
-                <span class="label" data-tip={tl('Dollars a taker order must pass to become a bubble')}>
-                  {tl('Bubble floor')}
-                </span>
-                <div class="grow set-inline">
-                  <span class="dim">$</span>
-                  <input
-                    class="box num"
-                    type="number"
-                    min={0}
-                    step={1000}
-                    value={pair.floor}
-                    onChange={(e) => {
-                      const floor = Number(e.currentTarget.value);
-                      if (Number.isFinite(floor) && floor >= 0) setPair(i(), { floor });
-                    }}
-                  />
-                </div>
-              </div>
-            </Show>
             <div class="set-row">
               <span class="label" data-tip={tl('How long this pair is kept. Older day files are deleted on their own.')}>
                 {tl('Keep for')}
@@ -310,7 +284,7 @@ function Dashboard(props: { onLocked(): void }) {
           + {tl('Add a pair')}
         </button>
       </div>
-      <p class="note dim">{tl('Trades, bubbles and books are recorded from Binance and Bybit (spot and perpetuals). Another venue keeps its chart live from the browser, as before.')}</p>
+      <p class="note dim">{tl('Trades and books are recorded from Binance and Bybit (spot and perpetuals). Another venue keeps its chart live from the browser, as before.')}</p>
 
       <Show when={error()}>{(e) => <div class="warn">▲ {e()}</div>}</Show>
       <Show when={note() && !error()}>{(n) => <div class="dim">{n()}</div>}</Show>
