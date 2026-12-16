@@ -1208,7 +1208,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     const idx = spec.kind === 'bookheat' ? 14 : 12;
     return (['sm', 'md', 'lg', 'xl'] as const)[Math.round(spec.params[idx] ?? 1)] ?? 'md';
   };
-  /** Live order book feed for the liquidity heatmap's right-edge profile (Auto or Live book). */
+  /** Live order book feed for the liquidity heatmap's right-edge profile (Auto or Live book) and its live tape. */
   const bookLiveWanted = createMemo(() => {
     if (props.training || isRatio(market()) || isIdxMarket(market())) return false;
     const spec = activeHeatmapSpec();
@@ -1217,7 +1217,9 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     const profileOn = Math.round(at(3, 1)) !== 0;
     const show = Math.round(at(7, 0));
     const source = Math.round(at(16, 0));
-    return profileOn && show !== 1 && source !== 2;
+    const forProfile = profileOn && show !== 1 && source !== 2;
+    const forTape = show !== 2 && Math.round(at(22, 1)) === 1;
+    return forProfile || forTape;
   });
   let liveBookMarket = '';
   createEffect(() => {
@@ -2922,7 +2924,9 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           <Show when={status().bookSource}>
             {(source) => (
               <div class="dim" style={{ position: 'absolute', left: '8px', bottom: '28px', 'font-size': '.625rem', 'pointer-events': 'none' }}>
-                {tlf('Walls · heatmap: {0}', source())}
+                {status().heatmapSource && status().heatmapSource !== source()
+                  ? `${tl('Walls')}: ${source()} · ${tl('Heatmap')}: ${tl(status().heatmapSource!)}`
+                  : tlf('Walls · heatmap: {0}', source())}
               </div>
             )}
           </Show>
@@ -3011,6 +3015,9 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
               const barPct = () => m().data.barPct ?? 0;
               const curPrice = () => m().data.curPrice ?? 0;
               const radiusR = () => Math.floor(rows() / 2);
+              // What the engine adds beside the typed matrix: each row's distance from the price, and a cell off the live tape.
+              const extra = () => m().data as { pctFromPrice?: number[]; source?: string };
+              const fromPrice = () => extra().pctFromPrice?.[m().data.row];
               return (
                 <div
                   class={`mx-matrix-card mx-matrix-${magnifierSize()}`}
@@ -3022,7 +3029,9 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                   <div class="mx-matrix-head">
                     <div class="mx-matrix-head-col">
                       <span class="mx-matrix-time">{fmtTime(curTime(), true)}</span>
-                      <span class="mx-matrix-ago">{fmtAgo(curTime(), m().data.latestTime)}</span>
+                      <Show when={extra().source === 'live'} fallback={<span class="mx-matrix-ago">{fmtAgo(curTime(), m().data.latestTime)}</span>}>
+                        <span class="mx-matrix-ohlc up">● {tl('Live')}</span>
+                      </Show>
                     </div>
                     <div class="mx-matrix-head-col right">
                       <Show when={barClose() > 0}>
@@ -3032,6 +3041,9 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                         </span>
                       </Show>
                       <span class="mx-matrix-step">↕ {formatPrice(m().data.step, 1)}</span>
+                      <Show when={fromPrice() !== undefined}>
+                        <span class="mx-matrix-step">{tlf('{0} from price', `${fromPrice()! >= 0 ? '+' : ''}${fromPrice()!.toFixed(2)}%`)}</span>
+                      </Show>
                     </div>
                   </div>
                   <div class="mx-matrix-grid" style={{ 'grid-template-columns': `repeat(${cols()}, 1fr) auto` }}>

@@ -493,6 +493,13 @@ async fn append_block(
     }
 }
 
+/// Another module's test writes a book day exactly as the recorder does.
+#[cfg(test)]
+pub(crate) fn write_book_day(folder: &Path, day: i64, step: f64, columns: &[heat::Column]) {
+    let header = Header { version: recfile::VERSION_FRAMED, kind: Kind::Book, decimals: 2, base_time: day * DAY, step };
+    append_block_sync(folder, header, &heat::encode(columns), &mut HashSet::new()).unwrap();
+}
+
 /// Every valid block of a day file on disk (v1 or v2, crash tails skipped).
 #[cfg(test)]
 fn read_day_blocks(folder: &Path, kind: Kind, day: i64) -> Vec<(Header, Vec<u8>)> {
@@ -542,14 +549,42 @@ impl Snapshot {
         }
     }
 
-    /// The price step a day's columns use: about a percent of the price either
-    /// side of the middle row.
-    fn step_for(mid: f64) -> f64 {
-        if mid > 0.0 {
-            10f64.powf(mid.log10().floor() - 4.0)
-        } else {
-            1.0
+    /// The price step a new day's columns use, taken from how far this book
+    /// reaches: the smallest 1, 2 or 5 of a power of ten that fits its farther
+    /// side into half the rows less one (the floors of a price and of the mid can
+    /// differ by a row more than their distance), and never finer than the
+    /// closest two levels (the price tick, as far as the book shows it). The
+    /// reach counts for at most 10 % of the mid, so one far order does not
+    /// coarsen the whole day; what lies beyond the rows is clipped. A day already
+    /// on disk keeps the step it began with.
+    fn day_step(&self) -> f64 {
+        let mid = self.mid();
+        if !(mid > 0.0 && mid.is_finite()) {
+            return 1.0;
         }
+        let mut prices: Vec<f64> = self.bids.iter().chain(&self.asks).map(|(p, _)| *p).collect();
+        prices.sort_by(f64::total_cmp);
+        let half = (mid - prices[0]).max(prices[prices.len() - 1] - mid).min(0.10 * mid);
+        // One price alone has no reach to go by.
+        if !(half > 0.0) {
+            return 10f64.powf(mid.log10().floor() - 4.0);
+        }
+        // Rounded to the book's own 1e-8, so a tick of 0.1 is not 0.100000000006.
+        let tick = prices
+            .windows(2)
+            .map(|w| ((w[1] - w[0]) * BookState::SCALE).round() / BookState::SCALE)
+            .filter(|gap| *gap > 0.0)
+            .reduce(f64::min)
+            .unwrap_or(0.0);
+        let want = (2.0 * half / (heat::ROWS - 2) as f64).max(tick);
+        let power = want.log10().floor() as i32;
+        // Divided, not multiplied by a negative power: 2 / 10^4 is exactly 0.0002.
+        let nice = |n: f64| if power < 0 { n / 10f64.powi(-power) } else { n * 10f64.powi(power) };
+        [1.0, 2.0, 5.0]
+            .into_iter()
+            .map(nice)
+            .find(|step| *step >= want * (1.0 - 1e-9))
+            .unwrap_or_else(|| nice(10.0))
     }
 
     /// The column at `k`: the book summed into `heat::ROWS` rows of `step` around
@@ -1574,19 +1609,17 @@ async fn book_once(
                 if state.snapshot.is_empty() || last_book_update.is_none_or(|at| at.elapsed() >= timings.book_stale) {
                     continue;
                 }
-                let mid = state.snapshot.mid();
-                if !(mid > 0.0) {
+                if !(state.snapshot.mid() > 0.0) {
                     continue;
                 }
-                let step = Snapshot::step_for(mid);
                 let now = now_ms();
                 let today = utc_day(now);
                 let cat_dec = recorder.price_decimals(venue, &pair.symbol);
-                let day = day.get_or_insert_with(|| BookDay::open_or_new(folder, today, step, cat_dec));
+                let day = day.get_or_insert_with(|| BookDay::open_or_new(folder, today, state.snapshot.day_step(), cat_dec));
                 if today > day.day {
                     day.flush(recorder, &key, folder, last, checked).await;
                     recorder.note_dropped(&key, day.columns.len() as u64);
-                    *day = BookDay::open_or_new(folder, today, step, cat_dec);
+                    *day = BookDay::open_or_new(folder, today, state.snapshot.day_step(), cat_dec);
                 } else if today < day.day {
                     continue;
                 }
@@ -1725,7 +1758,7 @@ mod tests {
     #[test]
     fn a_book_column_puts_bids_under_the_middle_and_asks_over_it() {
         let snapshot = Snapshot { bids: vec![(99.0, 5.0), (100.0, 2.0)], asks: vec![(101.0, 3.0), (100.0, 1.0)] };
-        let step = Snapshot::step_for(snapshot.mid());
+        let step = snapshot.day_step();
         let column = snapshot.column(7, step);
         assert_eq!(column.k, 7);
         let mid_price = snapshot.mid();
@@ -1735,13 +1768,101 @@ mod tests {
         assert_eq!(heat::size_of(column.q[heat::MID]).round(), 3.0);
     }
 
+    /// A book of `levels` either side of `mid`, both counted in ticks of
+    /// `1 / per_unit`: one a tick from the middle, then every `every` ticks.
+    fn book_of_ticks(mid: i64, per_unit: f64, levels: i64, every: i64) -> Snapshot {
+        let side = |sign: i64| {
+            (0..levels).map(|i| ((mid + sign * (1 + i * every)) as f64 / per_unit, 1.0)).collect::<Vec<_>>()
+        };
+        Snapshot { bids: side(-1), asks: side(1) }
+    }
+
+    /// Every level of `book` has a row in a column of `step`.
+    fn all_levels_fit(book: &Snapshot, step: f64) -> bool {
+        let base = book.column(0, step).base;
+        book.bids.iter().chain(&book.asks).all(|(p, _)| (0..heat::ROWS as i64).contains(&((p / step).floor() as i64 - base)))
+    }
+
     #[test]
-    fn the_step_keeps_a_column_window_at_about_a_percent_of_the_price() {
-        for price in [0.0001234, 2.5, 100.0, 100_000.0] {
-            let step = Snapshot::step_for(price);
-            let window = step * heat::ROWS as f64;
-            assert!(window / price > 0.005 && window / price < 0.05, "price {price} step {step}");
-        }
+    fn a_deep_fine_ticked_book_takes_the_step_that_fits_its_reach() {
+        // BTC at 44 700, every 0.1 filled, 1000 levels a side: ±100.
+        let book = book_of_ticks(447_000, 10.0, 1_000, 1);
+        assert_eq!(book.day_step(), 1.0);
+        assert!(all_levels_fit(&book, 1.0));
+        // Five levels a side reach half a dollar: the tick holds the step up.
+        assert_eq!(book_of_ticks(447_000, 10.0, 5, 1).day_step(), 0.1);
+    }
+
+    #[test]
+    fn a_thin_book_spread_wide_takes_a_wider_step() {
+        // 0.5 with a 0.0001 tick, a level every 7 ticks out to ±8 %.
+        let mut book = book_of_ticks(5_000, 10_000.0, 58, 7);
+        book.bids.push((0.4998, 1.0));
+        let step = book.day_step();
+        assert_eq!(step, 0.0005);
+        assert!(all_levels_fit(&book, step));
+        assert!(step * heat::MID as f64 / 0.5 >= 0.08);
+    }
+
+    #[test]
+    fn one_far_order_counts_as_a_tenth_of_the_mid() {
+        let near = |far: f64| Snapshot { bids: vec![(0.4999, 1.0)], asks: vec![(0.5001, 1.0), (far, 1.0)] };
+        assert_eq!(near(5.0).day_step(), 0.0005);
+        assert_eq!(near(5.0).day_step(), near(0.55).day_step());
+    }
+
+    #[test]
+    fn the_farthest_level_is_inside_the_window() {
+        // Mid 10 000.5, the far ask 127.6 over it: at a step of 1 that is 128 rows up.
+        let book = Snapshot { bids: vec![(10_000.4, 1.0)], asks: vec![(10_000.6, 1.0), (10_128.1, 7.0)] };
+        let step = book.day_step();
+        assert_eq!(step, 2.0);
+        let column = book.column(0, step);
+        let row = (10_128.1 / step).floor() as i64 - column.base;
+        assert!(row < heat::ROWS as i64);
+        assert_eq!(heat::size_of(column.q[row as usize]).round(), 7.0);
+        assert!(all_levels_fit(&book, step));
+    }
+
+    #[test]
+    fn a_book_with_no_reach_takes_the_old_step() {
+        assert_eq!(Snapshot::default().day_step(), 1.0);
+        let lone = Snapshot { bids: vec![(0.5, 1.0)], asks: Vec::new() };
+        assert_eq!(lone.day_step(), 10f64.powf(-5.0));
+    }
+
+    #[test]
+    fn a_day_keeps_the_step_it_began_with() {
+        let dir = tmp_dir("first-step");
+        let day = utc_day(now_ms());
+        let deep = book_of_ticks(447_000, 10.0, 1_000, 1);
+        let first = BookDay::open_or_new(&dir, day, deep.day_step(), Some(1));
+        assert_eq!(first.step, 1.0);
+        write_book_day(&dir, day, first.step, &[deep.column(1, first.step)]);
+        let wider = book_of_ticks(447_000, 10.0, 1_000, 10);
+        assert_eq!(wider.day_step(), 10.0);
+        let again = BookDay::open_or_new(&dir, day, wider.day_step(), Some(1));
+        assert_eq!((again.step, again.last_k), (1.0, 1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_day_begun_with_the_old_narrow_step_keeps_it_and_reads_back() {
+        let dir = tmp_dir("old-step");
+        let day = utc_day(now_ms());
+        let snapshot = Snapshot { bids: vec![(59_999.0, 2.0)], asks: vec![(60_001.0, 3.0)] };
+        let old = snapshot.column(10, 1.0);
+        let header = Header { version: recfile::VERSION_FRAMED, kind: Kind::Book, decimals: 1, base_time: day * DAY, step: 1.0 };
+        append_block_sync(&dir, header, &heat::encode(std::slice::from_ref(&old)), &mut HashSet::new()).unwrap();
+        let book = BookDay::open_or_new(&dir, day, snapshot.day_step(), Some(1));
+        assert_eq!((book.step, book.last_k), (1.0, 10), "not the step a new day would take");
+        assert_eq!(load_book_columns(&dir, day), vec![old]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_reader_of_the_book_counts_time_in_the_same_samples() {
+        assert_eq!(BOOK_SAMPLE.as_millis() as i64, crate::book_history::SAMPLE_MS);
     }
 
     #[test]
@@ -1781,7 +1902,7 @@ mod tests {
         assert_eq!(state.snapshot.bids, vec![(99_990.0, 5.5)]);
         assert_eq!(state.snapshot.asks, vec![(100_010.0, 3.5), (100_020.0, 1.5)]);
 
-        let step = Snapshot::step_for(state.snapshot.mid());
+        let step = state.snapshot.day_step();
         let col = state.snapshot.column(42, step);
         let dir = tmp_dir("binance-book");
         let mut checked = HashSet::new();

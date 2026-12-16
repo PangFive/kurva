@@ -5,6 +5,11 @@
  * starts, refetches the latest page after a live stream gap, and packs the
  * 7-column level array `[price, buy, sell, buyUsd, sellUsd, buyCnt, sellCnt]`
  * for WASM `set_footprint_ext`.
+ *
+ * Where the server records the pair's trades (`/api/recorded/orderflow`, the
+ * same rows), the recording's whole bars take the place of the feed's over the
+ * span it covers, its partial bars fill only what the feed lacks, and a venue
+ * the feed does not carry shows the recording alone. It is only read here.
  */
 import { parseMarket, symbolOf } from './markets';
 import { tfMs } from './timeframes';
@@ -51,6 +56,43 @@ export const RETRY_BASE_MS = 1_500;
 export const RETRY_MAX_MS = 60_000;
 /** The server's answer for a venue the history feed does not carry. */
 const NO_HISTORY_REASON = 'no history for this venue';
+/** The venues whose trades the server's recorder can hold. */
+const RECORDABLE_VENUES = new Set(['binance-spot', 'binance-perp', 'bybit-spot', 'bybit-perp']);
+/** The bar lengths `/api/recorded/orderflow` folds. */
+const RECORDED_INTERVALS = new Set(['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '12h', '1d']);
+/** The bars of one page of either source. */
+const PAGE_SIZE = 1_000;
+/** Pages of the recording read for one span, at the most (a page holds up to 1000 bars or five days). */
+const MAX_RECORDED_PAGES = 32;
+/** How often the server is asked whether a market is recorded: one an admin ticks shows up within this. */
+export const RECORDED_PROBE_MS = 5 * 60_000;
+/** A probe or a recorded read that failed waits this long. */
+export const RECORDED_RETRY_MS = 10_000;
+/** The recorder writes once a minute: a later read starts this far before the one before it. */
+const RECORDED_LAG_MS = 120_000;
+
+/**
+ * The first moment (ms) of the server's recording of any of `kinds` for exactly this venue and symbol;
+ * `null` when it holds none, `undefined` when it could not be asked. Another venue's is never taken.
+ */
+export async function recordedSince(market: string, kinds: readonly ('trades' | 'orders')[]): Promise<number | null | undefined> {
+  const ref = parseMarket(market);
+  if (!ref || !RECORDABLE_VENUES.has(ref.venue)) return null;
+  const symbol = ref.symbol.toUpperCase();
+  if (!/^[A-Z0-9_]+$/.test(symbol)) return null;
+  try {
+    const res = await fetch(`/data/rec/${ref.venue}/${symbol}/index.json`);
+    if (!res.ok) return undefined;
+    const body = (await res.json()) as { kinds?: Record<string, { days?: string[] } | undefined> };
+    let first = Infinity;
+    for (const kind of kinds) {
+      for (const day of body.kinds?.[kind]?.days ?? []) first = Math.min(first, Date.parse(`${day}T00:00:00Z`));
+    }
+    return Number.isFinite(first) ? first : null;
+  } catch {
+    return undefined;
+  }
+}
 
 /** When the bar opening at `t` closes: its length on, but a month's bar ends with the calendar month. */
 function barCloseMs(t: number, interval: string): number {
@@ -214,6 +256,24 @@ export class FlowHistoryFeed {
   private retryAt = 0;
   /** The time, replaceable by a test. */
   clock: () => number = () => Date.now();
+  /** The recording's whole bars: each takes the place of the feed's row for its time. */
+  private whole = new Map<number, FlowHistoryBar>();
+  /** Bars the recording holds only part of: they fill a time the feed lacks. */
+  private partials = new WeakSet<FlowHistoryBar>();
+  /** Where the server's recording of this market starts (`null`: none), and when that was last asked. */
+  private recSince: number | null = null;
+  private recProbedAt = -Infinity;
+  /** The feed's latest page asks, counted: the recording's newest bars are read once for each. */
+  private asks = 0;
+  /** The oldest time the recording was read back to, when its newest was read, and the feed ask that read went with. */
+  private recFrom = Infinity;
+  private recReadAt = 0;
+  private recAsk = 0;
+  /** The row width the recording was last folded to. */
+  private recStep: number | undefined;
+  private recRetryAt = 0;
+  /** The recorded read under way: the next waits for it. */
+  private recRun: Promise<unknown> = Promise.resolve();
   /**
    * The history packed, made again only when its bars change; `version` counts those changes.
    * Without the newest bar: that row is the feed's forming one, possibly partial, and the live tape owns it.
@@ -243,7 +303,8 @@ export class FlowHistoryFeed {
   joinAt(): number | undefined {
     if (!Number.isFinite(this.newest)) return undefined;
     const close = barCloseMs(this.newest, this.interval);
-    return this.latestAt >= close + CLOSE_SETTLE_MS ? close : this.newest;
+    // A whole recorded bar is whole whenever it was read.
+    return this.whole.has(this.newest) || this.latestAt >= close + CLOSE_SETTLE_MS ? close : this.newest;
   }
 
   /**
@@ -349,15 +410,147 @@ export class FlowHistoryFeed {
     this.capped = false;
     this.failures = 0;
     this.retryAt = 0;
+    this.whole.clear();
+    this.partials = new WeakSet();
+    this.recSince = null;
+    this.recProbedAt = -Infinity;
+    this.recFrom = Infinity;
+    this.recReadAt = 0;
+    this.recAsk = this.asks;
+    this.recStep = undefined;
+    this.recRetryAt = 0;
   }
 
-  /** Ensures latest page (and older pages back to `needBeforeMs`) is fetched. */
+  /** Ensures latest page (and older pages back to `needBeforeMs`) is fetched, then the server's recording over it. */
   async ensure(market: string, interval: string, needBeforeMs?: number, onPage?: () => void): Promise<boolean> {
     this.reset(market, interval);
-    if (!orderflowInstrument(market)) {
-      this.noOlder = true;
-      return false;
+    const feed = orderflowInstrument(market) !== null;
+    const added = feed && (await this.ensureFeed(market, interval, needBeforeMs, onPage));
+    const recorded = await this.ensureRecorded(market, interval, needBeforeMs, feed, onPage);
+    if (!feed && this.recSince === null) this.noOlder = true;
+    return added || recorded;
+  }
+
+  private ensureRecorded(market: string, interval: string, needBeforeMs: number | undefined, feed: boolean, onPage?: () => void): Promise<boolean> {
+    const venue = parseMarket(market)?.venue;
+    if (!venue || !RECORDABLE_VENUES.has(venue) || !RECORDED_INTERVALS.has(interval)) return Promise.resolve(false);
+    // One at a time: the chart's tick, its paging and a gap each call `ensure`.
+    const run = this.recRun.then(() => this.readRecorded(market, interval, needBeforeMs, feed, onPage));
+    this.recRun = run.catch(() => false);
+    return run;
+  }
+
+  /**
+   * The recording over the span shown: the feed's own bars' span where the venue has a feed, else its
+   * newest page and further back as asked. Read whole once, then only its newest bars (each time the
+   * feed's latest page is asked for again) and whatever older span has come into view.
+   */
+  private async readRecorded(market: string, interval: string, needBeforeMs: number | undefined, feed: boolean, onPage?: () => void): Promise<boolean> {
+    const key = `${market}|${interval}`;
+    if (key !== this.key) return false;
+    const now = this.clock();
+    if (now - this.recProbedAt >= RECORDED_PROBE_MS) {
+      this.recProbedAt = now;
+      const since = await recordedSince(market, ['trades']);
+      if (key !== this.key) return false;
+      if (since === undefined) this.recProbedAt = now - RECORDED_PROBE_MS + RECORDED_RETRY_MS;
+      else this.recSince = since;
     }
+    if (this.recSince === null || now < this.recRetryAt) return false;
+
+    const iv = tfMs(interval);
+    const page = now - PAGE_SIZE * iv;
+    const wanted = feed ? (Number.isFinite(this.oldestLoaded) ? this.oldestLoaded : page) : Math.min(needBeforeMs ?? Infinity, page);
+    const floor = Math.max(wanted, this.recSince);
+    const step = feed ? this.feedStep() : undefined;
+    // Folded before the feed's row width was known, or to another one: fold it all again.
+    if (step !== undefined && this.recStep !== undefined && Math.abs(step - this.recStep) > step * 1e-6) this.recFrom = Infinity;
+
+    let changed = false;
+    const read = async (from: number, to: number | undefined): Promise<boolean> => {
+      for (let n = 0; n < MAX_RECORDED_PAGES; n++) {
+        const width = step ?? this.recStep;
+        const qs =
+          `market=${encodeURIComponent(market)}&interval=${encodeURIComponent(interval)}&from=${Math.floor(from)}` +
+          (to !== undefined ? `&to=${Math.floor(to)}` : '') +
+          (width !== undefined ? `&step=${width}` : '');
+        let body: { ok?: boolean; bars?: FlowHistoryBar[]; partial?: number[]; next?: number | null; step?: number; at?: number };
+        try {
+          const res = await fetch(`/api/recorded/orderflow?${qs}`);
+          // Nothing recorded in this span.
+          if (res.status === 404) return key === this.key;
+          if (!res.ok) throw new Error(`recorded ${res.status}`);
+          body = (await res.json()) as typeof body;
+          if (!body.ok || !Array.isArray(body.bars)) throw new Error('recorded: not a page');
+        } catch {
+          this.recRetryAt = this.clock() + RECORDED_RETRY_MS;
+          return false;
+        }
+        if (key !== this.key) return false;
+        if (body.step !== undefined && body.step > 0) this.recStep = body.step;
+        // With no feed, the recording's newest page is the latest page.
+        if (!feed && to === undefined) this.latestAt = typeof body.at === 'number' && body.at > 0 ? Math.min(body.at, this.clock()) : now;
+        if (this.takeRecorded(body.bars, body.partial ?? [], feed)) {
+          changed = true;
+          onPage?.();
+        }
+        if (!body.next || body.next < from) break;
+        to = body.next;
+      }
+      return true;
+    };
+
+    const first = this.recFrom === Infinity;
+    const newer = first || (feed ? this.recAsk !== this.asks : now - this.recReadAt >= SETTLE_REREAD_GAP_MS);
+    if (newer) {
+      if (!feed) this.lastAsk = now;
+      const since = first ? floor : Math.max(floor, Math.floor((this.recReadAt - RECORDED_LAG_MS) / iv) * iv - iv);
+      const asked = this.asks;
+      if (!(await read(since, undefined))) return changed;
+      this.recReadAt = now;
+      this.recAsk = asked;
+      if (first) this.recFrom = floor;
+    }
+    if (floor < this.recFrom && (await read(floor, this.recFrom - 1))) this.recFrom = floor;
+    return changed;
+  }
+
+  /** The row width of the feed's own bars: the narrowest in its latest page, so the recording folds onto the same rows. */
+  private feedStep(): number | undefined {
+    let step = Infinity;
+    for (const [pageKey, page] of this.pages) {
+      if (!pageKey.endsWith('|latest')) continue;
+      for (const b of page) for (const lv of b.levels) if (lv[1] > lv[0] && lv[1] - lv[0] < step) step = lv[1] - lv[0];
+    }
+    return Number.isFinite(step) ? Number(step.toPrecision(10)) : undefined;
+  }
+
+  private takeRecorded(bars: FlowHistoryBar[], partial: number[], feed: boolean): boolean {
+    const part = new Set(partial);
+    const take: FlowHistoryBar[] = [];
+    const now = this.clock();
+    for (const b of bars) {
+      // The feed's paging goes on from its own oldest bar: the recording never moves it.
+      if (feed && Number.isFinite(this.oldestLoaded) && b.t < this.oldestLoaded) continue;
+      if (!part.has(b.t)) {
+        this.whole.set(b.t, b);
+        take.push(b);
+        continue;
+      }
+      // Part of a bar never takes the place of a whole row, and the forming one is the tape's.
+      if (this.whole.has(b.t) || barCloseMs(b.t, this.interval) + CLOSE_SETTLE_MS > now) continue;
+      // It fills a hole inside the feed's bars, never runs past their newest: that row may still be partial.
+      if (feed && Number.isFinite(this.oldestLoaded) && b.t >= this.newest) continue;
+      const held = this.barsByTime.get(b.t);
+      if (held && !this.partials.has(held)) continue;
+      this.partials.add(b);
+      take.push(b);
+    }
+    return this.ingest(take, !feed);
+  }
+
+  /** The history feed's latest page, and older pages back to `needBeforeMs`. */
+  private async ensureFeed(market: string, interval: string, needBeforeMs?: number, onPage?: () => void): Promise<boolean> {
     const sym = symbolOf(market).toUpperCase();
     let anyAdded = false;
 
@@ -377,6 +570,7 @@ export class FlowHistoryFeed {
       const gapAtStart = this.gapGen;
       const askedAt = this.clock();
       this.lastAsk = askedAt;
+      this.asks += 1;
       this.loadingKeys.add(latestKey);
       try {
         const qs =
@@ -483,12 +677,13 @@ export class FlowHistoryFeed {
     return anyAdded;
   }
 
-  private ingest(bars: FlowHistoryBar[]): boolean {
+  private ingest(bars: FlowHistoryBar[], moveOldest = true): boolean {
     let changed = false;
-    for (const b of bars) {
+    for (const row of bars) {
+      const b = this.whole.get(row.t) ?? row;
       // At the cap the history starts at its oldest bar held: an older row is not taken back, to be let go again.
       if (this.capped && b.t < this.oldestLoaded) continue;
-      if (b.t < this.oldestLoaded) this.oldestLoaded = b.t;
+      if (moveOldest && b.t < this.oldestLoaded) this.oldestLoaded = b.t;
       if (b.t > this.newest) this.newest = b.t;
       const held = this.barsByTime.get(b.t);
       if (held === b) continue;
@@ -515,6 +710,7 @@ export class FlowHistoryFeed {
       }
       this.oldestLoaded = times[drop]!;
       this.capped = true;
+      for (const t of [...this.whole.keys()]) if (t < this.oldestLoaded) this.whole.delete(t);
       for (const [pageKey, page] of [...this.pages]) {
         if (pageKey.endsWith('|latest')) continue;
         if (page.every((b) => b.t < this.oldestLoaded)) this.pages.delete(pageKey);
@@ -618,7 +814,9 @@ export class FlowHistoryFeed {
       if (this.capped && r.time < this.oldestLoaded) continue;
       const i = at.get(r.time);
       if (i !== undefined) {
-        if (r.time < newest) continue;
+        // A server bar holding only part of its time gives way to this browser's where that holds more.
+        const held = this.barsByTime.get(r.time);
+        if (r.time < newest && !(held && this.partials.has(held))) continue;
         const ours = r.levels.reduce((s, [, buy, sell]) => s + buy + sell, 0);
         if (ours <= bars[i]!.vol) continue;
         replaced.add(i);

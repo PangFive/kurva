@@ -1,7 +1,7 @@
 // Cumulative Volume Delta
 // What market buyers took less what market sellers did, added up bar by bar.
-// Exact where the exchange reports its buyers, as Binance does; elsewhere each
-// bar is estimated from where it closed in its range. It starts again from zero
+// Real only: a bar without the exchange's taker buys has no delta, and the sum
+// restarts from zero at the next bar that has them. It also starts again from zero
 // as the chosen period turns over: a session is a UTC day.
 pane own
 input reset = "None" from "None", "Session", "Week", "Month", "Year", "Quarter" "Reset"

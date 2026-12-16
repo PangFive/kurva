@@ -241,7 +241,7 @@ pub fn day_name(day: i64) -> String {
 }
 
 /// The day a file name stands for.
-fn parse_day(name: &str) -> Option<i64> {
+pub(crate) fn parse_day(name: &str) -> Option<i64> {
     let mut it = name.split('-');
     let y = it.next()?.parse::<i64>().ok()?;
     let m = it.next()?.parse::<i64>().ok()?;

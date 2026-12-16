@@ -526,7 +526,7 @@ fn run_with_buyers(src: &str, inputs: &[f64], c: &[Candle]) -> Output {
 
 #[test]
 fn delta_and_cvd_read_the_buyers_and_match_the_cvd_study() {
-    // Every third bar with no buyers reported, as a market that leaves some out: those are estimated.
+    // Every third bar with no buyers reported, as a market that leaves some out: those have no delta.
     let c: Vec<Candle> = candles().into_iter().enumerate().map(|(i, c)| Candle { taker_buy: (i % 3 != 0).then_some(c.volume * (0.3 + (i % 5) as f64 * 0.1)), ..c }).collect();
     for (reset, choice) in [(0, 0.0), (1, 1.0), (2, 2.0), (3, 3.0), (4, 4.0), (5, 5.0)] {
         let out = run_with_buyers(source("cvd"), &[choice], &c);
@@ -534,8 +534,10 @@ fn delta_and_cvd_read_the_buyers_and_match_the_cvd_study() {
         let want = &study.lines.iter().find(|l| l.key == "cvd").unwrap().values;
         same(&format!("cvd reset {reset}"), line(&out, "CVD"), want, false);
     }
-    let smoothed = run_with_buyers(source("cvd"), &[0.0, 1.0, 9.0], &c);
-    let study = compute_study(&parse_studies("cvd:0:0:9", 12)[0], &c);
+    // Rarer gaps for the average, which starts again after each one and needs nine bars.
+    let rare: Vec<Candle> = candles().into_iter().enumerate().map(|(i, c)| Candle { taker_buy: (i % 40 != 0).then_some(c.volume * (0.3 + (i % 5) as f64 * 0.1)), ..c }).collect();
+    let smoothed = run_with_buyers(source("cvd"), &[0.0, 1.0, 9.0], &rare);
+    let study = compute_study(&parse_studies("cvd:0:0:9", 12)[0], &rare);
     same("cvd ema", line(&smoothed, "EMA"), &study.lines.iter().find(|l| l.key == "ema").unwrap().values, false);
     assert!(line(&run_with_buyers(source("cvd"), &[], &c), "EMA").iter().all(|v| v.is_nan()), "no average unless asked");
 
@@ -543,11 +545,12 @@ fn delta_and_cvd_read_the_buyers_and_match_the_cvd_study() {
     let study = compute_study(&parse_studies("volumedelta", 12)[0], &c);
     same("volume delta", line(&out, "Delta"), &study.lines[0].values, false);
 
-    // With no buyers column at all, every bar is estimated, as the study does without them.
+    // With no buyers column at all, no bar has a delta: nothing is estimated, here or in the study.
     let bare: Vec<Candle> = c.iter().map(|c| Candle { taker_buy: None, ..*c }).collect();
     let out = run_source("cvd", &[], &bare);
     let study = compute_study(&parse_studies("cvd", 12)[0], &bare);
-    same("cvd estimated", line(&out, "CVD"), &study.lines.iter().find(|l| l.key == "cvd").unwrap().values, false);
+    assert!(line(&out, "CVD").iter().all(|v| v.is_nan()));
+    assert!(study.lines.iter().find(|l| l.key == "cvd").unwrap().values.iter().all(|v| v.is_none()));
 }
 
 #[test]
@@ -559,9 +562,11 @@ fn cvd_starts_again_where_its_condition_holds_and_delta_is_still_a_name() {
     let bars = Bars { time: &time, open: &open, high: &high, low: &low, close: &close, volume: &volume, buy: &buy, others: &[] };
     let src = "pane own\ndelta = 1\nplot(delta(), \"D\")\nplot(cvd(), \"All\")\nplot(cvd(bar == 2), \"Again\")\nplot(delta, \"Name\")";
     let out = run(src, &[], &bars, 2).unwrap();
-    assert_eq!(line(&out, "D"), [4.0, -6.0, 6.0, 0.0], "the last bar's close is mid-range: no buyers reported, none estimated");
-    assert_eq!(line(&out, "All"), [4.0, -2.0, 4.0, 4.0]);
-    assert_eq!(line(&out, "Again"), [4.0, -2.0, 6.0, 6.0]);
+    for (name, want) in [("D", [4.0, -6.0, 6.0]), ("All", [4.0, -2.0, 4.0]), ("Again", [4.0, -2.0, 6.0])] {
+        let got = line(&out, name);
+        assert_eq!(&got[..3], want, "{name}");
+        assert!(got[3].is_nan(), "{name}: the last bar reports no buyers, and none is estimated");
+    }
     assert_eq!(line(&out, "Name"), [1.0; 4], "a variable may still be called delta");
     fails("if close > 0 {\n  x = cvd()\n}", 2, "outside if");
 }
@@ -583,7 +588,7 @@ fn another_market_is_asked_for_then_read_at_the_charts_bars() {
     let bare = Bars { time: &time, open: &open, high: &high, low: &low, close: &close, volume: &volume, buy: &[], others: &[] };
     let first = run(src, &[], &bare, 2).unwrap();
     assert_eq!(first.wanted, ["bybit-perp", "okx-spot:ETH"], "asked for once each, in order; an empty name is no market");
-    assert!(line(&first, "C").iter().all(|v| *v == 0.0) && line(&first, "D").iter().all(|v| v.is_nan()));
+    assert!(line(&first, "C").iter().all(|v| v.is_nan()) && line(&first, "D").iter().all(|v| v.is_nan()));
     assert_eq!(line(&first, "Own"), [100.0; 4], "the chart's own bars as ever");
 
     let bybit = Other { market: "bybit-perp", open: &t[0], high: &t[1], low: &t[2], close: &t[3], volume: &t[4], buy: &t[5] };
@@ -593,12 +598,12 @@ fn another_market_is_asked_for_then_read_at_the_charts_bars() {
     let out = run(src, &[], &bars, 2).unwrap();
     assert!(out.wanted.is_empty());
     assert_eq!(out.read, ["bybit-perp", "okx-spot:ETH"]);
-    // 2*2-2; unreported, so estimated: closed three quarters up its range, half its 4 net bought; 2*1-6; no bar.
-    let d = line(&out, "D");
-    assert_eq!(&d[..3], [2.0, 2.0, -4.0]);
-    assert!(d[3].is_nan());
-    assert_eq!(line(&out, "C"), [2.0, 4.0, 0.0, 0.0], "a bar it lacks adds nothing");
-    assert_eq!(line(&out, "Again"), [2.0, 4.0, -4.0, -4.0]);
+    // 2*2-2; buyers unreported; 2*1-6; no bar. The sum starts again after the bar without them.
+    for (name, first_bar, third) in [("D", 2.0, -4.0), ("C", 2.0, -4.0), ("Again", 2.0, -4.0)] {
+        let got = line(&out, name);
+        assert_eq!((got[0], got[2]), (first_bar, third), "{name}");
+        assert!(got[1].is_nan() && got[3].is_nan(), "{name}: no delta, no value");
+    }
     assert!(line(&out, "P").iter().all(|v| v.is_nan()), "a market not listed reads as na");
 
     let many: String = (0..=crate::MAX_MARKETS).map(|k| format!("x{k} = close(\"binance-perp:C{k}USDT\")\n")).collect();
@@ -623,12 +628,13 @@ fn cvd_aggregated_asks_for_each_ticked_exchange_and_adds_them_up() {
     let bars = Bars { others: &given, ..bare };
     let out = run(src, &[], &bars, 2).unwrap();
     assert!(out.wanted.is_empty());
-    assert_eq!(line(&out, "Bybit"), [2.0, 4.0, 0.0, 0.0]);
+    // The script sums with cum(), which holds the total over a bar with no delta.
+    assert_eq!(line(&out, "Bybit"), [2.0, 2.0, -2.0, -2.0]);
     assert!(line(&out, "Binance").iter().all(|v| v.is_nan()), "an exchange with no bars draws nothing");
     assert!(line(&out, "Total").iter().all(|v| v.is_nan()), "each exchange alone by default");
     // Counted in dollars, the total shown too, starting again each UTC day: the third bar opens one.
     let out = run(src, &[0.0, 0.0, 1.0, 2.0, 1.0], &bars, 2).unwrap();
-    assert_eq!(line(&out, "Bybit"), [100.0, 210.0, -180.0, -180.0], "each bar's delta at its own close: 2*50, 2*55, then -4*45 afresh");
+    assert_eq!(line(&out, "Bybit"), [100.0, 100.0, -180.0, -180.0], "each bar's delta at its own close: 2*50, none reported, then -4*45 afresh");
     assert_eq!(line(&out, "Total"), line(&out, "Bybit"));
 }
 

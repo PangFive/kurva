@@ -603,6 +603,8 @@ pub struct Chart {
     live_book_tick: f64,
     live_book_reach: f64,
     live_book_gen: u64,
+    /// The live book sampled over time, drawn right of the liquidity heatmap's history.
+    book_tape: crate::book_tape::Tape,
     book_profile_kept: std::cell::RefCell<((u64, bool, bool, u64), crate::heatmap::Profile)>,
     /// A past time the edge profile is pinned to; it reads the heatmap column at or before it.
     book_pin: Option<i64>,
@@ -768,6 +770,7 @@ impl Chart {
             live_book_tick: 0.0,
             live_book_reach: 0.0,
             live_book_gen: 0,
+            book_tape: Default::default(),
             book_profile_kept: Default::default(),
             book_pin: None,
             book_pin_kept: Default::default(),
@@ -1938,6 +1941,20 @@ impl Chart {
             self.live_book_gen += 1;
             self.touch();
         }
+        self.sample_book_tape();
+    }
+
+    /// The live book onto its tape, at the host's clock; no book, no tape.
+    fn sample_book_tape(&mut self) {
+        let added = if self.live_book.is_empty() {
+            self.book_tape.clear()
+        } else {
+            let (tick, mid) = (self.effective_book_tick(), self.close_at(i64::MAX).unwrap_or(f64::NAN));
+            self.book_tape.push(self.wall_clock, &self.live_book, tick, &self.heatmaps[1], mid)
+        };
+        if added {
+            self.touch();
+        }
     }
 
     fn effective_book_tick(&self) -> f64 {
@@ -2144,6 +2161,7 @@ impl Chart {
             self.wall_symbol = symbol.to_string();
             // Another market: its book is not the one the pin or live depth was set on.
             self.book_pin = None;
+            self.book_tape.clear();
             self.clear_live_depth();
             self.touch();
         }
@@ -2279,6 +2297,12 @@ impl Chart {
             lens: if is_liq { at(6, 0.0) as u8 } else { 0 },
             key_levels: is_liq && at(8, 0.0) == 1.0,
             screen_range: if is_liq { at(9, 0.0) == 1.0 } else { at(10, 0.0) == 1.0 },
+            book_side: if is_liq { Default::default() } else { crate::book_sides::BookSide::from_param(at(20, 0.0)) },
+            figures: !is_liq && at(15, 0.0) == 1.0,
+            figures_usd: !is_liq && at(9, 0.0).round() == 0.0,
+            depth_curve: !is_liq && at(21, 1.0) == 1.0,
+            live_tape: !is_liq && at(22, 1.0) == 1.0,
+            extend_right: !is_liq && at(23, 0.0) == 1.0,
         }
     }
 
@@ -2296,19 +2320,15 @@ impl Chart {
         }
         let price = pane.scale.price(f64::from(y));
         let slot = self.time.logical(f64::from(x)).round() as i64;
-        if slot < 0 || slot >= self.total_bars() as i64 {
-            return String::new();
-        }
-        let Some(time) = self.slot_time(slot) else { return String::new() };
+        // Past the last bar there is no history to read, only the book's tape.
+        let time = (slot >= 0 && slot < self.total_bars() as i64).then(|| self.slot_time(slot)).flatten();
         let cur_price = self.close_at(i64::MAX).unwrap_or(price);
-        let latest_time = self.times.last().copied().map(|t| t as i64).unwrap_or(time);
-        let (bar_close, bar_pct) = self.bars_close_pct(slot);
+        let latest_time = self.times.last().copied().map(|t| t as i64).or(time).unwrap_or(0);
+        let (bar_close, bar_pct) = self.bars_close_pct(slot.min(self.bars.len() as i64 - 1));
+        let x_of = |t: i64| time_to_logical(&self.times, t as f64).map(|l| self.time.x(l) as f32);
         for (layer, kind, name) in [(1usize, StudyKind::BookHeat, "liquidity"), (0, StudyKind::LiqHeat, "liquidation")] {
             let grid = &self.heatmaps[layer];
             let Some(spec) = self.shown_spec(kind) else { continue };
-            if grid.is_empty() || grid.times.first().is_some_and(|&t0| time < t0) || grid.times.last().is_some_and(|&t1| time > t1) {
-                continue;
-            }
             let s = Self::heatmap_settings(spec);
             // Heatmap canvas is off in Profile-only mode (`show == 2`), so the magnifier is off too.
             if s.show == 2 {
@@ -2322,9 +2342,16 @@ impl Chart {
                 3 => (4, 5),
                 _ => (2, 3),
             };
-            if let (Some(c), Some(r)) = (grid.column_of(time), grid.row_of(price)) {
-                let m = grid.matrix_sized(c, r, rc, rr);
-                let (floor, ceiling) = s.range(grid.max);
+            let taped = (layer == 1).then(|| crate::book_tape::hit(pane.plot, &x_of, self.time.bar_spacing as f32, grid, &s, &self.book_tape, self.newest_span(), x, price, rc, rr)).flatten();
+            let found = match taped {
+                Some(hit) => Some((hit.matrix, if grid.max > 0.0 { grid.max } else { hit.max }, hit.live)),
+                None => time
+                    .filter(|t| grid.times.first().is_some_and(|t0| t >= t0) && grid.times.last().is_some_and(|t1| t <= t1))
+                    .and_then(|t| Some((grid.matrix_sized(grid.column_of(t)?, grid.row_of(price)?, rc, rr), grid.max, false))),
+            };
+            if let Some((m, strongest, live)) = found {
+                let (floor, ceiling) = s.range(strongest);
+                let source = if live { ",\"source\":\"live\"" } else { "" };
                 let mut sell_sum = 0.0_f64;
                 let mut buy_sum = 0.0_f64;
                 let color_rows: Vec<String> = m
@@ -2353,10 +2380,10 @@ impl Chart {
                         format!("[{}]", cells.join(","))
                     })
                     .collect();
-                let base = m.json(name);
+                let base = m.json(name, cur_price);
                 let trimmed = base.trim_end_matches('}');
                 return format!(
-                    "{trimmed},\"colors\":[{}],\"latestTime\":{latest_time},\"barClose\":{},\"barPct\":{bar_pct:.4},\"curPrice\":{},\"sellSum\":{sell_sum:.2},\"buySum\":{buy_sum:.2}}}",
+                    "{trimmed}{source},\"colors\":[{}],\"latestTime\":{latest_time},\"barClose\":{},\"barPct\":{bar_pct:.4},\"curPrice\":{},\"sellSum\":{sell_sum:.2},\"buySum\":{buy_sum:.2}}}",
                     color_rows.join(","),
                     muara_core::format::plain(bar_close),
                     muara_core::format::plain(cur_price)
@@ -2364,6 +2391,11 @@ impl Chart {
             }
         }
         String::new()
+    }
+
+    /// The newest bar as `(open, end)`, empty with no bars.
+    fn newest_span(&self) -> (i64, i64) {
+        self.total_bars().checked_sub(1).and_then(|i| self.bar(i)).map_or((0, 0), |b| (b.time, self.timeframe.end(b.time)))
     }
 
     fn bars_close_pct(&self, slot: i64) -> (f64, f64) {
@@ -3750,7 +3782,8 @@ impl Chart {
                 // Pinned to a past column, the edge profile and the wall tags read that column's book.
                 let pinned = (kind == StudyKind::BookHeat).then(|| self.book_profile_pinned(spec)).flatten();
                 let custom_profile = if pinned.is_some() { None } else { (kind == StudyKind::BookHeat).then(|| self.book_profile(spec)).flatten() };
-                if grid.is_empty() && custom_profile.is_none() {
+                let tape = (kind == StudyKind::BookHeat).then_some(&self.book_tape);
+                if grid.is_empty() && custom_profile.is_none() && tape.is_none_or(|t| t.is_empty()) {
                     continue;
                 }
                 let x_of = |t: i64| time_to_logical(&self.times, t as f64).map(|l| self.time.x(l) as f32);
@@ -3775,8 +3808,9 @@ impl Chart {
                     format: &fmt,
                 });
                 let close_at = |time: i64| self.close_at(time);
-                let view = crate::heatmap::View { plot: price.plot, x_of: &x_of, y: &y, bar_spacing: self.time.bar_spacing as f32, sides, background: t.background, close_at: Some(&close_at), hover, profile: pinned.as_ref().map(|(p, _)| p).or(custom_profile.as_ref()) };
-                crate::heatmap::paint(f, &view, grid, Self::heatmap_settings(spec), &mut self.heat_rasters[layer].borrow_mut(), self.heat_generation[layer]);
+                let mid_at = |time: i64| self.book_mids.get(&time).copied();
+                let view = crate::heatmap::View { plot: price.plot, x_of: &x_of, y: &y, bar_spacing: self.time.bar_spacing as f32, sides, background: t.background, close_at: Some(&close_at), mid_at: Some(&mid_at), hover, profile: pinned.as_ref().map(|(p, _)| p).or(custom_profile.as_ref()) };
+                crate::heatmap::paint_with(f, &view, grid, Self::heatmap_settings(spec), &mut self.heat_rasters[layer].borrow_mut(), self.heat_generation[layer], tape.map(|t| (t, self.newest_span())));
                 if let Some((_, time)) = &pinned {
                     let s = Self::heatmap_settings(spec);
                     if s.profile && s.show != 1 {
@@ -6468,6 +6502,28 @@ mod tests {
     }
 
     #[test]
+    fn the_chart_hands_the_book_tape_its_forming_bar() {
+        let mut c = chart();
+        c.set_studies("bookheat:0:100:0:0");
+        let n = c.candles.len();
+        let (before, open, mid) = (c.candles[n - 2].open_time, c.candles[n - 1].open_time, c.candles[n - 1].close);
+        let levels = vec![(mid - 5.0, 5.0), (mid + 5.0, 5.0)];
+        c.set_heatmap(1, crate::heatmap::Grid::from_columns(&[(before, levels.clone()), (open, levels.clone())], 5.0));
+        // Sampled half a bar in: the tape takes over at the newest bar's centre.
+        c.set_wall_clock(open + 1_800_000);
+        c.set_live_book(0.01, 0.01, levels);
+        c.time.bar_spacing = 40.0;
+        c.time.right_offset = 6.0;
+        assert_eq!(c.render(1_800_000_000_000).images.len(), 2, "the history and the tape");
+        let centre = (c.time.x((n - 1) as f64) as f32).round();
+        let y = c.panes[0].scale.y(mid + 5.0) as f32;
+        let left = c.heatmap_matrix(centre - 5.0, y);
+        assert!(!left.is_empty() && !left.contains("\"source\":\"live\""), "the history: {left}");
+        let right = c.heatmap_matrix(centre + 0.5, y);
+        assert!(right.contains("\"source\":\"live\""), "the tape: {right}");
+    }
+
+    #[test]
     fn frvp_auto_uses_price_scaled_finer_bars_like_book_heatmap() {
         // SOL-like price (~$61.5, tick $0.01, range ~$3.05): Auto (~0.045% of mid) should pick $0.03 fine bars (~102 rows), not chunky ~$0.05/$0.10 rows.
         let mut c = Chart::new(ChartTimeframe::M5);
@@ -8487,7 +8543,7 @@ mod tests {
         assert_eq!(c.panes.iter().map(|p| p.group).collect::<Vec<_>>(), [Group::Price, Group::Delta, Group::Cvd]);
         let n = c.candles().len();
         let last = *c.candles().last().unwrap();
-        let tick = |close: f64| LiveBar { open_time: last.open_time + HOUR, open: 120.0, high: 130.0, low: 110.0, close, volume: 10.0, taker_buy: None, closed: false };
+        let tick = |close: f64| LiveBar { open_time: last.open_time + HOUR, open: 120.0, high: 130.0, low: 110.0, close, volume: 10.0, taker_buy: Some(if close < 120.0 { 0.0 } else { 10.0 }), closed: false };
         let whole = |c: &Chart| compute_study_with(&c.study_specs[1], &c.bars, &c.study_inputs());
         for (at, close) in [(T, 130.0), (T + 1, 110.0), (T + SETTLE_MS, 110.0)] {
             c.set_live(Some(tick(close)));

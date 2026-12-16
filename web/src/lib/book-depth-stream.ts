@@ -11,6 +11,13 @@ import { parseMarket, ratioLegs } from './markets.ts';
 /** Whose book the stream and the server's heatmap history of one market are. */
 export const BOOK_SOURCE = 'Binance perp';
 
+/** Where the heatmap's columns came from (`StudyFeeds.bookMeta().source`), in words; `aggregated`: the all-exchange sum. */
+export function bookHistoryLabel(source: 'feed' | 'own' | 'own+feed', aggregated: boolean): string {
+  if (source === 'own') return 'Recorded';
+  if (source === 'own+feed') return 'Recorded + feed';
+  return aggregated ? 'Aggregated' : BOOK_SOURCE;
+}
+
 /**
  * The label a chart of `market` needs beside its heatmap and walls: they are
  * {@link BOOK_SOURCE}'s whatever is charted. None where that is the chart's own

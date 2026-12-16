@@ -1,9 +1,10 @@
 /**
  * Price alerts as TradingView lists them: every alert with its state — Active,
  * or Stopped once it has triggered — and a log of what fired. An alert is made
- * from the chart's price axis (the clock by the crosshair's price) or here.
+ * from the chart's price axis (the clock by the crosshair's price) or here,
+ * where a rule on indicators can be made too, for the server to watch.
  */
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from 'solid-js';
 import { setOverlay } from '../app/ui';
 import { lastPrice } from '../engine/client';
 import { conditionLabel, CONDITIONS, rose } from '../lib/alert-rules';
@@ -12,6 +13,7 @@ import {
   clearAlertLog,
   clearAlerts,
   createAlert,
+  createRuleAlert,
   deleteAlert,
   digitsFor,
   editAlert,
@@ -29,6 +31,27 @@ import { ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
 import { formatPrice } from '../lib/format';
 import { Icon } from '../lib/icons';
 import { parseMarket, symbolOf } from '../lib/markets';
+import {
+  buildRule,
+  isField,
+  MAX_RULE_ROWS,
+  newRow,
+  opOf,
+  pickSource,
+  RULE_TIMEFRAMES,
+  sourceOf,
+  targetOf,
+  withKind,
+  withOp,
+  withSource,
+  type CatalogParam,
+  type RowDraft,
+  type RuleCatalog,
+  type SourcePick,
+  type TargetKind,
+  type Values,
+} from '../lib/rule-form';
+import { describeRule, ruleCatalog, validateRule, type RuleCheck } from '../lib/rules-engine';
 import { formatAlertTime } from '../lib/timezone';
 import { toast } from '../lib/toasts';
 import type { AlertSort, AlertsPanelState } from '../workspace/model';
@@ -50,7 +73,17 @@ interface Form {
   message: string;
   repeat: boolean;
   server: boolean;
+  /** A rule is only made here, never edited. */
+  kind: 'price' | 'rule';
+  timeframe: string;
+  /** Any one row is enough, rather than all of them. */
+  any: boolean;
+  rows: RowDraft[];
 }
+
+const NO_RULE = { kind: 'price' as const, timeframe: '1h', any: false, rows: [] as RowDraft[] };
+
+const TARGET_LABELS: Partial<Record<TargetKind, string>> = { value: 'Value', source: 'Another line', average: 'Multiple of its average' };
 
 /** The venues the server can watch a price on with no page open. */
 const SERVER_VENUES: string[] = ['binance-spot', 'binance-perp', 'bybit-spot', 'bybit-perp'];
@@ -71,11 +104,159 @@ function studyTitle(a: StudyAlert): string {
   return [count > 1 ? tlf('{0} markets', count) : symbolOf(a.market), a.kind === 'rule' ? tl('Rule') : tl('Script'), a.timeframe].filter(Boolean).join(' · ');
 }
 
-/** A rule's rows, led by whether one of them or all of them must hold. */
-function ruleText(a: StudyAlert): string {
+/** A rule's rows, led by whether one of them or all of them must hold: as the engine tells them, else its own words. */
+function ruleText(a: StudyAlert, told?: string[]): string {
   const rows = a.rule?.rows ?? [];
   if (!rows.length) return '';
-  return `${a.rule?.any ? tl('any of') : tl('all of')}: ${rows.map((r) => [r.source, r.op, r.target].filter(Boolean).join(' ')).join(', ')}`;
+  return `${a.rule?.any ? tl('any of') : tl('all of')}: ${(told ?? rows.map((r) => [r.source, r.op, r.target].filter(Boolean).join(' '))).join(', ')}`;
+}
+
+/** What the engine told of each rule, kept: the list is read again every half minute. */
+const toldRows = new Map<string, string[]>();
+
+function RuleRows(props: { alert: StudyAlert }) {
+  const rule = createMemo(() => JSON.stringify(props.alert.rule ?? null));
+  const [told, setTold] = createSignal<string[]>();
+  createEffect(() => {
+    const json = rule();
+    const kept = toldRows.get(json);
+    setTold(kept);
+    if (kept || !props.alert.rule?.rows?.length) return;
+    describeRule(json).then(
+      (d) => {
+        if (!d.ok) return;
+        toldRows.set(json, d.rows);
+        if (rule() === json) setTold(d.rows);
+      },
+      () => {},
+    );
+  });
+  return <span class="al-rows">{ruleText(props.alert, told())}</span>;
+}
+
+/** The inputs of a source, a condition or a third word, as the catalogue lists them. */
+function ParamFields(props: { params: CatalogParam[]; values: Values; onChange: (name: string, value: string) => void }) {
+  return (
+    <For each={props.params}>
+      {(p) => (
+        <label>
+          {p.label}
+          <Show when={p.options} fallback={<input inputmode="decimal" value={props.values[p.name] ?? ''} onInput={(e) => props.onChange(p.name, e.currentTarget.value)} />}>
+            <select onChange={(e) => props.onChange(p.name, e.currentTarget.value)}>
+              <For each={p.options}>
+                {(o) => (
+                  <option value={String(o.value)} selected={props.values[p.name] === String(o.value)}>
+                    {o.label}
+                  </option>
+                )}
+              </For>
+            </select>
+          </Show>
+        </label>
+      )}
+    </For>
+  );
+}
+
+/** The catalogue's sources under their groups; `number` adds a first choice that is no source, for a channel's bound. */
+function SourceSelect(props: { catalog: RuleCatalog; label: string; value: string; number?: boolean; onChange: (id: string) => void }) {
+  const groups = createMemo(() => [...new Set(props.catalog.sources.map((s) => s.group))].map((group) => ({ group, sources: props.catalog.sources.filter((s) => s.group === group) })));
+  return (
+    <label>
+      {props.label}
+      <select onChange={(e) => props.onChange(e.currentTarget.value)}>
+        <Show when={props.number}>
+          <option value="" selected={!props.value}>
+            {tl('Number')}
+          </option>
+        </Show>
+        <For each={groups()}>
+          {(g) => (
+            <optgroup label={g.group}>
+              <For each={g.sources}>
+                {(s) => (
+                  <option value={s.id} selected={s.id === props.value}>
+                    {s.label}
+                  </option>
+                )}
+              </For>
+            </optgroup>
+          )}
+        </For>
+      </select>
+    </label>
+  );
+}
+
+/** One row of a rule: what is read, how it is weighed, and against what. */
+function RuleRow(props: { catalog: RuleCatalog; row: RowDraft; onChange: (row: RowDraft) => void }) {
+  const source = () => sourceOf(props.catalog, props.row.source.id);
+  const op = () => opOf(props.catalog, props.row.op);
+  const target = () => targetOf(op(), props.row.kind);
+  const set = (patch: Partial<RowDraft>) => props.onChange({ ...props.row, ...patch });
+  const typed = (pick: SourcePick, name: string, value: string): SourcePick => ({ id: pick.id, values: { ...pick.values, [name]: value } });
+  const setTarget = (name: string, value: string) => set({ targetValues: { ...props.row.targetValues, [name]: value } });
+  return (
+    <>
+      <SourceSelect catalog={props.catalog} label={tl('Source')} value={props.row.source.id} onChange={(id) => props.onChange(withSource(props.catalog, props.row, id))} />
+      <ParamFields params={source()?.params ?? []} values={props.row.source.values} onChange={(name, value) => set({ source: typed(props.row.source, name, value) })} />
+      <label>
+        {tl('Condition')}
+        <select onChange={(e) => props.onChange(withOp(props.catalog, props.row, e.currentTarget.value))}>
+          <For each={props.catalog.ops}>
+            {(o) => (
+              <option value={o.id} selected={o.id === props.row.op} disabled={o.needsStudy && isField(source())}>
+                {o.label}
+              </option>
+            )}
+          </For>
+        </select>
+      </label>
+      <ParamFields params={op()?.params ?? []} values={props.row.opValues} onChange={(name, value) => set({ opValues: { ...props.row.opValues, [name]: value } })} />
+      <Show when={(op()?.targets.length ?? 0) > 1}>
+        <label>
+          {tl('Target')}
+          <select onChange={(e) => props.onChange(withKind(props.catalog, props.row, e.currentTarget.value as TargetKind))}>
+            <For each={op()?.targets}>
+              {(t) => (
+                <option value={t.kind} selected={t.kind === props.row.kind}>
+                  {tl(TARGET_LABELS[t.kind] ?? t.kind)}
+                </option>
+              )}
+            </For>
+          </select>
+        </label>
+      </Show>
+      <Show when={props.row.kind === 'source'}>
+        <SourceSelect catalog={props.catalog} label={tl('Line')} value={props.row.other.id} onChange={(id) => set({ other: pickSource(props.catalog, id) })} />
+        <ParamFields params={sourceOf(props.catalog, props.row.other.id)?.params ?? []} values={props.row.other.values} onChange={(name, value) => set({ other: typed(props.row.other, name, value) })} />
+      </Show>
+      <Show when={props.row.kind === 'channel'} fallback={<ParamFields params={target()?.params ?? []} values={props.row.targetValues} onChange={setTarget} />}>
+        <For each={['low', 'high'] as const}>
+          {(bound) => {
+            const param = () => target()?.params.find((p) => p.name === bound);
+            const line = () => props.row[bound];
+            return (
+              <>
+                <SourceSelect catalog={props.catalog} label={param()?.label ?? ''} value={line()?.id ?? ''} number onChange={(id) => set({ [bound]: id ? pickSource(props.catalog, id) : null })} />
+                <Show
+                  when={line()}
+                  fallback={
+                    <label>
+                      {tl('Value')}
+                      <input inputmode="decimal" value={props.row.targetValues[bound] ?? ''} onInput={(e) => setTarget(bound, e.currentTarget.value)} />
+                    </label>
+                  }
+                >
+                  {(pick) => <ParamFields params={sourceOf(props.catalog, pick().id)?.params ?? []} values={pick().values} onChange={(name, value) => set({ [bound]: typed(pick(), name, value) })} />}
+                </Show>
+              </>
+            );
+          }}
+        </For>
+      </Show>
+    </>
+  );
 }
 
 const failed =(what: string) => (e: unknown) => toast({ tone: 'warn', title: what, body: errorText(e) });
@@ -157,10 +338,86 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
     const market = marketOf(chart);
     const p = lastPrice(chart.id);
     const price = p && p.market === market ? formatPrice(p.price, digitsFor(market, p.price)).replaceAll(',', '') : '';
-    setForm({ id: null, market, condition: 'crossing', price, message: '', repeat: false, server: false });
+    setForm({ id: null, market, condition: 'crossing', price, message: '', repeat: false, server: false, ...NO_RULE });
   };
   const edit = (a: Alert) =>
-    setForm({ id: a.id, market: a.market, condition: a.condition, price: String(a.price), message: a.message ?? '', repeat: !!a.repeat, server: !!a.server });
+    setForm({ id: a.id, market: a.market, condition: a.condition, price: String(a.price), message: a.message ?? '', repeat: !!a.repeat, server: !!a.server, ...NO_RULE });
+
+  // ---------------------------------------------------------------- rules
+  // The engine lists what a row can be, and says what the rows make.
+  const [catalog, setCatalog] = createSignal<RuleCatalog>();
+  const [catalogError, setCatalogError] = createSignal('');
+  const startRows = (c: RuleCatalog) => {
+    const f = form();
+    if (f?.kind === 'rule' && !f.rows.length) setForm({ ...f, rows: [newRow(c)] });
+  };
+  const ruleForm = () => {
+    const f = form();
+    if (!f) return;
+    setForm({ ...f, kind: 'rule' });
+    const known = catalog();
+    if (known) return startRows(known);
+    setCatalogError('');
+    ruleCatalog().then(
+      (c) => {
+        setCatalog(c);
+        startRows(c);
+      },
+      (e) => setCatalogError(errorText(e)),
+    );
+  };
+  const patchForm = (patch: Partial<Form>) => {
+    const f = form();
+    if (f) setForm({ ...f, ...patch });
+  };
+  /** The rule as the form has it now; empty while something in it is not filled in. */
+  const built = createMemo(() => {
+    const f = form();
+    const c = catalog();
+    const rule = f?.kind === 'rule' && c ? buildRule(c, f.rows, f.any, f.timeframe) : null;
+    return rule ? JSON.stringify(rule) : '';
+  });
+  /** What the engine answered, and for which rule. */
+  const [checked, setChecked] = createSignal<{ rule: string; title: string; check: RuleCheck | null; failure: string }>();
+  createEffect(() => {
+    const rule = built();
+    if (!rule) return;
+    Promise.all([describeRule(rule), validateRule(rule)]).then(
+      ([told, check]) => {
+        if (built() === rule) setChecked({ rule, title: told.ok ? told.title : '', check, failure: '' });
+      },
+      (e) => {
+        if (built() === rule) setChecked({ rule, title: '', check: null, failure: errorText(e) });
+      },
+    );
+  });
+  const answer = () => (built() ? checked() : undefined);
+  const refusal = () => {
+    const a = answer();
+    if (a?.failure) return a.failure;
+    if (!a?.check || a.check.ok) return '';
+    const { what, token } = a.check.error;
+    return token ? `${what} (${token})` : what;
+  };
+  const silent = () => {
+    const c = answer()?.check;
+    return c?.ok && c.partial ? (c.reason ?? '') : '';
+  };
+  const ruleReady = () => {
+    const f = form();
+    const a = checked();
+    return !!f && serverWatches(f.market) && !!built() && a?.rule === built() && a.check?.ok === true;
+  };
+
+  const saveRule = async (f: Form) => {
+    if (!ruleReady()) return;
+    try {
+      await createRuleAlert({ market: f.market, timeframe: f.timeframe, rule: JSON.parse(built()), message: f.message.trim() || null, repeat: f.repeat, server: true });
+      setForm(null);
+    } catch (e) {
+      failed('Alert not created')(e);
+    }
+  };
 
   /** A log entry names no kind and keeps no level for a rule or script: the alert it came from says, while it lasts. */
   const logTitle = (l: AlertLog) => {
@@ -179,6 +436,7 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
   const save = async () => {
     const f = form();
     if (!f) return;
+    if (f.kind === 'rule') return saveRule(f);
     const price = Number(f.price.replaceAll(',', ''));
     if (!(price > 0)) {
       toast({ tone: 'warn', title: 'Enter a price above zero' });
@@ -316,6 +574,7 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
         {(f) => (
           <form
             class="al-form"
+            classList={{ 'al-rule': f().kind === 'rule' }}
             onSubmit={(e) => {
               e.preventDefault();
               void save();
@@ -324,16 +583,88 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
             <div class="al-form-title">
               {f().id === null ? tl('New alert') : tl('Edit alert')} · <MarketTag market={f().market} />
             </div>
-            <label>
-              {tl('Condition')}
-              <select value={f().condition} onChange={(e) => setForm({ ...f(), condition: e.currentTarget.value as AlertCondition })}>
-                <For each={CONDITIONS}>{(c) => <option value={c.value}>{tl(c.label)}</option>}</For>
-              </select>
-            </label>
-            <label>
-              {tl('Price')}
-              <input inputmode="decimal" value={f().price} onInput={(e) => setForm({ ...f(), price: e.currentTarget.value })} />
-            </label>
+            <Show when={f().id === null}>
+              <div class="al-tabs" role="group" aria-label={tl('Type')}>
+                <button type="button" classList={{ on: f().kind === 'price' }} aria-pressed={f().kind === 'price'} onClick={() => patchForm({ kind: 'price' })}>
+                  {tl('Price')}
+                </button>
+                <button type="button" classList={{ on: f().kind === 'rule' }} aria-pressed={f().kind === 'rule'} onClick={ruleForm}>
+                  {tl('Rule')}
+                </button>
+              </div>
+            </Show>
+            <Show when={f().kind === 'price'}>
+              <label>
+                {tl('Condition')}
+                <select value={f().condition} onChange={(e) => setForm({ ...f(), condition: e.currentTarget.value as AlertCondition })}>
+                  <For each={CONDITIONS}>{(c) => <option value={c.value}>{tl(c.label)}</option>}</For>
+                </select>
+              </label>
+              <label>
+                {tl('Price')}
+                <input inputmode="decimal" value={f().price} onInput={(e) => setForm({ ...f(), price: e.currentTarget.value })} />
+              </label>
+            </Show>
+            <Show when={f().kind === 'rule'}>
+              <label>
+                {tl('Timeframe')}
+                <select onChange={(e) => patchForm({ timeframe: e.currentTarget.value })}>
+                  <For each={RULE_TIMEFRAMES}>
+                    {(t) => (
+                      <option value={t} selected={t === f().timeframe}>
+                        {t}
+                      </option>
+                    )}
+                  </For>
+                </select>
+              </label>
+              <label>
+                {tl('Match')}
+                <select onChange={(e) => patchForm({ any: e.currentTarget.value === 'any' })}>
+                  <option value="all" selected={!f().any}>
+                    {tl('All')}
+                  </option>
+                  <option value="any" selected={f().any}>
+                    {tl('Any')}
+                  </option>
+                </select>
+              </label>
+              <Show when={catalog()} fallback={<div class={catalogError() ? 'al-err' : 'al-form-hint'}>{catalogError() || tl('Loading…')}</div>}>
+                {(c) => (
+                  <>
+                    <Index each={f().rows}>
+                      {(row, i) => (
+                        <div class="al-cond">
+                          <RuleRow catalog={c()} row={row()} onChange={(next) => patchForm({ rows: f().rows.map((r, j) => (j === i ? next : r)) })} />
+                          <Show when={f().rows.length > 1}>
+                            <button type="button" class="tb al-cond-remove" onClick={() => patchForm({ rows: f().rows.filter((_, j) => j !== i) })}>
+                              {tl('Remove')}
+                            </button>
+                          </Show>
+                        </div>
+                      )}
+                    </Index>
+                    <button type="button" class="tb al-cond-add" disabled={f().rows.length >= MAX_RULE_ROWS} onClick={() => patchForm({ rows: [...f().rows, newRow(c())] })}>
+                      {tl('+ Add condition')}
+                    </button>
+                  </>
+                )}
+              </Show>
+              <Show when={catalog() && !built()}>
+                <div class="al-form-hint">{tl('Fill in every field')}</div>
+              </Show>
+              <Show when={answer()?.title}>
+                <div class="al-preview">{answer()!.title}</div>
+              </Show>
+              <Show when={refusal()}>
+                <div class="al-err" role="alert">
+                  {refusal()}
+                </div>
+              </Show>
+              <Show when={silent()}>
+                <div class="al-warn">{silent()}</div>
+              </Show>
+            </Show>
             <label>
               {tl('Message')}
               <input placeholder={tl('Optional')} maxLength={280} value={f().message} onInput={(e) => setForm({ ...f(), message: e.currentTarget.value })} />
@@ -346,17 +677,18 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
               </select>
             </label>
             <label class="al-check">
-              <input type="checkbox" checked={f().server && serverWatches(f().market)} disabled={!serverWatches(f().market)} onChange={(e) => setForm({ ...f(), server: e.currentTarget.checked })} />
+              {/* Only the server weighs a rule, so for one the box stays ticked. */}
+              <input type="checkbox" checked={(f().kind === 'rule' || f().server) && serverWatches(f().market)} disabled={f().kind === 'rule' || !serverWatches(f().market)} onChange={(e) => setForm({ ...f(), server: e.currentTarget.checked })} />
               <span>{tl('Watch on server when no page is open')}</span>
             </label>
             <Show when={!serverWatches(f().market)}>
-              <div class="al-form-hint">{tl('Binance and Bybit only')}</div>
+              <div class="al-form-hint">{f().kind === 'rule' ? tl('Rule alerts run on the server: Binance and Bybit only') : tl('Binance and Bybit only')}</div>
             </Show>
             <div class="al-form-actions">
               <button type="button" class="tb" onClick={() => setForm(null)}>
                 {tl('Cancel')}
               </button>
-              <button type="submit" class="tb on">
+              <button type="submit" class="tb on" disabled={f().kind === 'rule' && !ruleReady()}>
                 {f().id === null ? tl('Create') : tl('Save')}
               </button>
             </div>
@@ -394,7 +726,7 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
                     <span class="al-tag">{tl('server')}</span>
                   </Show>
                   <Show when={a.kind === 'rule' && ruleText(a)}>
-                    <span class="al-rows">{ruleText(a)}</span>
+                    <RuleRows alert={a} />
                   </Show>
                 </div>
                 <div class="al-actions" onClick={(e) => e.stopPropagation()}>

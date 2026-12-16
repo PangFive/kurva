@@ -4,7 +4,7 @@
  * so the percent inputs, which adapt, apply again.
  */
 import type { StudyParam } from '../engine/protocol.ts';
-import { HEATMAP_AMOUNTS, studyId } from './study-schema.ts';
+import { HEATMAP_AMOUNTS, HEATMAP_DEFAULT_ON, studyId } from './study-schema.ts';
 import { renameOwner, type StudyStyles } from './study-style.ts';
 
 /** One study's id with its amounts at 0; the id itself where none is set. */
@@ -14,8 +14,9 @@ function cleared(id: string): string {
   if (!at?.some((i) => Number(inputs[i] ?? 0) !== 0)) return id;
   const values = inputs.map(Number);
   for (const i of at) if (i < values.length) values[i] = 0;
-  // `studyId` drops trailing defaults only past a heatmap's always-written inputs, and each of those defaults to 0.
-  return studyId({ kind, params: values.map(() => ({ default: 0 }) as StudyParam) }, values);
+  // `studyId` drops trailing defaults past a heatmap's always-written inputs, so each of those needs its own default.
+  const on = HEATMAP_DEFAULT_ON[kind] ?? [];
+  return studyId({ kind, params: values.map((_, i) => ({ default: on.includes(i) ? 1 : 0 }) as StudyParam) }, values);
 }
 
 /** A comma list of study ids with every heatmap amount at 0. Two that differed only in them are left as one. */

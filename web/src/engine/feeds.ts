@@ -94,6 +94,42 @@ const BOOK_PAGE = 300;
 /** How near the oldest column held the chart's left edge may come before the page before it is asked for. */
 const BOOK_REACH = 30;
 
+/** The venues the server can record a book of (`recorder::recordable_venue`): only these are asked for one. */
+const RECORDABLE_VENUES = new Set(['binance-spot', 'binance-perp', 'bybit-spot', 'bybit-perp']);
+
+/** Which history the heatmap's columns came from: the feed's, the server's own recording, or both. */
+export type BookSource = 'feed' | 'own' | 'own+feed';
+
+/** One answer of either history, as read: the same bytes, the recording's with its headers. */
+interface BookRead {
+  /** Null: the server holds no recording of this market. */
+  values: Float64Array | null;
+  /** The recording covers every column asked for. */
+  full: boolean;
+  /** The recording's column width and the one still filling, ms; 0 for the feed's. */
+  interval: number;
+  open: number;
+}
+
+/** A page read; null where it failed, to be asked again. */
+async function readBook(url: string, signal?: AbortSignal): Promise<BookRead | null> {
+  try {
+    const r = await fetch(url, { signal });
+    if (r.status === 404) return { values: null, full: false, interval: 0, open: 0 };
+    if (!r.ok || !(r.headers.get('content-type') ?? '').includes('application/octet-stream')) return null;
+    const buf = await r.arrayBuffer();
+    if (buf.byteLength < 8 || buf.byteLength % 8 !== 0) return null;
+    return {
+      values: new Float64Array(buf),
+      full: r.headers.get('x-book-full') === '1',
+      interval: Number(r.headers.get('x-book-interval-ms')) || 0,
+      open: Number(r.headers.get('x-book-open')) || 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** The liquidity heatmap as loaded so far: its columns by time, each `[price, value, …]`. */
 interface BookPages {
   key: string;
@@ -109,6 +145,12 @@ interface BookPages {
   interval: number;
   loading: boolean;
   done: boolean;
+  /** The server's recording of this market, asked until it says there is none. */
+  own?: { url: string; tailUrl: string };
+  /** The times whose column is the recording's. */
+  ownTimes: Set<number>;
+  ownInterval: number;
+  ownOpen: number;
 }
 
 function feedTokenSig(t: { kind: string; params: number[] }): string {
@@ -142,14 +184,14 @@ export class StudyFeeds {
   private ac: AbortController | null = null;
   private req = 0;
   private book: BookPages | null = null;
-  private bookLoaded: { unit: 'usd' | 'coin'; mode: 'single' | 'agg' } | null = null;
+  private bookLoaded: { unit: 'usd' | 'coin'; mode: 'single' | 'agg'; source: BookSource } | null = null;
   private bookPending = false;
   /** The chart's left edge as last told, ms. */
   private leftEdge = Infinity;
   /** The symbol, timeframe and model of the liquidation levels the engine holds. */
   private liqDrawn = '';
 
-  bookMeta(): { unit?: 'usd' | 'coin'; mode?: 'single' | 'agg'; pending: boolean } {
+  bookMeta(): { unit?: 'usd' | 'coin'; mode?: 'single' | 'agg'; source?: BookSource; pending: boolean } {
     return { ...(this.bookLoaded ?? {}), pending: this.bookPending };
   }
 
@@ -182,7 +224,9 @@ export class StudyFeeds {
     const sym = symbolFromMarket(market);
     // The same symbol on another exchange is another chart for the studies that belong to one exchange's contract.
     const venueBound = active.some((t) => VENUE_BOUND_KLINES.has(KLINE_MAP[t.kind] ?? ''));
-    const sig = `${sym}|${timeframe}|${active.map(feedTokenSig).join(',')}${venueBound ? `|${market}` : ''}`;
+    // A recorded book is one market's: another venue's chart reads its heatmap again.
+    const recordable = active.some((t) => t.kind === 'bookheat') && RECORDABLE_VENUES.has(venue ?? '');
+    const sig = `${sym}|${timeframe}|${active.map(feedTokenSig).join(',')}${venueBound || recordable ? `|${market}` : ''}`;
     if (sig === this.key) return;
     this.stop();
     this.key = sig;
@@ -216,33 +260,36 @@ export class StudyFeeds {
     });
   }
 
-  /** One page of the heatmap, merged into what is held and the whole handed to the engine. */
+  /**
+   * One page of the heatmap, merged into what is held and the whole handed to
+   * the engine. A recorded market's columns stand in place of the feed's for the
+   * same time; the feed fills the rest.
+   */
   private async bookPage(book: BookPages, end?: number, signal?: AbortSignal, overrideUrl?: string): Promise<void> {
     let delivered = false;
     try {
-      const target = overrideUrl ?? (end === undefined ? book.url : `${book.url}&end=${Math.floor(end)}`);
-      const r = await fetch(target, { signal });
-      if (!r.ok || !(r.headers.get('content-type') ?? '').includes('application/octet-stream')) return;
-      const buf = await r.arrayBuffer();
-      if (this.book !== book || buf.byteLength < 8 || buf.byteLength % 8 !== 0) return;
-      const all = new Float64Array(buf);
-      if ((all[0] ?? 0) > 0) book.step = all[0]!;
-      const before = book.oldest;
-      let i = 1;
-      while (i + 2 < all.length) {
-        const t = all[i]!;
-        const n = Math.max(0, all[i + 1]!);
-        const mid = all[i + 2]!;
-        if (t > 0 && n > 0) {
-          book.cols.set(t, all.slice(i + 3, i + 3 + n * 2));
-          if (Number.isFinite(mid) && mid > 0) book.mids.set(t, mid);
-          else book.mids.delete(t);
-          if (t < book.oldest) book.oldest = t;
-        }
-        i += 3 + n * 2;
+      const at = end === undefined ? '' : `&end=${Math.floor(end)}`;
+      const feedUrl = overrideUrl ?? `${book.url}${at}`;
+      const own = book.own ? readBook(`${overrideUrl ? book.own.tailUrl : book.own.url}${at}`, signal) : null;
+      // The newest page asks both at once; an older one asks the feed only for what the recording does not wholly cover.
+      const feed =
+        !own || end === undefined
+          ? readBook(feedUrl, signal)
+          : own.then((o) => (o?.full ? null : readBook(feedUrl, signal)));
+      const [mine, theirs] = await Promise.all([own, feed]);
+      if (this.book !== book) return;
+      // No recording of this market: not asked again on this chart.
+      if (mine && !mine.values) book.own = undefined;
+      if (mine?.values) {
+        book.ownInterval = mine.interval;
+        book.ownOpen = mine.open;
       }
-      // An older page with nothing older in it: the feed holds no more.
-      if (end !== undefined && !(book.oldest < before)) book.done = true;
+      if (!mine?.values && !theirs?.values) return;
+      const before = book.oldest;
+      if (theirs?.values) this.mergeBook(book, theirs.values, false);
+      if (mine?.values) this.mergeBook(book, mine.values, true);
+      // An older page with nothing older in it: no more is held. A feed that failed says nothing of that.
+      if (end !== undefined && (theirs?.values || mine?.full) && !(book.oldest < before)) book.done = true;
       this.pushBook(book);
       delivered = book.cols.size > 0;
     } catch {
@@ -252,6 +299,36 @@ export class StudyFeeds {
         this.bookPending = false;
         this.onData?.();
       }
+    }
+  }
+
+  /** One answer's columns into what is held. */
+  private mergeBook(book: BookPages, all: Float64Array, own: boolean): void {
+    const step = all[0] ?? 0;
+    // Where both histories are drawn, the wider rows: the engine adds the finer levels into them.
+    if (step > 0) book.step = own || book.ownTimes.size > 0 ? Math.max(book.step, step) : step;
+    let i = 1;
+    while (i + 2 < all.length) {
+      const raw = all[i]!;
+      const n = Math.max(0, all[i + 1]!);
+      const mid = all[i + 2]!;
+      const levels = all.slice(i + 3, i + 3 + n * 2);
+      i += 3 + n * 2;
+      if (!(raw > 0 && n > 0)) continue;
+      // Beside a recording, a column is its bucket's: the two are told apart by nothing finer.
+      const t = !own && book.ownInterval > 0 ? Math.floor(raw / book.ownInterval) * book.ownInterval : raw;
+      if (own) {
+        // The column still filling is the feed's while it has one: the recording writes it up to a minute late.
+        if (t >= book.ownOpen && book.cols.has(t) && !book.ownTimes.has(t)) continue;
+        book.ownTimes.add(t);
+      } else {
+        if (book.ownTimes.has(t) && t < book.ownOpen) continue;
+        book.ownTimes.delete(t);
+      }
+      book.cols.set(t, levels);
+      if (Number.isFinite(mid) && mid > 0) book.mids.set(t, mid);
+      else book.mids.delete(t);
+      if (t < book.oldest) book.oldest = t;
     }
   }
 
@@ -281,7 +358,8 @@ export class StudyFeeds {
     }
     engine.set_book_heatmap_mids(Float64Array.from(midsList));
     engine.set_book_heatmap(book.step, flat, book.sym);
-    this.bookLoaded = { unit: book.unit, mode: book.mode };
+    const source: BookSource = book.ownTimes.size === 0 ? 'feed' : book.ownTimes.size === book.cols.size ? 'own' : 'own+feed';
+    this.bookLoaded = { unit: book.unit, mode: book.mode, source };
     this.bookPending = false;
     this.onData?.();
   }
@@ -289,6 +367,7 @@ export class StudyFeeds {
   stop(): void {
     this.key = '';
     this.book = null;
+    this.bookLoaded = null;
     this.bookPending = false;
     clearInterval(this.timer);
     this.timer = undefined;
@@ -369,7 +448,13 @@ export class StudyFeeds {
         const tailUrl = `/api/feeds/liquidity-heatmap?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(timeframe)}&limit=${BOOK_TAIL_LIMIT}&unit=${unit}&mode=${mode}&format=bin&mids=1`;
         const fresh = !this.book || this.book.key !== sig || this.book.url !== url;
         if (fresh) {
-          this.book = { key: sig, sym, url, tailUrl, unit, mode, step: 0, cols: new Map(), mids: new Map(), oldest: Infinity, interval: 0, loading: false, done: false };
+          // The recording is one venue's book, so never the aggregated heatmap's.
+          const recorded = (limit: number) =>
+            `/api/book-history?market=${encodeURIComponent(market)}&interval=${encodeURIComponent(timeframe)}&limit=${limit}&unit=${unit}&mids=1`;
+          const own = mode === 'single' && RECORDABLE_VENUES.has(parseMarket(market)?.venue ?? '')
+            ? { url: recorded(BOOK_PAGE), tailUrl: recorded(BOOK_TAIL_LIMIT) }
+            : undefined;
+          this.book = { key: sig, sym, url, tailUrl, unit, mode, step: 0, cols: new Map(), mids: new Map(), oldest: Infinity, interval: 0, loading: false, done: false, own, ownTimes: new Set(), ownInterval: 0, ownOpen: 0 };
           this.bookPending = true;
         }
         jobs.push(this.bookPage(this.book!, undefined, ac.signal, fresh || this.book!.cols.size === 0 ? undefined : tailUrl));

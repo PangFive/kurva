@@ -134,6 +134,8 @@ export interface ChartStatus {
   exhausted: boolean;
   /** Whose order book the heatmap's history and the walls are, where it is not the chart's own market. */
   bookSource?: string;
+  /** Where the heatmap's columns on screen came from, in words; absent while no heatmap is loaded. */
+  heatmapSource?: string;
   /** Counts the times the live trade tape was emptied on this market: the page reads its footprint history again. */
   tapeGap?: number;
   /** What the status is of: the market and timeframe last asked for. */

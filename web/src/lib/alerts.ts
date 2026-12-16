@@ -17,7 +17,7 @@ import { alertTitle, rose, tvName } from './alert-rules';
 import { watchDay } from './day-feed';
 import { formatPrice, marketPriceDecimals } from './format';
 import { readJson, writePref } from './prefs';
-import { loadRulesEngine, priceStep, rulesEngineReady, type PriceState } from './rules-engine';
+import { loadRulesEngine, priceStep, rulesEngineReady, type PriceState, type Rule } from './rules-engine';
 import { toast } from './toasts';
 import { activate, addPanel, newPanel, tabsOf } from '../workspace/model';
 import { doc, setPanelMarket, targetChart, update } from '../workspace/store';
@@ -105,6 +105,17 @@ function lastStyle(): AlertStyle | undefined {
 export async function createAlert(market: string, condition: AlertCondition, price: number, message: string | null = null, atPrice?: number, opts: { repeat?: boolean; server?: boolean } = {}): Promise<Alert> {
   askNotifications();
   const { alert } = await api.createAlert({ market, condition, price, message, atPrice, repeat: opts.repeat ?? false, server: opts.server, style: lastStyle() });
+  ensurePanel();
+  upsert(alert);
+  changed();
+  return alert;
+}
+
+/** A rule alert, on one market or a list of them. The server weighs it; a page never does. */
+export async function createRuleAlert(input: { market?: string; markets?: string[]; timeframe: string; rule: Rule; message?: string | null; repeat?: boolean; server?: boolean }): Promise<Alert> {
+  askNotifications();
+  const { market, markets, timeframe, rule, message = null, repeat = false, server } = input;
+  const { alert } = await api.createAlert({ kind: 'rule', market, markets, timeframe, rule, message, repeat, server });
   ensurePanel();
   upsert(alert);
   changed();

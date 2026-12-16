@@ -379,7 +379,7 @@ const fn x(name: &'static str, default: f64, min: f64) -> StudyParam {
 }
 
 /// What `vwap`'s first parameter starts it from.
-const VWAP_ANCHORS: [&str; 5] = ["Session", "Week", "Month", "Year", "Quarter"];
+pub(crate) const VWAP_ANCHORS: [&str; 5] = ["Session", "Week", "Month", "Year", "Quarter"];
 /// The bars `vwap`'s `timeframe` works it out on, folded from the chart's: the first is the chart's own.
 const VWAP_TIMEFRAMES: [(i64, &str); 13] = [(0, ""), (MINUTE, "1m"), (3 * MINUTE, "3m"), (5 * MINUTE, "5m"), (15 * MINUTE, "15m"), (30 * MINUTE, "30m"), (HOUR, "1h"), (2 * HOUR, "2h"), (4 * HOUR, "4h"), (6 * HOUR, "6h"), (12 * HOUR, "12h"), (DAY, "1D"), (7 * DAY, "1W")];
 /// The last period's levels, as the chart labels them: `pMVAH` is last month's.
@@ -493,7 +493,7 @@ pub static STUDIES: [StudyDefinition; 78] = [
     StudyDefinition { kind: StudyKind::GrayscaleOi, short: "Grayscale Holdings", group: Group::Feed(50), params: &[] },
     // `palette` 0..11 (Aurora..Ink); `opacity` and `threshold` in percent; `profile` right edge; `model` 1..3.
     StudyDefinition { kind: StudyKind::LiqHeat, short: "Liquidation Heatmap", group: Group::Price, params: &[p("palette", 1, 0, 16), p("opacity", 85, 10, 100), StudyParam { name: "threshold", default: 0.0, min: 0.0, max: 90.0, step: 0.01 }, p("profile", 1, 0, 1), p("model", 1, 1, 3), StudyParam { name: "ceiling", default: 70.0, min: 1.0, max: 100.0, step: 0.01 }, p("lens", 0, 0, 4), p("show", 0, 0, 2), p("keyLevels", 0, 0, 1), p("screenRange", 0, 0, 1), p("cellValues", 1, 0, 1), p("magnifier", 1, 0, 1), p("magnifierSize", 1, 0, 3), p("values", 0, 0, 1), amount("thresholdAmount"), amount("ceilingAmount")] },
-    StudyDefinition { kind: StudyKind::BookHeat, short: "Liquidity Heatmap", group: Group::Price, params: &[p("palette", 0, 0, 18), p("opacity", 100, 10, 100), StudyParam { name: "threshold", default: 0.0, min: 0.0, max: 90.0, step: 0.01 }, p("profile", 1, 0, 1), p("walls", 1, 0, 1), p("wallRange", 3, 1, 10), StudyParam { name: "ceiling", default: 20.0, min: 1.0, max: 100.0, step: 0.01 }, p("show", 0, 0, 2), p("exchanges", 0, 0, 1), p("unit", 0, 0, 1), p("screenRange", 0, 0, 1), p("style3d", 0, 0, 1), p("cellValues", 1, 0, 1), p("magnifier", 1, 0, 1), p("magnifierSize", 1, 0, 3), p("values", 0, 0, 1), p("profileSource", 0, 0, 2), p("profileGrid", 0, 0, 10_000), amount("thresholdAmount"), amount("ceilingAmount")] },
+    StudyDefinition { kind: StudyKind::BookHeat, short: "Liquidity Heatmap", group: Group::Price, params: &[p("palette", 0, 0, 18), p("opacity", 100, 10, 100), StudyParam { name: "threshold", default: 0.0, min: 0.0, max: 90.0, step: 0.01 }, p("profile", 1, 0, 1), p("walls", 1, 0, 1), p("wallRange", 3, 1, 10), StudyParam { name: "ceiling", default: 20.0, min: 1.0, max: 100.0, step: 0.01 }, p("show", 0, 0, 2), p("exchanges", 0, 0, 1), p("unit", 0, 0, 1), p("screenRange", 0, 0, 1), p("style3d", 0, 0, 1), p("cellValues", 1, 0, 1), p("magnifier", 1, 0, 1), p("magnifierSize", 1, 0, 3), p("values", 0, 0, 1), p("profileSource", 0, 0, 2), p("profileGrid", 0, 0, 10_000), amount("thresholdAmount"), amount("ceilingAmount"), p("bookSide", 0, 0, 3), p("depthCurve", 1, 0, 1), p("liveTape", 1, 0, 1), p("extendRight", 0, 0, 1)] },
     // `source` 0 Derive and Deribit, 1 Derive, 2 Deribit; how many call and put walls.
     StudyDefinition { kind: StudyKind::Gex, short: "GEX Levels", group: Group::Price, params: &[p("source", 3, 0, 7), p("calls", 2, 1, 5), p("puts", 3, 1, 5), p("show", 7, 0, 7), p("label", 0, 0, 1), p("width", 1, 1, 4), p("asset", 0, 0, 12), p("maxDist", 0, 0, 100)] },
     StudyDefinition { kind: StudyKind::SessionTpo, short: "Session TPO", group: Group::Price, params: &[p("period", 0, 0, 2), p("sessions", 10, 1, 60), p("rowTicks", 0, 0, 1_000_000), p("rowsTarget", 100, 20, 400), p("valueArea", 70, 30, 95), p("block", 0, 0, 6), p("blockColour", 0, 0, 1), p("lines", 1, 0, 1), p("reach", 0, 0, 2), p("side", 2, 0, 2), p("source", 0, 0, 1), p("sideWidth", 18, 3, 80), p("sideLines", 1, 0, 1), p("sideReach", 0, 0, 1), p("labels", 1, 0, 1), p("gap", 1, 0, 1), p("opacity", 100, 10, 100), p("tooltip", 1, 0, 1)] },
@@ -1317,26 +1317,39 @@ fn moon_marks(candles: &[Candle]) -> Vec<StudyMarker> {
         .collect()
 }
 
+/// A bar's delta where the exchange reports its market buyers, else none: delta
+/// comes only from real buy and sell figures, never from the bar's shape.
+fn real_delta(c: &Candle) -> Option<f64> {
+    c.taker_buy.filter(|buy| buy.is_finite())?;
+    Some(indicators::bar_delta(c.volume, c.taker_buy, c.high, c.low, c.close).0).filter(|delta| delta.is_finite())
+}
+
+/// How much of the window has its delta, as the legend says where not all of it does.
+fn delta_coverage(known: usize, bars: usize) -> (&'static str, String) {
+    ("\u{0394}", format!("{known}/{bars} bars"))
+}
+
 /// What market buyers took less what market sellers did, bar by bar or added up.
-/// Exact where the exchange reports its buyers, as Binance does. Elsewhere it is
-/// estimated from where the bar closed inside its range, and says so.
+/// A bar with no taker buys reported has no value, and the legend says how many
+/// have one. Added up, only those bars are summed: past a run of bars without
+/// one the total goes on from the last it knew, with nothing made up for the gap.
 fn volume_delta(candles: &[Candle], cumulative: bool) -> (Vec<StudyLine>, Vec<(&'static str, String)>) {
-    let mut estimated = 0;
+    let mut known = 0;
     let mut sum = 0.0;
     let values: Series = candles
         .iter()
         .map(|c| {
-            let (delta, guessed) = indicators::bar_delta(c.volume, c.taker_buy, c.high, c.low, c.close);
-            estimated += usize::from(guessed);
+            let delta = real_delta(c)?;
+            known += 1;
             sum += delta;
             (c.volume > 0.0).then_some(if cumulative { sum } else { delta })
         })
         .collect();
-    let silent = !candles.is_empty() && values.iter().all(Option::is_none);
+    let silent = !candles.is_empty() && candles.iter().all(|c| !(c.volume > 0.0));
     let stats = if silent {
         vec![("Volume", "none in this market".to_string())]
-    } else if estimated > 0 {
-        vec![("Estimated", format!("{estimated} of {} bars", candles.len()))]
+    } else if known < candles.len() {
+        vec![delta_coverage(known, candles.len())]
     } else {
         Vec::new()
     };
@@ -1346,11 +1359,12 @@ fn volume_delta(candles: &[Candle], cumulative: bool) -> (Vec<StudyLine>, Vec<(&
 
 /// Cumulative volume delta as a candle a bar, `[open, high, low, close]`: from
 /// the sum before the bar to the sum after it, started again from 0 as `anchor`
-/// turns over (a place in VWAP_ANCHORS; never at None). Also how many bars were
-/// estimated, and whether the newest was: the forming bar has no buyers
-/// reported until it closes.
-pub fn cvd_bars(candles: &[Candle], anchor: Option<usize>) -> (Vec<[f64; 4]>, usize, bool) {
-    let (mut sum, mut turn, mut estimated, mut last) = (0.0f64, None, 0, false);
+/// turns over (a place in VWAP_ANCHORS; never at None). A bar with no taker buys
+/// reported has no candle, and the sum starts from 0 again at the next bar that
+/// has them, as what was taken in between is not known. Also how many bars have
+/// their delta.
+pub fn cvd_bars(candles: &[Candle], anchor: Option<usize>) -> (Vec<Option<[f64; 4]>>, usize) {
+    let (mut sum, mut turn, mut broken, mut known) = (0.0f64, None, false, 0);
     let bars = candles
         .iter()
         .map(|c| {
@@ -1361,42 +1375,44 @@ pub fn cvd_bars(candles: &[Candle], anchor: Option<usize>) -> (Vec<[f64; 4]>, us
                 }
                 turn = Some(now);
             }
-            let (delta, guessed) = indicators::bar_delta(c.volume, c.taker_buy, c.high, c.low, c.close);
-            (estimated, last) = (estimated + usize::from(guessed), guessed);
-            let open = sum;
-            if delta.is_finite() {
-                sum += delta;
+            let Some(delta) = real_delta(c) else {
+                broken = true;
+                return None;
+            };
+            if broken {
+                (sum, broken) = (0.0, false);
             }
-            [open, open.max(sum), open.min(sum), sum]
+            known += 1;
+            let open = sum;
+            sum += delta;
+            Some([open, open.max(sum), open.min(sum), sum])
         })
         .collect();
-    (bars, estimated, last)
+    (bars, known)
 }
 
 const CVD_COLOR: &str = "#2962ff";
 const CVD_EMA_COLOR: &str = "#ff9800";
 
 /// Cumulative volume delta, as a line or as candles of each bar's move, with an
-/// EMA of it where asked. The legend says where the delta is estimated.
+/// EMA of it where asked. Bars with no taker buys hold nothing ([`cvd_bars`]),
+/// the average starts again after them, and the legend says how many have them.
 fn cvd(candles: &[Candle], spec: &StudySpec) -> (Vec<StudyLine>, Vec<Option<[f64; 4]>>, Vec<(&'static str, String)>) {
     let anchor = spec.param(0).min(5).checked_sub(1);
     let (as_candles, smooth) = (spec.param(1) == 1, spec.param(2));
     let silent = !candles.is_empty() && candles.iter().all(|c| !(c.volume > 0.0));
-    let (bars, estimated, newest) = cvd_bars(candles, anchor);
-    let bars: Vec<Option<[f64; 4]>> = bars.into_iter().map(|b| (!silent).then_some(b)).collect();
+    let (mut bars, known) = cvd_bars(candles, anchor);
+    if silent {
+        bars.fill(None);
+    }
     let pick = |k: usize| -> Series { bars.iter().map(|b| b.map(|b| b[k])).collect() };
     let close = pick(3);
-    let n = candles.len();
     let stats = if silent {
         vec![("Volume", "none in this market".to_string())]
-    } else if estimated == 0 {
+    } else if known == candles.len() {
         vec![("Delta", "taker buys".to_string())]
-    } else if estimated == 1 && newest && n > 1 {
-        vec![("Delta", "taker buys, forming bar estimated".to_string())]
-    } else if estimated == n {
-        vec![("Delta", "estimated from the close in the range".to_string())]
     } else {
-        vec![("Estimated", format!("{estimated} of {n} bars"))]
+        vec![delta_coverage(known, candles.len())]
     };
     let mut lines = if as_candles {
         let hidden = |key: &'static str, label: &'static str, values: Series| StudyLine { style: LineStyle::None, badge: false, ..StudyLine::line(key, label, values) };
@@ -2407,11 +2423,21 @@ mod tests {
         assert_eq!(cumulative.label, "CVD");
         assert_eq!(line(&cumulative, "cvd"), &vec![Some(4.0), Some(-2.0)]);
 
-        // No buyers reported: from where it closed, top of the range all bought.
-        let guess = [bar(0, 110.0, 10.0, None), bar(1, 100.0, 10.0, None), bar(2, 90.0, 10.0, None)];
-        let study = compute_study(&parse_studies("volumedelta", 12)[0], &guess);
-        assert_eq!(line(&study, "histogram"), &vec![Some(10.0), Some(0.0), Some(-10.0)]);
-        assert_eq!(study.stats, vec![("Estimated", "3 of 3 bars".to_string())]);
+        // No buyers reported: no value, whatever shape the bar is.
+        let bare = [bar(0, 110.0, 10.0, None), bar(1, 100.0, 10.0, None), bar(2, 90.0, 10.0, Some(f64::NAN))];
+        for id in ["volumedelta", "volumedelta:1"] {
+            let study = compute_study(&parse_studies(id, 12)[0], &bare);
+            assert_eq!(study.lines[0].values, vec![None; 3], "{id}");
+            assert_eq!(study.stats, vec![("\u{0394}", "0/3 bars".to_string())], "{id}");
+        }
+
+        // Some reported: values on those alone, and the total goes on from what it knew.
+        let mixed = [bar(0, 100.0, 10.0, Some(7.0)), bar(1, 110.0, 10.0, None), bar(2, 90.0, 10.0, None), bar(3, 100.0, 10.0, Some(8.0))];
+        let study = compute_study(&parse_studies("volumedelta", 12)[0], &mixed);
+        assert_eq!(line(&study, "histogram"), &vec![Some(4.0), None, None, Some(6.0)]);
+        assert_eq!(study.stats, vec![("\u{0394}", "2/4 bars".to_string())]);
+        let study = compute_study(&parse_studies("volumedelta:1", 12)[0], &mixed);
+        assert_eq!(line(&study, "cvd"), &vec![Some(4.0), None, None, Some(10.0)]);
 
         let silent = [bar(0, 100.0, 0.0, None)];
         let study = compute_study(&parse_studies("volumedelta", 12)[0], &silent);
@@ -2449,32 +2475,39 @@ mod tests {
     }
 
     #[test]
-    fn cvd_estimates_where_buyers_are_not_reported_and_says_so() {
-        let t0 = parse_iso("2026-08-03").unwrap();
-        let bar = |i: i64, close: f64, volume: f64, taker_buy: Option<f64>| Candle { open_time: t0 + i * HOUR, open: 100.0, high: 110.0, low: 90.0, close, volume, quote_volume: None, taker_buy };
-        let guess = [bar(0, 110.0, 10.0, None), bar(1, 95.0, 10.0, None), bar(2, 90.0, 10.0, None)];
-        let study = compute_study(&parse_studies("cvd", 12)[0], &guess);
-        assert_eq!(line(&study, "cvd"), &vec![Some(10.0), Some(5.0), Some(-5.0)]);
-        assert_eq!(study.stats[0].0, "Delta");
-        assert!(study.stats[0].1.starts_with("estimated"));
+    fn cvd_holds_nothing_where_buyers_are_not_reported_and_starts_again_after() {
+        let t0 = parse_iso("2026-08-03T22:00:00Z").unwrap();
+        let bar = |i: i64, volume: f64, taker_buy: Option<f64>| Candle { open_time: t0 + i * HOUR, open: 100.0, high: 110.0, low: 90.0, close: 110.0, volume, quote_volume: None, taker_buy };
 
-        // The forming bar: its buyers come only as it closes, so it alone is estimated, and it moves the sum.
-        let mut forming = [bar(0, 100.0, 10.0, Some(7.0)), bar(1, 100.0, 10.0, Some(2.0)), bar(2, 110.0, 4.0, None)];
-        let study = compute_study(&parse_studies("cvd:0:1", 12)[0], &forming);
-        assert_eq!(line(&study, "cvd"), &vec![Some(4.0), Some(-2.0), Some(2.0)]);
-        assert_eq!(study.candles.last(), Some(&Some([-2.0, 2.0, -2.0, 2.0])));
-        assert_eq!(study.stats, vec![("Delta", "taker buys, forming bar estimated".to_string())]);
-        forming[2].close = 90.0;
-        let ticked = compute_study(&parse_studies("cvd:0:1", 12)[0], &forming);
-        assert_eq!(ticked.candles.last(), Some(&Some([-2.0, -2.0, -6.0, -6.0])), "a tick moves the forming bar's candle");
+        // A venue that reports none: no CVD at all.
+        let bare = [bar(0, 10.0, None), bar(1, 10.0, None), bar(2, 10.0, None)];
+        let study = compute_study(&parse_studies("cvd:0:1:2", 12)[0], &bare);
+        assert!(study.lines.iter().all(|l| l.values.iter().all(Option::is_none)));
+        assert_eq!(study.candles, vec![None; 3]);
+        assert_eq!(study.stats, vec![("\u{0394}", "0/3 bars".to_string())]);
 
-        let mixed = [bar(0, 110.0, 10.0, None), bar(1, 100.0, 10.0, Some(5.0)), bar(2, 100.0, 10.0, Some(5.0))];
-        assert_eq!(compute_study(&parse_studies("cvd", 12)[0], &mixed).stats, vec![("Estimated", "1 of 3 bars".to_string())]);
+        // Known from the second bar, then a gap: the sum starts from 0 again after it.
+        let gapped = [bar(0, 10.0, None), bar(1, 10.0, Some(7.0)), bar(2, 10.0, Some(8.0)), bar(3, 10.0, None), bar(4, 10.0, Some(2.0)), bar(5, 10.0, Some(9.0))];
+        let study = compute_study(&parse_studies("cvd:0:1", 12)[0], &gapped);
+        assert_eq!(line(&study, "cvd"), &vec![None, Some(4.0), Some(10.0), None, Some(-6.0), Some(2.0)]);
+        assert_eq!(study.candles[4], Some([0.0, 0.0, -6.0, -6.0]));
+        assert_eq!(study.stats, vec![("\u{0394}", "4/6 bars".to_string())]);
+        // The average starts again with it.
+        let smoothed = compute_study(&parse_studies("cvd:0:0:2", 12)[0], &gapped);
+        assert_eq!(line(&smoothed, "ema"), &vec![None, None, Some(7.0), None, None, Some(-2.0)]);
+
+        // The anchor still resets: midnight falls between the second and third bar.
+        let day = [bar(0, 10.0, Some(7.0)), bar(1, 10.0, Some(8.0)), bar(2, 10.0, Some(9.0)), bar(3, 10.0, None), bar(4, 10.0, Some(6.0))];
+        assert_eq!(line(&compute_study(&parse_studies("cvd:1", 12)[0], &day), "cvd"), &vec![Some(4.0), Some(10.0), Some(8.0), None, Some(2.0)]);
+
+        // The forming bar without its buyers leaves the closed bars as they were.
+        let forming = [bar(0, 10.0, Some(7.0)), bar(1, 4.0, None)];
+        assert_eq!(line(&compute_study(&parse_studies("cvd", 12)[0], &forming), "cvd"), &vec![Some(4.0), None]);
 
         // A bar with no trades holds the sum; a market with none has no CVD.
-        let quiet = [bar(0, 110.0, 10.0, None), bar(1, 100.0, 0.0, None)];
+        let quiet = [bar(0, 10.0, Some(10.0)), bar(1, 0.0, Some(0.0))];
         assert_eq!(line(&compute_study(&parse_studies("cvd", 12)[0], &quiet), "cvd"), &vec![Some(10.0), Some(10.0)]);
-        let silent = [bar(0, 100.0, 0.0, None)];
+        let silent = [bar(0, 0.0, None)];
         let study = compute_study(&parse_studies("cvd:0:1", 12)[0], &silent);
         assert_eq!((line(&study, "cvd"), study.candles.clone()), (&vec![None], vec![None]));
         assert_eq!(study.stats[0].0, "Volume");
@@ -2597,12 +2630,23 @@ mod feed_tests {
         // Ids charts saved before the amounts existed still name the same study.
         for old in ["liqheat:1:85:0:1:1:70:0:0:0:0:1:1:1:0", "bookheat:0:100:7:1:1:3:21:0:0:0:0:0:1:1:1:0"] {
             let spec = &parse_studies(old, 1)[0];
-            assert_eq!(&spec.params[spec.params.len() - 2..], &[0.0, 0.0], "{old}");
+            let amounts = if old.starts_with("liqheat") { 14 } else { 18 };
+            assert_eq!(&spec.params[amounts..amounts + 2], &[0.0, 0.0], "{old}");
             assert_eq!(spec.id(), old);
         }
         for set in ["liqheat:1:85:0:1:1:70:0:0:0:0:1:1:1:0:1840000:16580000", "bookheat:0:100:7:1:1:3:21:0:0:0:0:0:1:1:1:0:0:0:12.5:40.25"] {
             assert_eq!(parse_studies(set, 1)[0].id(), set);
         }
+    }
+
+    #[test]
+    fn the_book_heatmap_s_side_and_depth_inputs_are_written_only_where_set() {
+        let old = "bookheat:0:100:7:1:1:3:21:0:0:0:0:0:1:1:1:0";
+        let spec = &parse_studies(old, 1)[0];
+        assert_eq!(&spec.params[20..], &[0.0, 1.0, 1.0, 0.0], "both sides, the depth curve and the live tape on, not extended");
+        assert_eq!(spec.id(), old);
+        let set = "bookheat:0:100:0:1:1:3:20:0:0:0:0:0:1:1:1:0:0:0:0:0:2:0";
+        assert_eq!(parse_studies(set, 1)[0].id(), set);
     }
 
     #[test]

@@ -1281,6 +1281,17 @@ table.venues tr.off td { color: var(--dim); }
 .al-form label.al-check { display: flex; gap: 6px; }
 .al-form label.al-check input { flex: none; margin: 0; padding: 0; accent-color: var(--primary); }
 .al-form-hint { margin-top: -3px; color: var(--muted); }
+/* A rule's form: its rows, and what the engine says of them. Tall, so it scrolls rather than pushes the list out. */
+.al-form .al-tabs { margin: 0; }
+.al-form.al-rule { min-height: 0; overflow-y: auto; align-content: start; }
+.al-form.al-rule label:not(.al-check) { grid-template-columns: minmax(0, 40%) minmax(0, 1fr); }
+.al-cond { display: grid; gap: 6px; padding: 6px; border: 1px solid var(--border); }
+.al-cond-remove { justify-self: end; }
+.al-cond-add { justify-self: start; }
+.al-form button:disabled { opacity: .45; cursor: default; }
+.al-preview { color: var(--text); overflow-wrap: anywhere; }
+.al-err { color: var(--bear); overflow-wrap: anywhere; }
+.al-warn { color: #ff9800; overflow-wrap: anywhere; }
 .al-tag { padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; }
 .al-rows { min-width: 0; overflow-wrap: anywhere; }
 

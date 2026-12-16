@@ -28,7 +28,7 @@ import { LevelFeed } from './vwap-levels';
 import { describeFormula, formulaModule, formulaReady, runFormula, type FormulaBars } from './formula';
 import { labelOf, othersOf } from './formula-meta';
 import { OtherMarkets } from './others';
-import { BOOK_SOURCE, bookSourceOf, holdDepth } from '../lib/book-depth-stream';
+import { BOOK_SOURCE, bookHistoryLabel, bookSourceOf, holdDepth } from '../lib/book-depth-stream';
 import { ChartTradeTape, streamCarriesSidedTrades, watchChartTrades } from '../lib/orderflow';
 
 /** Closed bars a chart opens with: enough for EMA 200 to settle, with room to scroll. */
@@ -376,6 +376,8 @@ class Slot {
     () => (this.freed ? null : this.engine),
     () => {
       this.metaDirty = true;
+      // The heatmap's source label follows the columns that arrive.
+      if (!this.freed && this.status.market === this.market) this.setStatus({});
     },
   );
   bookMeta() {
@@ -1450,9 +1452,15 @@ class Slot {
     post({ t: 'price', id: this.id, market: this.market, price: this.price, precision: this.engine.precision() });
   }
 
+  private heatmapSource(): string | undefined {
+    const shown = this.studies.split(',').some((s) => /^(cg)?bookheat(:|$)/.test(s.trim()) && !this.hiddenLayers.has(s.trim()));
+    const { source, mode, pending } = this.feeds.bookMeta();
+    return shown && !pending && source ? bookHistoryLabel(source, mode === 'agg') : undefined;
+  }
+
   private setStatus(patch: Partial<ChartStatus>): void {
     // A market loaded while the graphics are gone is still not drawn: the word stays.
-    const next = { ...this.status, ...patch, ...(this.gpuGone && !patch.error ? { error: GPU_GONE } : {}), market: this.market, timeframe: this.timeframe, bookSource: bookSourceOf(this.market, this.studies, this.hiddenLayers) };
+    const next = { ...this.status, ...patch, ...(this.gpuGone && !patch.error ? { error: GPU_GONE } : {}), market: this.market, timeframe: this.timeframe, bookSource: bookSourceOf(this.market, this.studies, this.hiddenLayers), heatmapSource: this.heatmapSource() };
     const keys = Object.keys(next) as (keyof ChartStatus)[];
     if (keys.every((k) => next[k] === this.status[k])) return;
     this.status = next;

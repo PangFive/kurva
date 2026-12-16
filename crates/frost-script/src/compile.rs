@@ -444,7 +444,7 @@ pub enum Field {
     Low,
     Close,
     Volume,
-    /// What its market buyers took less what its sellers did: `muara_core::indicators::bar_delta`.
+    /// What its market buyers took less what its sellers did: NaN where the bar reports no buyers.
     Delta,
 }
 

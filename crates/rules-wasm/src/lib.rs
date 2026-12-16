@@ -35,8 +35,9 @@
 //! they were given: `"judgeable":false` and `"blind":[{"row":…,"line":…}]` when a
 //! line it reads holds no value over them, so it cannot fire however long it waits.
 
+use muara_core::rules::catalog::{self, Input, RunningTotal};
 use muara_core::rules::price::{Cross, PriceAlert, PriceCondition, PriceState};
-use muara_core::rules::{Rule, RuleError, EVAL_BARS};
+use muara_core::rules::{Row, Rule, RuleError, EVAL_BARS};
 use muara_core::studies::StudyInputs;
 use muara_core::timeframe::Interval;
 use muara_core::Candle;
@@ -250,6 +251,57 @@ pub fn validate(rule: &str) -> String {
         }
         Ok(out)
     }))
+}
+
+/// A rule in words: its title, and each row in the order given. Only read, not
+/// judged as an alert ([`validate`] does that).
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
+pub fn describe_rule(rule: &str) -> String {
+    answer(read_rule(rule).map(|r| json!({ "title": r.describe(), "rows": r.rows.iter().map(Row::describe).collect::<Vec<_>>() })))
+}
+
+/// A figure of the catalogue: whole ones written without a point.
+fn figure(v: f64) -> Value {
+    if v.fract() == 0.0 && v.abs() <= 1e15 { json!(v as i64) } else { json!(v) }
+}
+
+fn inputs(list: &[Input]) -> Vec<Value> {
+    list.iter()
+        .map(|i| {
+            let mut out = json!({ "name": i.name, "label": i.label, "default": figure(i.default), "min": figure(i.min), "max": figure(i.max), "step": figure(i.step) });
+            if !i.options.is_empty() {
+                out["options"] = i.options.iter().map(|(value, label)| json!({ "value": value, "label": label })).collect();
+            }
+            out
+        })
+        .collect()
+}
+
+/// What a row can be made of ([`muara_core::rules::catalog`]): the `sources`
+/// with their inputs and token templates, the `ops` with the forms their third
+/// word takes. A `{name}` in a `token` is where the input of that name goes.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
+pub fn rule_catalog() -> String {
+    let sources: Vec<Value> = catalog::sources()
+        .iter()
+        .map(|s| {
+            let mut out = json!({ "id": s.id, "label": s.label, "group": s.group, "token": s.token, "params": inputs(&s.inputs) });
+            match s.running_total {
+                RunningTotal::No => {}
+                RunningTotal::Always => out["runningTotal"] = Value::Bool(true),
+                RunningTotal::When(name, value) => out["runningTotalWhen"] = json!({ name: figure(value) }),
+            }
+            out
+        })
+        .collect();
+    let ops: Vec<Value> = catalog::conditions()
+        .iter()
+        .map(|c| {
+            let targets: Vec<Value> = c.targets.iter().map(|t| json!({ "kind": t.kind, "token": t.token, "params": inputs(&t.inputs) })).collect();
+            json!({ "id": c.id, "label": c.label, "token": c.token, "params": inputs(&c.inputs), "needsTarget": c.needs_target, "needsStudy": c.needs_study, "targets": targets })
+        })
+        .collect();
+    json!({ "v": VERSION, "sources": sources, "ops": ops, "targets": "number or any source" }).to_string()
 }
 
 /// Whether the rule fires on the newest of the bars (`fired`), with that bar's
@@ -600,5 +652,64 @@ mod tests {
         let mut bad = all.clone();
         bad[5] = 0.0;
         assert_eq!(read(&evaluate(CROSS, &bad))["ok"], false);
+    }
+
+    /// A template with each input's default in its place, as a form would fill it.
+    fn filled(part: &Value) -> String {
+        part["params"].as_array().unwrap().iter().fold(part["token"].as_str().unwrap().to_string(), |token, p| token.replace(&format!("{{{}}}", p["name"].as_str().unwrap()), &p["default"].to_string()))
+    }
+
+    fn assert_alert(source: &str, op: &str, target: &str) {
+        let got = read(&validate(&row(source, op, target, Some("1h"))));
+        assert_eq!(got["ok"], true, "{source} {op} {target}: {got}");
+    }
+
+    #[test]
+    fn every_catalogued_source_makes_an_alert_with_its_defaults() {
+        let catalog = read(&rule_catalog());
+        assert_eq!((catalog["v"].as_u64(), catalog["targets"].as_str()), (Some(1), Some("number or any source")));
+        let sources = catalog["sources"].as_array().unwrap();
+        let mut ids = Vec::new();
+        for source in sources {
+            let token = filled(source);
+            assert!(!token.contains('{'), "{token}");
+            if source["runningTotal"] == true {
+                assert_alert(&token, "rising", "3");
+                assert_eq!(read(&validate(&row(&token, "greater", "0", Some("1h"))))["ok"], false, "{token}");
+            } else {
+                assert_alert(&token, "greater", "0");
+            }
+            ids.push(source["id"].as_str().unwrap());
+        }
+        let count = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!((ids.len(), count), (32, 32), "each once");
+        let cvd = sources.iter().find(|s| s["id"] == "cvd/ema").unwrap();
+        assert_eq!((cvd["token"].as_str(), filled(cvd).as_str()), (Some("cvd:{reset}:0:{smooth}/ema"), "cvd:1:0:9/ema"));
+        assert_eq!(cvd["runningTotalWhen"], json!({ "reset": 0 }));
+    }
+
+    #[test]
+    fn every_catalogued_condition_parses_with_each_form_of_its_target() {
+        let catalog = read(&rule_catalog());
+        for op in catalog["ops"].as_array().unwrap() {
+            assert_eq!(filled(op).split(':').next(), op["id"].as_str());
+            for target in op["targets"].as_array().unwrap() {
+                let word = if target["kind"] == "source" { "ema:21/ema".to_string() } else { filled(target) };
+                assert_alert("rsi:14/rsi", &filled(op), &word);
+            }
+            // A study only where the catalogue says so.
+            let target = &op["targets"][0];
+            assert_eq!(read(&validate(&row("close", &filled(op), &filled(target), Some("1h"))))["ok"].as_bool(), Some(op["needsStudy"] == false), "{}", op["id"]);
+        }
+        assert_eq!(catalog["ops"].as_array().unwrap().len(), 15);
+    }
+
+    #[test]
+    fn a_rule_is_told_in_words_row_by_row() {
+        let got = read(&describe_rule(r#"{"v":1,"any":true,"rows":[{"source":"volume","op":"greater","target":"2x20"},{"source":"rsi/rsi","op":"crossing_down","target":"30"}]}"#));
+        assert_eq!(got, json!({ "ok": true, "title": "Volume Greater Than 2× average of 20 or RSI 14 Crossing Down 30", "rows": ["Volume Greater Than 2× average of 20", "RSI 14 Crossing Down 30"] }));
+        assert_eq!(read(&describe_rule("close greater 1"))["ok"], false);
     }
 }

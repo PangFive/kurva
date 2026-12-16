@@ -36,8 +36,8 @@ const STUDIES: Record<string, Described> = {
   vpvr: { name: 'Volume Profile, Visible Range', category: 'Levels and structure', keywords: 'vp vrvp vpvr poc value area vah val', about: 'Volume by price over the bars on screen, split by whether each bar closed up or down, with its point of control and value area. It redraws as you scroll. Each bar’s volume is spread evenly over its range, so the levels are zones.' },
   swingmap: { name: 'Range Swing Structure Map', category: 'Levels and structure', keywords: 'pivot zigzag hh hl lh ll market structure', about: 'Zigzag of confirmed pivots tagged HH/HL/LH/LL, with each leg’s move and duration, and the averages across the window.' },
   flow: { name: 'Net Taker Flow Marks', category: 'Flow and positioning', keywords: 'delta orderflow buyers sellers', about: 'Minutes whose net taker flow ran hard one way, marked where they traded, the dot larger the harder it ran. What counts as hard is the size set per market in the Flow panel, and the server keeps two days of them.' },
-  volumedelta: { name: 'Volume Delta', category: 'Flow and positioning', keywords: 'cvd cumulative taker buyers sellers orderflow', about: 'What market buyers took less what market sellers did, in coins, bar by bar or added up. Exact where the exchange reports its buyers, as Binance does. Any other bar is estimated from where it closed in its range, and the legend says how many are.' },
-  cvd: { name: 'Cumulative Volume Delta', category: 'Flow and positioning', keywords: 'cvd delta cumulative taker buyers sellers orderflow divergence', about: 'What market buyers took less what market sellers did, added up bar by bar in a pane of its own, as a line or as candles of each bar’s move. It can start again from zero each session, week, month, quarter or year, and carry an EMA of itself. Exact where the exchange reports its buyers, as Binance does; elsewhere, and on the forming bar until it closes, each bar is estimated from where it closed in its range, and the legend says which.' },
+  volumedelta: { name: 'Volume Delta', category: 'Flow and positioning', keywords: 'cvd cumulative taker buyers sellers orderflow', about: 'What market buyers took less what market sellers did, in coins, bar by bar or added up. Read from the exchange’s own taker buys, as Binance reports them. A bar without them shows no delta.' },
+  cvd: { name: 'Cumulative Volume Delta', category: 'Flow and positioning', keywords: 'cvd delta cumulative taker buyers sellers orderflow divergence', about: 'What market buyers took less what market sellers did, added up bar by bar in a pane of its own, as a line or as candles of each bar’s move. It can start again from zero each session, week, month, quarter or year, and carry an EMA of itself. Read from the exchange’s own taker buys, as Binance reports them. A bar without them shows no delta.' },
   oi: { name: 'Aggregated Open Interest', category: 'Flow and positioning', keywords: 'oi positioning derivatives perpetuals', about: 'Open interest summed across Binance, Bybit, OKX, Deribit and Hyperliquid perpetuals, stablecoin- and coin-margined. Recorded by the Muara server.' },
   liqheat: { name: 'Liquidation Heatmap', category: 'Flow and positioning', keywords: 'liq heatmap clusters aurora lava afterglow', about: 'Leveraged liquidation pools predicted across price levels over time, shaded behind candles with dynamic wall filtering and edge density profile.' },
   bookheat: { name: 'Liquidity Heatmap (Order Book)', category: 'Flow and positioning', keywords: 'resting book orders depth heatmap', about: 'Historical resting order book liquidity walls over time behind candles, with cumulative right-edge profile and Alt+D inspect matrix.' },
@@ -484,11 +484,15 @@ const PARAMS: Record<string, Record<string, ParamUi>> = {
     cellValues: { label: 'Cell values', toggle: true },
     magnifier: { label: 'Magnifier', toggle: true },
     magnifierSize: { label: 'Magnifier size', options: ['Small', 'Medium', 'Large', 'Extra large'] },
-    values: { label: 'Values', toggle: true },
+    values: { label: 'Sizes in cells', toggle: true },
     profileSource: { label: 'Profile source', options: ['Auto', 'Live book', 'Heatmap'] },
     profileGrid: { label: 'Price grid (ticks, 0 = Auto)' },
     thresholdAmount: { label: 'Threshold amount (0 = percent)' },
     ceilingAmount: { label: 'Ceiling amount (0 = percent)' },
+    bookSide: { label: 'Book side', options: ['Both', 'Split', 'Bids only', 'Asks only'] },
+    depthCurve: { label: 'Depth curve', options: ['Off', 'On'] },
+    liveTape: { label: 'Live tape', options: ['Off', 'On'], hint: '3-second book columns at the right edge' },
+    extendRight: { label: 'Extend right', options: ['Off', 'On'], hint: 'Carry the newest column on to the right edge' },
   },
   sessiontpo: {
     period: { label: 'Session period', options: ['Day', 'Week', 'Month'] },
@@ -576,7 +580,7 @@ const PARAMS: Record<string, Record<string, ParamUi>> = {
 const PARAM_ORDER: Record<string, readonly number[]> = {
   vwap: [7, 0, 4, 5, 6, 1, 2, 3, 8, 9],
   vpvr: [4, 5, 6, 7, 1, 2, 3, 8, 11, 10, 9],
-  bookheat: [8, 9, 0, 1, 2, 6, 18, 19, 10, 7, 3, 16, 17, 11, 15, 12, 13, 14, 4, 5],
+  bookheat: [8, 9, 0, 1, 2, 6, 18, 19, 10, 7, 20, 3, 21, 16, 17, 22, 23, 11, 15, 12, 13, 14, 4, 5],
 };
 export const paramOrder = (kind: string, count: number): readonly number[] => PARAM_ORDER[kind]?.filter((i) => i < count) ?? [...Array(count).keys()];
 
@@ -733,6 +737,8 @@ const ownerOf = (key: string): string => key.slice(0, key.indexOf('/'));
 
 /** Where each heatmap's locked amounts, `thresholdAmount` and `ceilingAmount`, sit among its inputs (muara-core's study definitions). */
 export const HEATMAP_AMOUNTS: Record<string, readonly number[]> = { bookheat: [18, 19], liqheat: [14, 15] };
+/** Which of each heatmap's inputs past its always-written ones are 1 by default, the rest 0 (muara-core's study definitions). */
+export const HEATMAP_DEFAULT_ON: Record<string, readonly number[]> = { bookheat: [21, 22], liqheat: [] };
 
 /** Inputs with the heatmap amounts at 0: they are one symbol's, so a default neither keeps nor gives them. */
 function withoutAmounts(kind: string, params: number[]): number[] {

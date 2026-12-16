@@ -46,6 +46,7 @@
 //! A plain price level, watched tick by tick rather than bar by bar, is
 //! [`price::PriceAlert`].
 
+pub mod catalog;
 pub mod price;
 
 use crate::format::{parse_number, plain};
@@ -456,7 +457,7 @@ impl Row {
     }
 
     /// `RSI 14 Crossing Down 30`, `Volume Greater Than 2× average of 20`.
-    fn describe(&self) -> String {
+    pub fn describe(&self) -> String {
         let s = self.source.name();
         let target = |t: &Option<Target>| match t {
             Some(Target::Level(l)) => l.name(),
@@ -595,7 +596,7 @@ impl Rule {
 
     /// Its studies worked out over `candles`: what `evaluate` reads, for a caller
     /// that does not hold them already. Delta and CVD lines hold nothing where
-    /// the chart would estimate them ([`drop_estimates`]).
+    /// the buyers are not reported, nor a total after it ([`drop_estimates`]).
     pub fn compute(&self, candles: &[Candle], inputs: &StudyInputs<'_>) -> Vec<ComputedStudy> {
         self.studies()
             .iter()
@@ -706,12 +707,12 @@ impl Rule {
     }
 }
 
-/// Delta comes only from real buy and sell figures (the owner's decision). Where
-/// a bar has no taker buys the chart's studies estimate its delta from the bar's
-/// shape and say so; a rule weighs no estimate, so the lines it reads hold no
-/// value there. A running total (CVD, the volume delta's cumulative view) holds
-/// none from that bar until it next starts from 0, as the estimate is in every
-/// sum after it. [`Rule::blind`] then names it and it cannot fire.
+/// Delta comes only from real buy and sell figures (the owner's decision), and
+/// the chart's studies hold no value on a bar with no taker buys. A rule asks
+/// more of a running total (CVD, the volume delta's cumulative view): it holds
+/// none from that bar until it next starts from 0 at its anchor, where the chart
+/// draws on from what it knows, as a level weighed against such a total would
+/// not mean what the rule says. [`Rule::blind`] then names it and it cannot fire.
 fn drop_estimates(study: &mut ComputedStudy, spec: &StudySpec, candles: &[Candle]) {
     // Whether it adds up, and the place in the VWAP anchors it starts again on.
     let (total, anchor) = match spec.kind {
@@ -1431,8 +1432,7 @@ mod tests {
         let mut none = market(100);
         none.iter_mut().for_each(|c| c.taker_buy = None);
         for line in DELTA_LINES {
-            // The chart still draws its estimate and says so.
-            assert!(drawn(line, &none).iter().any(Option::is_some), "{line}");
+            assert!(drawn(line, &none).iter().all(Option::is_none), "the chart draws no estimate either: {line}");
             assert!(values(line, &none).iter().all(Option::is_none), "{line}");
         }
         for text in ["volumedelta/histogram greater -1000000", "volumedelta:1/cvd rising 1", "cvd/cvd falling 1", "cvd:1/cvd greater -1000000", "close crossing_up cvd:1/cvd"] {
@@ -1481,7 +1481,7 @@ mod tests {
         assert_eq!(got[48..], whole[48..]);
         assert!(!is_blind("cvd:1/cvd greater 0", &candles));
         assert!(is_blind("cvd:1/cvd greater 0", &candles[..48]));
-        // Its average starts afresh with it: the estimate of the day before is not carried on.
+        // Its average starts afresh with it: nothing of the day before is carried on.
         let average = values("cvd:1:0:5/ema", &candles);
         assert_eq!(average[..30], drawn("cvd:1:0:5/ema", &candles)[..30]);
         assert!(average[30..52].iter().all(Option::is_none));

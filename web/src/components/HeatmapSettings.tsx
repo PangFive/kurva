@@ -1,6 +1,9 @@
 import { createEffect, createResource, createSignal, For, onCleanup, Show } from 'solid-js';
 import { call } from '../engine/client';
-import type { StudyParam } from '../engine/protocol';
+import type { BookSource } from '../engine/feeds';
+import type { HeatmapStats, StudyParam } from '../engine/protocol';
+import { bookHistoryLabel } from '../lib/book-depth-stream';
+import { tl, tlf } from '../lib/i18n';
 
 const GRID_TICKS = [1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10_000] as const;
 
@@ -31,6 +34,12 @@ const PALETTE_DOTS: readonly { name: string; group: 'one' | 'two'; dots: [string
   { name: 'Circuit', group: 'two', dots: ['#5d5fe0', '#9ca3af', '#a6e22e'], grad: 'linear-gradient(90deg,#5d5fe0,#9ca3af,#a6e22e)' },
   { name: 'High contrast', group: 'two', dots: ['#39ff14', '#9ca3af', '#ff2bd6'], grad: 'linear-gradient(90deg,#39ff14,#9ca3af,#ff2bd6)' },
 ];
+
+/** A word the catalog holds under a longer key, where the short one means something else there. */
+const level = (key: string, english: string): string => {
+  const said = tl(key);
+  return said === key ? english : said;
+};
 
 export function HeatmapSettings(props: {
   kind: 'bookheat' | 'liqheat';
@@ -67,6 +76,11 @@ export function HeatmapSettings(props: {
     return (s.unit !== undefined && s.unit !== wantUnit()) || (s.mode !== undefined && s.mode !== wantMode());
   };
   const isLoading = () => isBook() && Boolean(stats()?.pending);
+  const bookSourceText = () => {
+    // The worker adds `source` to the liquidity heatmap's stats.
+    const source = (stats() as (HeatmapStats & { source?: BookSource }) | null | undefined)?.source;
+    return isBook() && source && !isLoading() && !unitMismatch() ? tl(bookHistoryLabel(source, wantMode() === 'agg')) : '';
+  };
   createEffect(() => {
     const s = stats();
     const needsWait = isBook() ? (!s || s.max <= 0 || isLoading() || unitMismatch()) : (!s || s.max <= 0);
@@ -114,9 +128,9 @@ export function HeatmapSettings(props: {
   const ceilPct = () => Math.max(thrPct(), place(ceilAmt(), ceilShare()));
   const thrAbs = () => (thrAmt() > 0 ? thrAmt() : Math.round((dataMax() * thrShare()) / 100));
   const ceilAbs = () => (ceilAmt() > 0 ? ceilAmt() : Math.round((dataMax() * ceilShare()) / 100));
-  const thrText = () => (isLoading() ? 'Loading…' : fmtMetric(thrAbs()));
-  const ceilText = () => (isLoading() ? 'Loading…' : fmtMetric(ceilAbs()));
-  const maxText = () => (isLoading() ? 'Loading…' : fmtMetric(dataMax()));
+  const thrText = () => (isLoading() ? tl('Loading…') : fmtMetric(thrAbs()));
+  const ceilText = () => (isLoading() ? tl('Loading…') : fmtMetric(ceilAbs()));
+  const maxText = () => (isLoading() ? tl('Loading…') : fmtMetric(dataMax()));
   const thrNow = () => (thrAmt() > 0 ? thrAmt() : (liveMax() * thrShare()) / 100);
   const ceilNow = () => (ceilAmt() > 0 ? ceilAmt() : (liveMax() * ceilShare()) / 100);
   /**
@@ -247,6 +261,8 @@ export function HeatmapSettings(props: {
   };
 
   const heatmapOn = () => Math.round(val(7, 0)) !== 2;
+  /** The edge profile is drawn: its pane on, and Show not on Heatmap alone. */
+  const profileShown = () => val(3, 1) !== 0 && Math.round(val(7, 0)) !== 1;
   const [palOpen, setPalOpen] = createSignal(false);
   const paletteInfo = () => PALETTE_DOTS[Math.round(val(0, 0))] ?? PALETTE_DOTS[0]!;
 
@@ -272,7 +288,7 @@ export function HeatmapSettings(props: {
         seen.add(key);
         out.push({ ticks: m, label: `${key} (${m}×)` });
       } else {
-        out.push({ ticks: m, label: `${m} ticks` });
+        out.push({ ticks: m, label: tlf('{0} ticks', m) });
       }
     }
     return out;
@@ -283,45 +299,53 @@ export function HeatmapSettings(props: {
     if (!s) return '';
     if (s.profileLive) {
       const pct = s.liveReach && s.liveReach > 0 ? ` · ±${(s.liveReach * 100).toFixed(1)}%` : '';
-      return `Live book${pct}`;
+      return `${tl('Live book')}${pct}`;
     }
-    return s.feedStep && s.feedStep > 0 ? `Heatmap · ${fmtStep(s.feedStep)}` : 'Heatmap';
+    return s.feedStep && s.feedStep > 0 ? `${tl('Heatmap')} · ${fmtStep(s.feedStep)}` : tl('Heatmap');
   };
 
   return (
     <div class="hm-set">
       <Show when={isBook()}>
         <div class="hm-row">
-          <span class="hm-lbl">Exchanges</span>
+          <span class="hm-lbl">{tl('Exchanges')}</span>
           <div class="hm-seg">
-            <button type="button" classList={{ active: Math.round(val(8, 0)) === 0 }} onClick={() => setSource(8, 0)}>Single</button>
-            <button type="button" classList={{ active: Math.round(val(8, 0)) === 1 }} onClick={() => setSource(8, 1)}>Aggregated</button>
+            <button type="button" classList={{ active: Math.round(val(8, 0)) === 0 }} onClick={() => setSource(8, 0)}>{tl('Single')}</button>
+            <button type="button" classList={{ active: Math.round(val(8, 0)) === 1 }} onClick={() => setSource(8, 1)}>{tl('Aggregated')}</button>
           </div>
         </div>
         <div class="hm-row">
-          <span class="hm-lbl">Unit</span>
+          <span class="hm-lbl">{tl('Unit')}</span>
           <div class="hm-seg">
             <button type="button" classList={{ active: Math.round(val(9, 0)) === 0 }} onClick={() => setSource(9, 0)}>USD</button>
             <button type="button" classList={{ active: Math.round(val(9, 0)) === 1 }} onClick={() => setSource(9, 1)}>COIN</button>
           </div>
         </div>
+        <Show when={bookSourceText()}>
+          {(txt) => (
+            <div class="hm-row">
+              <span class="hm-lbl">{tl('Book source')}</span>
+              <span class="hm-meta">{txt()}</span>
+            </div>
+          )}
+        </Show>
       </Show>
 
       <Show when={!isBook()}>
         <div class="hm-row">
-          <span class="hm-lbl">Model</span>
+          <span class="hm-lbl">{tl('Model')}</span>
           <div class="hm-seg">
-            <button type="button" classList={{ active: Math.round(val(4, 1)) === 1 }} onClick={() => set(4, 1)}>Model 1</button>
-            <button type="button" classList={{ active: Math.round(val(4, 1)) === 2 }} onClick={() => set(4, 2)}>Model 2</button>
-            <button type="button" classList={{ active: Math.round(val(4, 1)) === 3 }} onClick={() => set(4, 3)}>Model 3</button>
+            <button type="button" classList={{ active: Math.round(val(4, 1)) === 1 }} onClick={() => set(4, 1)}>{tl('Model 1')}</button>
+            <button type="button" classList={{ active: Math.round(val(4, 1)) === 2 }} onClick={() => set(4, 2)}>{tl('Model 2')}</button>
+            <button type="button" classList={{ active: Math.round(val(4, 1)) === 3 }} onClick={() => set(4, 3)}>{tl('Model 3')}</button>
           </div>
         </div>
       </Show>
 
       <div class="hm-row">
-        <span class="hm-lbl">Appearance</span>
+        <span class="hm-lbl">{tl('Appearance')}</span>
         <div class="hm-pal-box">
-          <button type="button" class="hm-pal-wrap" aria-label="Appearance" onClick={() => setPalOpen((v) => !v)}>
+          <button type="button" class="hm-pal-wrap" aria-label={tl('Appearance')} onClick={() => setPalOpen((v) => !v)}>
             <span class="hm-dots">
               <i style={{ background: paletteInfo().dots[0] }} />
               <i style={{ background: paletteInfo().dots[1] }} />
@@ -332,7 +356,7 @@ export function HeatmapSettings(props: {
           </button>
           <Show when={palOpen()}>
             <div class="hm-pal-menu">
-              <div class="hm-pal-sec">One colour</div>
+              <div class="hm-pal-sec">{tl('One colour')}</div>
               <For each={PALETTE_DOTS.map((p, i) => ({ ...p, i })).filter((p) => p.group === 'one')}>
                 {(p) => (
                   <button
@@ -351,7 +375,7 @@ export function HeatmapSettings(props: {
                   </button>
                 )}
               </For>
-              <div class="hm-pal-sec">Two colours (bids / asks)</div>
+              <div class="hm-pal-sec">{tl('Two colours (bids / asks)')}</div>
               <For each={PALETTE_DOTS.map((p, i) => ({ ...p, i })).filter((p) => p.group === 'two')}>
                 {(p) => (
                   <button
@@ -377,8 +401,8 @@ export function HeatmapSettings(props: {
 
       <div class="hm-sec">
         <div class="hm-sec-head">
-          <span>Sensitivity</span>
-          <button type="button" class="hm-link" onClick={() => setMany([[2, 0], [ceilingIdx(), ceilDefault()], [thrAmtIdx(), 0], [ceilAmtIdx(), 0]])}>Reset</button>
+          <span>{tl('Sensitivity')}</span>
+          <button type="button" class="hm-link" onClick={() => setMany([[2, 0], [ceilingIdx(), ceilDefault()], [thrAmtIdx(), 0], [ceilAmtIdx(), 0]])}>{tl('Reset')}</button>
         </div>
         <div class="hm-hist-wrap">
           <div class="hm-hist-bars">
@@ -392,24 +416,24 @@ export function HeatmapSettings(props: {
             <span ref={thrLblEl} style={{ left: lblPos().thr }}>{thrText()}</span>
             <span ref={ceilLblEl} style={{ left: lblPos().ceil }}>{ceilText()}</span>
           </div>
-          <div class="hm-hist-hint">Threshold · drag to adjust · Ceiling</div>
+          <div class="hm-hist-hint">{tl('Threshold · drag to adjust · Ceiling')}</div>
         </div>
         <div class="hm-seg three">
-          <button type="button" classList={{ active: thrAmt() === 0 && thrShare() === 0 && ceilShare() <= 22 }} onClick={() => preset(0, 20)}>High</button>
-          <button type="button" classList={{ active: thrShare() >= 2 && thrShare() <= 6 && ceilShare() >= 30 && ceilShare() <= 45 }} onClick={() => preset(4, 38)}>Medium</button>
-          <button type="button" classList={{ active: thrShare() >= 10 && ceilShare() >= 60 }} onClick={() => preset(12, 70)}>Low</button>
+          <button type="button" classList={{ active: thrAmt() === 0 && thrShare() === 0 && ceilShare() <= 22 }} onClick={() => preset(0, 20)}>{level('High sensitivity', 'High')}</button>
+          <button type="button" classList={{ active: thrShare() >= 2 && thrShare() <= 6 && ceilShare() >= 30 && ceilShare() <= 45 }} onClick={() => preset(4, 38)}>{level('Medium sensitivity', 'Medium')}</button>
+          <button type="button" classList={{ active: thrShare() >= 10 && ceilShare() >= 60 }} onClick={() => preset(12, 70)}>{level('Low sensitivity', 'Low')}</button>
         </div>
       </div>
 
       <div class="hm-sec">
-        <div class="hm-sec-head"><span>Intensity</span></div>
+        <div class="hm-sec-head"><span>{tl('Intensity')}</span></div>
         <div class="hm-grid2">
           <label class="hm-field">
-            <span>Threshold</span>
+            <span>{tl('Threshold')}</span>
             <input
               type="number"
               value={isLoading() ? '' : thrAbs()}
-              placeholder={isLoading() ? 'Loading…' : undefined}
+              placeholder={isLoading() ? tl('Loading…') : undefined}
               disabled={isLoading()}
               onInput={(e) => setAbsThreshold(e.currentTarget.value)}
               onChange={(e) => {
@@ -420,11 +444,11 @@ export function HeatmapSettings(props: {
             />
           </label>
           <label class="hm-field">
-            <span>Ceiling</span>
+            <span>{tl('Ceiling')}</span>
             <input
               type="number"
               value={isLoading() ? '' : ceilAbs()}
-              placeholder={isLoading() ? 'Loading…' : undefined}
+              placeholder={isLoading() ? tl('Loading…') : undefined}
               disabled={isLoading()}
               onInput={(e) => setAbsCeiling(e.currentTarget.value)}
               onChange={(e) => {
@@ -434,109 +458,118 @@ export function HeatmapSettings(props: {
             />
           </label>
           <div class="hm-field ro">
-            <span>Data minimum</span>
+            <span>{tl('Data minimum')}</span>
             <div class="hm-ro">{fmtMetric(0)}</div>
           </div>
           <div class="hm-field ro">
-            <span>Data maximum</span>
+            <span>{tl('Data maximum')}</span>
             <div class="hm-ro">{maxText()}</div>
           </div>
         </div>
 
         <div class="hm-toggle-row">
           <div>
-            <div class="hm-toggle-title">Screen range only</div>
-            <div class="hm-toggle-sub">The data maximum is the largest value on screen and follows panning and zooming</div>
+            <div class="hm-toggle-title">{tl('Screen range only')}</div>
+            <div class="hm-toggle-sub">{tl('The data maximum is the largest value on screen and follows panning and zooming')}</div>
           </div>
           <input type="checkbox" class="hm-switch" checked={val(screenIdx(), 0) !== 0} onChange={(e) => set(screenIdx(), e.currentTarget.checked ? 1 : 0)} />
         </div>
-        <p class="hm-note">Orders below the threshold are hidden; orders at the ceiling get the brightest colour. Changing either switches to custom.</p>
+        <p class="hm-note">{tl('Orders below the threshold are hidden; orders at the ceiling get the brightest colour. Changing either switches to custom.')}</p>
       </div>
 
       <div class="hm-sec">
-        <div class="hm-sec-head"><span>Show</span></div>
+        <div class="hm-sec-head"><span>{tl('Show')}</span></div>
         <div class="hm-seg three">
-          <button type="button" classList={{ active: Math.round(val(7, 0)) === 1 }} onClick={() => set(7, 1)}>Heatmap</button>
-          <button type="button" classList={{ active: Math.round(val(7, 0)) === 2 }} onClick={() => setMany([[7, 2], [magIdx(), 0]])}>{isBook() ? 'Profile' : 'Map'}</button>
-          <button type="button" classList={{ active: Math.round(val(7, 0)) === 0 }} onClick={() => set(7, 0)}>Both</button>
+          <button type="button" classList={{ active: Math.round(val(7, 0)) === 1 }} onClick={() => set(7, 1)}>{tl('Heatmap')}</button>
+          <button type="button" classList={{ active: Math.round(val(7, 0)) === 2 }} onClick={() => setMany([[7, 2], [magIdx(), 0]])}>{isBook() ? tl('Profile') : tl('Map')}</button>
+          <button type="button" classList={{ active: Math.round(val(7, 0)) === 0 }} onClick={() => set(7, 0)}>{tl('Both')}</button>
         </div>
         <button type="button" class="hm-full-btn" classList={{ active: val(3, 1) !== 0 }} onClick={() => set(3, val(3, 1) !== 0 ? 0 : 1)}>
-          Profile pane
+          {tl('Profile pane')}
         </button>
       </div>
 
       <Show when={isBook()}>
         <div class="hm-sec">
-          <div class="hm-sec-head">
-            <span>Profile price grid</span>
-            <Show when={profileStatus()}>{(txt) => <span class="hm-meta">{txt()}</span>}</Show>
+          <div class="hm-sec-head"><span>{tl('Book side')}</span></div>
+          <div class="hm-seg four">
+            <button type="button" classList={{ active: Math.round(val(20, 0)) === 0 }} onClick={() => set(20, 0)}>{tl('Both')}</button>
+            <button type="button" classList={{ active: Math.round(val(20, 0)) === 1 }} onClick={() => set(20, 1)}>{tl('Split')}</button>
+            <button type="button" classList={{ active: Math.round(val(20, 0)) === 2 }} onClick={() => set(20, 2)}>{tl('Bids only')}</button>
+            <button type="button" classList={{ active: Math.round(val(20, 0)) === 3 }} onClick={() => set(20, 3)}>{tl('Asks only')}</button>
           </div>
-          <div class="hm-row">
-            <span class="hm-lbl">Source</span>
-            <div class="hm-seg three hm-src-seg">
-              <button type="button" classList={{ active: wantProfileSrc() === 0 }} onClick={() => set(16, 0)}>Auto</button>
-              <button type="button" classList={{ active: wantProfileSrc() === 1 }} onClick={() => set(16, 1)}>Live book</button>
-              <button type="button" classList={{ active: wantProfileSrc() === 2 }} onClick={() => set(16, 2)}>Heatmap</button>
-            </div>
-          </div>
-          <div class="hm-row">
-            <span class="hm-lbl">Price grid</span>
-            <select
-              class="hm-select"
-              aria-label="Profile price grid"
-              value={String(wantProfileGrid())}
-              onChange={(e) => set(17, Number(e.currentTarget.value) || 0)}
-            >
-              <option value="0">
-                {stats()?.profileStep ? `Auto (${fmtStep(stats()!.profileStep!)})` : 'Auto'}
-              </option>
-              <For each={gridOptions()}>{(opt) => <option value={String(opt.ticks)}>{opt.label}</option>}</For>
-            </select>
-          </div>
-          <p class="hm-note">Auto uses the live order book when it covers ≥3% of price for finer bars on altcoins, and falls back to the heatmap feed otherwise.</p>
         </div>
       </Show>
 
       <Show when={isBook()}>
         <div class="hm-sec">
-          <div class="hm-sec-head"><span>Style</span></div>
-          <div class="hm-seg">
-            <button type="button" classList={{ active: Math.round(val(11, 0)) === 1 }} onClick={() => set(11, 1)}>3D</button>
-            <button type="button" classList={{ active: Math.round(val(11, 0)) === 0 }} onClick={() => set(11, 0)}>Classic</button>
+          <div class="hm-sec-head">
+            <span>{tl('Profile price grid')}</span>
+            <Show when={profileStatus()}>{(txt) => <span class="hm-meta">{txt()}</span>}</Show>
           </div>
+          <div class="hm-row">
+            <span class="hm-lbl">{tl('Source')}</span>
+            <div class="hm-seg three hm-src-seg">
+              <button type="button" classList={{ active: wantProfileSrc() === 0 }} onClick={() => set(16, 0)}>{tl('Auto')}</button>
+              <button type="button" classList={{ active: wantProfileSrc() === 1 }} onClick={() => set(16, 1)}>{tl('Live book')}</button>
+              <button type="button" classList={{ active: wantProfileSrc() === 2 }} onClick={() => set(16, 2)}>{tl('Heatmap')}</button>
+            </div>
+          </div>
+          <div class="hm-row">
+            <span class="hm-lbl">{tl('Price grid')}</span>
+            <select
+              class="hm-select"
+              aria-label={tl('Profile price grid')}
+              value={String(wantProfileGrid())}
+              onChange={(e) => set(17, Number(e.currentTarget.value) || 0)}
+            >
+              <option value="0">
+                {stats()?.profileStep ? tlf('Auto ({0})', fmtStep(stats()!.profileStep!)) : tl('Auto')}
+              </option>
+              <For each={gridOptions()}>{(opt) => <option value={String(opt.ticks)}>{opt.label}</option>}</For>
+            </select>
+          </div>
+          <p class="hm-note">{tl('Auto uses the live order book when it covers ≥3% of price for finer bars on altcoins, and falls back to the heatmap feed otherwise.')}</p>
         </div>
       </Show>
 
       <div class="hm-sec">
-        <div class="hm-sec-head"><span>Display options</span></div>
+        <div class="hm-sec-head"><span>{tl('Display options')}</span></div>
         <div class="hm-seg three">
-          <button type="button" classList={{ active: val(valuesIdx(), 0) !== 0 }} onClick={() => set(valuesIdx(), val(valuesIdx(), 0) !== 0 ? 0 : 1)}>Values</button>
-          <button type="button" classList={{ active: val(cellValsIdx(), 1) !== 0 }} onClick={() => set(cellValsIdx(), val(cellValsIdx(), 1) !== 0 ? 0 : 1)}>Cell values</button>
-          <button type="button" disabled={!heatmapOn()} classList={{ active: heatmapOn() && val(magIdx(), 1) !== 0 }} onClick={() => heatmapOn() && set(magIdx(), val(magIdx(), 1) !== 0 ? 0 : 1)}>Magnifier</button>
+          <button type="button" classList={{ active: val(valuesIdx(), 0) !== 0 }} onClick={() => set(valuesIdx(), val(valuesIdx(), 0) !== 0 ? 0 : 1)}>{isBook() ? tl('Sizes in cells') : tl('Values')}</button>
+          <button type="button" classList={{ active: val(cellValsIdx(), 1) !== 0 }} onClick={() => set(cellValsIdx(), val(cellValsIdx(), 1) !== 0 ? 0 : 1)}>{tl('Cell values')}</button>
+          <button type="button" disabled={!heatmapOn()} classList={{ active: heatmapOn() && val(magIdx(), 1) !== 0 }} onClick={() => heatmapOn() && set(magIdx(), val(magIdx(), 1) !== 0 ? 0 : 1)}>{tl('Magnifier')}</button>
         </div>
+        <Show when={isBook()}>
+          <div class="hm-seg three">
+            <button type="button" disabled={!profileShown()} classList={{ active: profileShown() && val(21, 1) !== 0 }} onClick={() => set(21, val(21, 1) !== 0 ? 0 : 1)}>{tl('Depth curve')}</button>
+            <button type="button" disabled={!heatmapOn()} classList={{ active: heatmapOn() && val(22, 1) !== 0 }} onClick={() => set(22, val(22, 1) !== 0 ? 0 : 1)}>{tl('Live tape')}</button>
+            <button type="button" disabled={!heatmapOn()} classList={{ active: heatmapOn() && val(23, 0) !== 0 }} onClick={() => set(23, val(23, 0) !== 0 ? 0 : 1)}>{tl('Extend right')}</button>
+          </div>
+        </Show>
       </div>
 
       <div class="hm-sec">
-        <div class="hm-sec-head"><span>Magnifier size</span></div>
+        <div class="hm-sec-head"><span>{tl('Magnifier size')}</span></div>
         <div class="hm-seg four">
-          <button type="button" disabled={!heatmapOn()} classList={{ active: heatmapOn() && Math.round(val(magSizeIdx(), 1)) === 0 }} onClick={() => set(magSizeIdx(), 0)}>Small</button>
-          <button type="button" disabled={!heatmapOn()} classList={{ active: heatmapOn() && Math.round(val(magSizeIdx(), 1)) === 1 }} onClick={() => set(magSizeIdx(), 1)}>Medium</button>
-          <button type="button" disabled={!heatmapOn()} classList={{ active: heatmapOn() && Math.round(val(magSizeIdx(), 1)) === 2 }} onClick={() => set(magSizeIdx(), 2)}>Large</button>
-          <button type="button" disabled={!heatmapOn()} classList={{ active: heatmapOn() && Math.round(val(magSizeIdx(), 1)) === 3 }} onClick={() => set(magSizeIdx(), 3)}>Extra large</button>
+          <button type="button" disabled={!heatmapOn()} classList={{ active: heatmapOn() && Math.round(val(magSizeIdx(), 1)) === 0 }} onClick={() => set(magSizeIdx(), 0)}>{tl('Small')}</button>
+          <button type="button" disabled={!heatmapOn()} classList={{ active: heatmapOn() && Math.round(val(magSizeIdx(), 1)) === 1 }} onClick={() => set(magSizeIdx(), 1)}>{tl('Medium')}</button>
+          <button type="button" disabled={!heatmapOn()} classList={{ active: heatmapOn() && Math.round(val(magSizeIdx(), 1)) === 2 }} onClick={() => set(magSizeIdx(), 2)}>{tl('Large')}</button>
+          <button type="button" disabled={!heatmapOn()} classList={{ active: heatmapOn() && Math.round(val(magSizeIdx(), 1)) === 3 }} onClick={() => set(magSizeIdx(), 3)}>{tl('Extra large')}</button>
         </div>
       </div>
 
       <div class="hm-sec">
         <div class="hm-row">
-          <span class="hm-lbl">Opacity (%)</span>
+          <span class="hm-lbl">{tl('Opacity (%)')}</span>
           <input class="hm-num" type="number" min={10} max={100} value={Math.round(val(1, 80))} onChange={(e) => set(1, Math.max(10, Math.min(100, Number(e.currentTarget.value) || 80)))} />
         </div>
         <Show when={isBook()}>
           <div class="hm-row">
-            <span class="hm-lbl">Wall tags</span>
+            <span class="hm-lbl">{tl('Wall tags')}</span>
             <div class="hm-seg">
-              <button type="button" classList={{ active: Math.round(val(4, 0)) === 0 }} onClick={() => set(4, 0)}>Off</button>
-              <button type="button" classList={{ active: Math.round(val(4, 0)) === 1 }} onClick={() => set(4, 1)}>On</button>
+              <button type="button" classList={{ active: Math.round(val(4, 0)) === 0 }} onClick={() => set(4, 0)}>{tl('Off')}</button>
+              <button type="button" classList={{ active: Math.round(val(4, 0)) === 1 }} onClick={() => set(4, 1)}>{tl('On')}</button>
             </div>
           </div>
         </Show>

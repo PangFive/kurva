@@ -163,7 +163,7 @@ after(() => {
 const T0 = 1_700_000_040_000; // a whole minute
 const LIVE = T0 + 60_000;
 
-/** One closed bar and a forming one of `volume` coins whose close is mid-range: estimated delta 0. */
+/** One closed bar and a forming one of `volume` coins with no taker volume yet (no estimated delta). */
 function engineWithDelta(volume: number): InstanceType<typeof ChartEngine> {
   const engine = new ChartEngine(canvas(), canvas(), canvas(), '1m', true);
   engine.resize(800, 600, 1);
@@ -174,19 +174,24 @@ function engineWithDelta(volume: number): InstanceType<typeof ChartEngine> {
 }
 
 let clock = 0;
-/** The forming bar's delta as the legend shows it. */
-function delta(engine: InstanceType<typeof ChartEngine>): number {
+/** The forming bar's delta text as the legend shows it. */
+function deltaText(engine: InstanceType<typeof ChartEngine>): string {
   engine.draw((clock += 1_000));
   const values = (engine.legend() as { values: Record<string, string> }).values;
   const key = Object.keys(values).find((k) => k.startsWith('volumedelta') && k.endsWith(':histogram'));
   assert.ok(key, `no volume delta in the legend: ${Object.keys(values).join(', ')}`);
-  return Number(values[key]!.replace('−', '-'));
+  return values[key]!;
+}
+
+/** The forming bar's numeric delta as the legend shows it. */
+function delta(engine: InstanceType<typeof ChartEngine>): number {
+  return Number(deltaText(engine).replace('−', '-'));
 }
 
 test('three pushed trades (2 bought, 1 sold, 1 coin each) move the forming bar delta by +1 at once', () => {
   const engine = engineWithDelta(3);
   const tape = new ChartTradeTape(engine);
-  assert.equal(delta(engine), 0);
+  assert.equal(deltaText(engine), '—');
   tape.push(LIVE + 1_000, 100, 1, true);
   tape.push(LIVE + 2_000, 101, 1, true);
   tape.push(LIVE + 3_000, 99, 1, false);

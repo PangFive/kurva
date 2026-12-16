@@ -7,6 +7,7 @@
  * module that does not load rejects, and the next call tries again.
  */
 import type { AlertCondition } from './api';
+import type { RuleCatalog } from './rule-form';
 
 export interface EngineRefusal {
   ok: false;
@@ -69,7 +70,14 @@ export type RuleEval = (Weighed & { fired: boolean; time: number | null; close: 
 
 export type RulePreview = (Weighed & { from: number | null; fired: number[] }) | EngineRefusal;
 
-type Engine = typeof import('../wasm/rules/rules.js');
+/** A rule in the engine's words: all of it in one line, and row by row. */
+export type RuleText = { ok: true; title: string; rows: string[] } | EngineRefusal;
+
+/** The built module, with the exports its generated types may not list yet. */
+type Engine = typeof import('../wasm/rules/rules.js') & {
+  rule_catalog?: () => string;
+  describe_rule?: (rule: string) => string;
+};
 
 let engine: Engine | null = null;
 let loading: Promise<Engine> | null = null;
@@ -123,4 +131,17 @@ export async function previewRule(rule: object | string, bars: Float64Array): Pr
 /** How many closed bars to give `evaluateRule` and `previewRule`. */
 export async function evalBars(): Promise<number> {
   return (await ready()).eval_bars();
+}
+
+/** What a rule row can read and compare, for the form that builds rows. */
+export async function ruleCatalog(): Promise<RuleCatalog> {
+  const { rule_catalog } = await ready();
+  if (!rule_catalog) throw new Error('the alert engine is out of date');
+  return JSON.parse(rule_catalog()) as RuleCatalog;
+}
+
+export async function describeRule(rule: object | string): Promise<RuleText> {
+  const { describe_rule } = await ready();
+  if (!describe_rule) throw new Error('the alert engine is out of date');
+  return JSON.parse(describe_rule(text(rule))) as RuleText;
 }

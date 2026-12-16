@@ -8,6 +8,9 @@
 //! cell, so one wall does not wash out everything else — and cells under the
 //! threshold are left out, which is Legend's "dynamic wall" filter.
 
+use crate::book_figures;
+use crate::book_sides::{self, BookSide};
+use crate::book_tape::{self, Tape};
 use crate::color::Color;
 use crate::paint::{Align, Baseline, Frame, ImageCmd, Rect};
 use std::hash::{Hash, Hasher};
@@ -603,14 +606,16 @@ pub struct Matrix {
 }
 
 impl Matrix {
-    /// As JSON, for the page's card.
-    pub fn json(&self, layer: &str) -> String {
+    /// As JSON, for the page's card; `pctFromPrice` is each row's price against
+    /// `last`, signed, in percent.
+    pub fn json(&self, layer: &str, last: f64) -> String {
         let nums = |v: &mut dyn Iterator<Item = String>| v.collect::<Vec<_>>().join(",");
         let times = nums(&mut self.times.iter().map(|t| t.to_string()));
         let prices = nums(&mut self.prices.iter().map(|p| muara_core::format::plain(*p)));
         let rows = nums(&mut self.values.iter().map(|r| format!("[{}]", nums(&mut r.iter().map(|v| muara_core::format::plain((f64::from(*v) * 100.0).round() / 100.0))))));
+        let from = nums(&mut self.prices.iter().map(|p| if last > 0.0 { muara_core::format::plain(((p - last) / last * 1e6).round() / 1e4) } else { "0".to_string() }));
         format!(
-            "{{\"layer\":\"{layer}\",\"step\":{},\"times\":[{times}],\"prices\":[{prices}],\"values\":[{rows}],\"col\":{},\"row\":{}}}",
+            "{{\"layer\":\"{layer}\",\"step\":{},\"times\":[{times}],\"prices\":[{prices}],\"pctFromPrice\":[{from}],\"values\":[{rows}],\"col\":{},\"row\":{}}}",
             muara_core::format::plain(self.step),
             self.at.0,
             self.at.1
@@ -665,11 +670,22 @@ pub struct Settings {
     pub key_levels: bool,
     /// Normalize intensity against the visible viewport only.
     pub screen_range: bool,
+    /// Which of the book's sides the cells show.
+    pub book_side: BookSide,
+    /// Write each readable cell's resting size in it, as money where `figures_usd`.
+    pub figures: bool,
+    pub figures_usd: bool,
+    /// The summed depth from the price outward, on the edge profile.
+    pub depth_curve: bool,
+    /// The live book's sampled columns right of the history.
+    pub live_tape: bool,
+    /// The newest column carried on to the plot's right edge.
+    pub extend_right: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { palette: Palette::Aurora, opacity: 0.85, threshold: 0.0, upper: 0.2, threshold_abs: 0.0, upper_abs: 0.0, profile: true, show: 0, lens: 0, key_levels: false, screen_range: false }
+        Self { palette: Palette::Aurora, opacity: 0.85, threshold: 0.0, upper: 0.2, threshold_abs: 0.0, upper_abs: 0.0, profile: true, show: 0, lens: 0, key_levels: false, screen_range: false, book_side: BookSide::Both, figures: false, figures_usd: true, depth_curve: true, live_tape: true, extend_right: false }
     }
 }
 
@@ -708,6 +724,8 @@ pub struct View<'a> {
     /// The close of the bar a column's time falls in: a two-colour gradient
     /// takes its asks' colour from a row whose middle is at or over it.
     pub close_at: Option<&'a dyn Fn(i64) -> Option<f64>>,
+    /// A column's own book mid, which tells its sides apart before the close does.
+    pub mid_at: Option<&'a dyn Fn(i64) -> Option<f64>>,
     pub hover: Option<ProfileHover<'a>>,
     /// The edge profile at its own rows, where it is not the grid's newest column (or visible cells) as they are.
     pub profile: Option<&'a Profile>,
@@ -735,17 +753,88 @@ pub struct Raster {
     /// Each row's density for the edge profile: across the visible columns, or
     /// the newest column alone where the profile splits at the price.
     rows: Vec<f32>,
+    /// The sizes written over the cells.
+    figures: Vec<book_figures::Figure>,
+    /// The strongest bid and ask cell, and the data and mids they were found in.
+    side_max: (u64, [f32; 2]),
+    /// What the picture's bid and ask cells were scaled against, and the tape's picture beside it.
+    bases: [f32; 2],
+    tape: book_tape::Picture,
+}
+
+/// The gradients and the scale a cell's colour comes from.
+pub(crate) struct Shading {
+    bids: Vec<u32>,
+    /// Empty where one gradient colours both sides.
+    asks: Vec<u32>,
+    /// The bids' and the asks' floor, full-colour value and faint-noise cut.
+    scales: [(f32, f32, f32); 2],
+    lens: u8,
+}
+
+impl Shading {
+    /// Over `background`, scaled against the strongest bid and ask cell in `bases`;
+    /// `dual` where a two-colour palette splits at the price.
+    pub(crate) fn new(s: &Settings, background: Color, dual: bool, bases: [f32; 2]) -> Self {
+        // The gradients over this background: the palette's own, or for a split
+        // palette of one colour the green and red pair's.
+        let tones = if s.book_side == BookSide::Split && !s.palette.is_dual() { Palette::Emerald } else { s.palette };
+        let two_tone = dual || (s.book_side != BookSide::Both && tones.is_dual());
+        let bids_table = tones.table(background, false);
+        let asks_table = if two_tone { tones.table(background, true) } else { Vec::new() };
+        // The colour runs from the floor to a share of the strongest cell; above it,
+        // full colour. And the reference's `scaleFor` cut: faint noise under 1 % of
+        // the range is left out where the gradient starts dark.
+        let first_stop = bids_table[0];
+        let dark_start = f32::from(first_stop[0].max(first_stop[1]).max(first_stop[2])) / 255.0 < 0.15;
+        let scales = bases.map(|base| {
+            let (floor, ceiling) = s.range(base);
+            (floor, ceiling, if dark_start { floor + (ceiling - floor) * 0.01 } else { f32::NEG_INFINITY })
+        });
+        let alpha = (s.opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let gradient = |table: &[[u8; 3]]| -> Vec<u32> {
+            (0..=SHADES)
+                .map(|i| {
+                    let c = Palette::sample(table, i as f32 / SHADES as f32);
+                    u32::from_le_bytes([c.r, c.g, c.b, alpha])
+                })
+                .collect()
+        };
+        Self { bids: gradient(&bids_table), asks: if two_tone { gradient(&asks_table) } else { Vec::new() }, scales, lens: s.lens }
+    }
+
+    /// The colour of a cell of value `v`, `over` where its row is at or over its
+    /// column's split; none where it is not drawn.
+    pub(crate) fn word(&self, v: f32, over: bool) -> Option<u32> {
+        if v <= 0.0 {
+            return None;
+        }
+        let ask = over && !self.asks.is_empty();
+        let (floor, ceiling, cut) = self.scales[usize::from(ask)];
+        // Under the scale's low or at its cut: not drawn (the reference's `z < low || z <= floor`).
+        if v < floor || v <= cut {
+            return None;
+        }
+        let t = ((v - floor) / (ceiling - floor)).clamp(0.0, 1.0);
+        let shaded = match self.lens {
+            1 => (t * 5.0).floor() / 5.0,
+            3 | 4 if t < 0.55 => return None,
+            _ => t,
+        };
+        let shade = (shaded * SHADES as f32).round() as usize;
+        Some(if ask { self.asks[shade] } else { self.bids[shade] })
+    }
 }
 
 /// A column's or a row's span on screen, in whole pixels.
 #[derive(Clone, Copy)]
-struct Span {
-    from: i32,
-    to: i32,
+pub(crate) struct Span {
+    pub(crate) from: i32,
+    pub(crate) to: i32,
 }
 
 /// The first of `0..n` for which `past` holds, where it holds for every one after it too.
-fn first_where(n: usize, past: impl Fn(usize) -> bool) -> usize {
+pub(crate) fn first_where(n: usize, past: impl Fn(usize) -> bool) -> usize {
     let (mut lo, mut hi) = (0, n);
     while lo < hi {
         let mid = (lo + hi) / 2;
@@ -759,7 +848,18 @@ fn first_where(n: usize, past: impl Fn(usize) -> bool) -> usize {
 }
 
 pub fn paint(f: &mut Frame, view: &View<'_>, grid: &Grid, s: Settings, raster: &mut Raster, generation: u64) {
+    paint_with(f, view, grid, s, raster, generation, None);
+}
+
+/// [`paint`] with the live book's tape beside the history, for the layer that has
+/// one. With the tape comes the chart's newest bar as `(open, end)`, which tells
+/// whether the newest history column is still forming.
+pub fn paint_with(f: &mut Frame, view: &View<'_>, grid: &Grid, s: Settings, raster: &mut Raster, generation: u64, tape: Option<(&Tape, (i64, i64))>) {
     if grid.is_empty() || grid.step <= 0.0 || grid.times.is_empty() {
+        if let Some((tape, newest)) = tape.filter(|_| s.show != 2) {
+            let lent = book_tape::Lent { bases: [0.0; 2], generation, figures: 0, newest };
+            book_tape::paint(f, view, grid, &s, lent, tape, &mut raster.tape);
+        }
         if s.profile && s.show != 1 {
             if let Some(p) = view.profile.filter(|p| !p.is_empty()) {
                 paint_profile(f, view, &s, p.step, &p.rows, &|r| p.foot(r), &|price| p.row_of(price));
@@ -833,6 +933,7 @@ pub fn paint(f: &mut Frame, view: &View<'_>, grid: &Grid, s: Settings, raster: &
     (view.bar_spacing.to_bits(), plot.x.to_bits(), plot.y.to_bits(), plot.w.to_bits(), plot.h.to_bits()).hash(&mut hash);
     (s.palette as u8, s.opacity.to_bits(), s.threshold.to_bits(), s.upper.to_bits(), s.show, s.lens, s.screen_range, s.profile).hash(&mut hash);
     (s.threshold_abs.to_bits(), s.upper_abs.to_bits()).hash(&mut hash);
+    (s.book_side as u8, s.figures, s.figures_usd).hash(&mut hash);
     view.sides.is_some().hash(&mut hash);
     (view.background.r, view.background.g, view.background.b).hash(&mut hash);
     if dual {
@@ -840,6 +941,26 @@ pub fn paint(f: &mut Frame, view: &View<'_>, grid: &Grid, s: Settings, raster: &
             view.close_at.and_then(|at| at(grid.times[c])).map(f64::to_bits).hash(&mut hash);
         }
     }
+    // Each column's mid, where the sides are told apart; all of the grid's where
+    // each side is scaled against its own strongest cell anywhere.
+    let sided = s.book_side != BookSide::Both;
+    let split = s.book_side == BookSide::Split;
+    let mid_of = |c: usize| book_sides::reference(view.mid_at, view.close_at, grid.times[c]);
+    let mids: Vec<f64> = if sided { (c0..c_end).map(mid_of).collect() } else { Vec::new() };
+    let all_mids: Vec<f64> = if split && !s.screen_range { (0..n).map(mid_of).collect() } else { Vec::new() };
+    let mut mids_hash = std::collections::hash_map::DefaultHasher::new();
+    generation.hash(&mut mids_hash);
+    for m in &all_mids {
+        m.to_bits().hash(&mut mids_hash);
+    }
+    let mids_key = mids_hash.finish();
+    mids_key.hash(&mut hash);
+    for m in &mids {
+        m.to_bits().hash(&mut hash);
+    }
+    // Where the tape takes over the newest column, still forming.
+    let cut = tape.filter(|_| s.show != 2).and_then(|(tape, newest)| book_tape::split(view.x_of, view.bar_spacing, grid, &s, tape, newest)).map(|split| split.x);
+    cut.hash(&mut hash);
     let key = hash.finish();
     let shown = |span: Span| span.to as f32 >= plot.x && span.from as f32 <= plot.right();
 
@@ -864,7 +985,7 @@ pub fn paint(f: &mut Frame, view: &View<'_>, grid: &Grid, s: Settings, raster: &
         let tall = y_spans.len();
         raster.loudest.clear();
         raster.loudest.resize(x_spans.len() * tall, (0.0, 0, 0));
-        let mut visible_max = 0.0f32;
+        let mut visible_max = [0.0f32; 2];
         for c in c0..c_end {
             let span = col_span[c - c0];
             if !shown(x_spans[span]) {
@@ -872,50 +993,67 @@ pub fn paint(f: &mut Frame, view: &View<'_>, grid: &Grid, s: Settings, raster: &
             }
             let slots = &mut raster.loudest[span * tall..(span + 1) * tall];
             for &(_, r, v) in grid.column_rows(c, r0, r1) {
-                visible_max = visible_max.max(v);
                 if view.sides.is_none() {
                     raster.rows[r as usize] += v;
                 }
+                let mut side = 0;
+                if sided {
+                    let ask = book_sides::is_ask(grid.prices[r as usize] + grid.step / 2.0, mids[c - c0]);
+                    if !s.book_side.shows(ask) {
+                        continue;
+                    }
+                    side = usize::from(ask == Some(true));
+                }
+                visible_max[side] = visible_max[side].max(v);
                 let slot = &mut slots[row_span[r as usize - r0]];
                 if v > slot.0 {
                     *slot = (v, r, c as u32);
                 }
             }
         }
-        let base_max = if s.screen_range && visible_max > 0.0 { visible_max } else { grid.max };
-        // The colour runs from the floor to a share of the strongest cell; above it, full colour.
-        let (floor, ceiling) = s.range(base_max);
-        // The gradients over this background, and the reference's `scaleFor` cut: faint
-        // noise under 1 % of the range is left out where the gradient starts dark.
-        let bids_table = s.palette.table(view.background, false);
-        let asks_table = if dual { s.palette.table(view.background, true) } else { Vec::new() };
-        let first_stop = bids_table[0];
-        let dark_start = f32::from(first_stop[0].max(first_stop[1]).max(first_stop[2])) / 255.0 < 0.15;
-        let cut = if dark_start { floor + (ceiling - floor) * 0.01 } else { f32::NEG_INFINITY };
-        let alpha = (s.opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
-        let gradient = |table: &[[u8; 3]]| -> Vec<u32> {
-            (0..=SHADES)
-                .map(|i| {
-                    let c = Palette::sample(table, i as f32 / SHADES as f32);
-                    u32::from_le_bytes([c.r, c.g, c.b, alpha])
-                })
-                .collect()
+        // What each side is scaled against: one strongest cell, or its own when split.
+        let bases = if split && !s.screen_range {
+            if raster.side_max.0 != mids_key {
+                raster.side_max = (mids_key, book_sides::side_max(grid, &all_mids));
+            }
+            raster.side_max.1
+        } else if split {
+            visible_max
+        } else {
+            let seen = visible_max[0].max(visible_max[1]);
+            [if s.screen_range && seen > 0.0 { seen } else { grid.max }; 2]
         };
-        let (bids, asks) = (gradient(&bids_table), if dual { gradient(&asks_table) } else { Vec::new() });
-        // Each column's close, for the two-colour split.
-        let closes: Vec<f64> = if dual { (c0..c_end).map(|c| view.close_at.and_then(|at| at(grid.times[c])).unwrap_or(f64::NAN)).collect() } else { Vec::new() };
+        raster.bases = bases;
+        let shading = Shading::new(&s, view.background, dual, bases);
+
+        // Each column's split between the two colours: its mid where the sides are
+        // told apart, else its close.
+        let closes: Vec<f64> = if dual && !sided { (c0..c_end).map(|c| view.close_at.and_then(|at| at(grid.times[c])).unwrap_or(f64::NAN)).collect() } else { Vec::new() };
+        let turns = if sided { &mids } else { &closes };
+        // The colour of the cell of value `v` at row `r`, column `c`; none where it is not drawn.
+        let word_of = |v: f32, r: u32, c: u32| -> Option<u32> {
+            let over = turns.get(c as usize - c0).is_some_and(|turn| grid.prices[r as usize] + grid.step / 2.0 >= *turn);
+            shading.word(v, over)
+        };
 
         let (ox, oy) = (plot.x.floor() as i32, plot.y.floor() as i32);
         let (width, height) = (plot.w.ceil().max(1.0) as u32, plot.h.ceil().max(1.0) as u32);
         raster.width = width;
         raster.height = height;
         raster.any = false;
+        raster.figures.clear();
         let pixels = Rc::make_mut(&mut raster.pixels);
         pixels.clear();
         if s.show != 2 {
             pixels.resize(width as usize * height as usize, 0);
             let w = width as usize;
-            for (span_index, span) in x_spans.iter().enumerate() {
+            // The columns as drawn: the last ends at the cut. Its cells still count
+            // in the profile and the scale above.
+            let mut drawn = x_spans.clone();
+            if let (Some(cut), Some(last)) = (cut, drawn.last_mut()) {
+                last.to = last.to.min(cut).max(last.from);
+            }
+            for (span_index, span) in drawn.iter().enumerate() {
                 if !shown(*span) {
                     continue;
                 }
@@ -925,28 +1063,31 @@ pub fn paint(f: &mut Frame, view: &View<'_>, grid: &Grid, s: Settings, raster: &
                     continue;
                 }
                 for (row_index, &(v, r, c)) in raster.loudest[span_index * tall..(span_index + 1) * tall].iter().enumerate() {
-                    // Under the scale's low or at its cut: not drawn (the reference's `z < low || z <= floor`).
-                    if v <= 0.0 || v < floor || v <= cut {
-                        continue;
-                    }
-                    let t = ((v - floor) / (ceiling - floor)).clamp(0.0, 1.0);
-                    let shaded = match s.lens {
-                        1 => (t * 5.0).floor() / 5.0,
-                        3 | 4 if t < 0.55 => continue,
-                        _ => t,
-                    };
+                    let Some(word) = word_of(v, r, c) else { continue };
                     let y = y_spans[row_index];
                     let high = if s.lens == 2 { ((y.to - y.from).max(2) as f32 * 0.85).round().max(1.0) as i32 } else { (y.to - y.from).max(1) };
                     let ya = (y.from - oy).clamp(0, height as i32) as usize;
                     let yb = (y.from + high - oy).clamp(0, height as i32) as usize;
-                    let shade = (shaded * SHADES as f32).round() as usize;
-                    let ask = dual && closes.get(c as usize - c0).is_some_and(|close| grid.prices[r as usize] + grid.step / 2.0 >= *close);
-                    let word = if ask { asks[shade] } else { bids[shade] };
                     for line in ya..yb {
                         pixels[line * w + xa..line * w + xb].fill(word);
                     }
                     raster.any = true;
                 }
+            }
+            if s.figures && !x_spans.is_empty() {
+                let mut first = vec![usize::MAX; x_spans.len()];
+                for (i, &span) in col_span.iter().enumerate() {
+                    first[span] = first[span].min(c0 + i);
+                }
+                let column = (x_spans[x_spans.len() - 1].to - x_spans[0].from) as f32 / col_span.len() as f32;
+                let loudest = &raster.loudest;
+                raster.figures = book_figures::collect(plot, &drawn, &first, &y_spans, column, s.figures_usd, |span, row| {
+                    if drawn[span].to <= drawn[span].from {
+                        return None;
+                    }
+                    let (v, r, c) = loudest[span * tall + row];
+                    word_of(v, r, c).map(|word| (v, word))
+                });
             }
         }
     }
@@ -954,6 +1095,11 @@ pub fn paint(f: &mut Frame, view: &View<'_>, grid: &Grid, s: Settings, raster: &
     if raster.any && s.show != 2 {
         let (ox, oy) = (plot.x.floor(), plot.y.floor());
         f.image(ImageCmd { x: ox, y: oy, w: raster.width as f32, h: raster.height as f32, width: raster.width, height: raster.height, pixels: raster.pixels.clone(), key });
+        book_figures::paint(f, &raster.figures, plot);
+    }
+    if let Some((tape, newest)) = tape.filter(|_| s.show != 2) {
+        let lent = book_tape::Lent { bases: raster.bases, generation, figures: raster.figures.len(), newest };
+        book_tape::paint(f, view, grid, &s, lent, tape, &mut raster.tape);
     }
     let rows_sum = &raster.rows;
     if s.profile && s.show != 1 {
@@ -1012,6 +1158,10 @@ fn paint_profile(f: &mut Frame, view: &View<'_>, s: &Settings, step: f64, rows_s
         // Translucent mountain fill + crisp 2px cap on the left edge.
         f.rect(left, top, w, row_h, base_color.with_alpha((36.0 + 72.0 * share) as u8));
         f.rect(left, top, w.min(2.0), row_h, base_color.with_alpha((175.0 + 75.0 * share) as u8));
+    }
+    if let Some(sides) = view.sides.filter(|_| s.depth_curve) {
+        let curve = book_sides::Curve { plot, room, y: view.y, rows: rows_sum, step, foot_of, sides };
+        book_sides::paint_depth(f, &curve, r0.saturating_sub(1)..(r1 + 1).min(n));
     }
     if let Some(h) = &view.hover {
         if let Some((px, py)) = h.pointer {
@@ -1128,7 +1278,7 @@ mod tests {
         f.begin(200.0, 200.0, 1.0, Color::hex(0));
         let x = |_t: i64| Some(50.0);
         let y = |_p: f64| 100.0;
-        let view = View { plot: Rect { x: 0.0, y: 0.0, w: 200.0, h: 200.0 }, x_of: &x, y: &y, bar_spacing: 1.0, sides: None, background: BACKDROP, close_at: None, hover: None, profile: None };
+        let view = View { plot: Rect { x: 0.0, y: 0.0, w: 200.0, h: 200.0 }, x_of: &x, y: &y, bar_spacing: 1.0, sides: None, background: BACKDROP, close_at: None, mid_at: None, hover: None, profile: None };
         paint(&mut f, &view, &g, Settings { opacity: 1.0, profile: false, ..Settings::default() }, &mut Raster::default(), 1);
         assert_eq!(f.vertex_count(), 0, "the cells are a picture, not triangles");
         assert_eq!(painted(&f), 1, "overlapping cells collapse into one pixel");
@@ -1161,7 +1311,9 @@ mod tests {
         assert_eq!((m.times.len(), m.prices.len()), (5, 7));
         assert_eq!(m.prices[0], 13.0);
         assert_eq!(m.values[m.at.1][m.at.0], 7.0);
-        assert!(m.json("book").contains("\"values\":["));
+        assert!(m.json("book", 10.0).contains("\"values\":["));
+        let json = m.json("book", 10.0);
+        assert!(json.contains("\"pctFromPrice\":[30,20,10,0,-10,-20,-30]"), "one a row, signed, from the last price: {json}");
     }
 
     #[test]
@@ -1190,7 +1342,7 @@ mod tests {
         f.begin(200.0, 200.0, 1.0, Color::hex(0));
         let x = |t: i64| Some(50.0 + t as f32 * 20.0);
         let y = |p: f64| 180.0 - p as f32 * 50.0;
-        let view = View { plot: Rect { x: 0.0, y: 0.0, w: 200.0, h: 200.0 }, x_of: &x, y: &y, bar_spacing: 20.0, sides: None, background: BACKDROP, close_at: None, hover: None, profile: None };
+        let view = View { plot: Rect { x: 0.0, y: 0.0, w: 200.0, h: 200.0 }, x_of: &x, y: &y, bar_spacing: 20.0, sides: None, background: BACKDROP, close_at: None, mid_at: None, hover: None, profile: None };
         paint(&mut f, &view, &g, Settings { opacity: 1.0, profile: false, ..Settings::default() }, &mut Raster::default(), 1);
         // Column t is centred at 50 + 20t; row p runs from 180 - 50(p + 1) to 180 - 50p.
         let colour = |t: i32, p: i32| {
@@ -1211,7 +1363,7 @@ mod tests {
         f.begin(200.0, 200.0, 1.0, Color::hex(0));
         let x = |t: i64| Some(50.0 + t as f32 * 20.0);
         let y = |p: f64| 150.0 - p as f32 * 50.0;
-        let view = View { plot: Rect { x: 0.0, y: 0.0, w: 200.0, h: 200.0 }, x_of: &x, y: &y, bar_spacing: 20.0, sides: None, background: BACKDROP, close_at: None, hover: None, profile: None };
+        let view = View { plot: Rect { x: 0.0, y: 0.0, w: 200.0, h: 200.0 }, x_of: &x, y: &y, bar_spacing: 20.0, sides: None, background: BACKDROP, close_at: None, mid_at: None, hover: None, profile: None };
         paint(&mut f, &view, &g, Settings { threshold: 0.5, profile: false, ..Settings::default() }, &mut Raster::default(), 1);
         assert_eq!(painted(&f), 20 * 50, "the loud cell alone: one column wide, one row tall");
     }
@@ -1220,7 +1372,7 @@ mod tests {
     fn an_amount_threshold_holds_whatever_the_strongest_cell_is() {
         let x = |t: i64| Some(50.0 + t as f32 * 20.0);
         let y = |p: f64| 180.0 - p as f32 * 50.0;
-        let view = View { plot: Rect { x: 0.0, y: 0.0, w: 200.0, h: 200.0 }, x_of: &x, y: &y, bar_spacing: 20.0, sides: None, background: BACKDROP, close_at: None, hover: None, profile: None };
+        let view = View { plot: Rect { x: 0.0, y: 0.0, w: 200.0, h: 200.0 }, x_of: &x, y: &y, bar_spacing: 20.0, sides: None, background: BACKDROP, close_at: None, mid_at: None, hover: None, profile: None };
         for strongest in [100.0, 1_000.0, 100_000.0] {
             let g = Grid::from_cells(vec![0, 1, 2], vec![0.0, 1.0, 2.0], 1.0, &[0.0, 0.0, strongest, 1.0, 1.0, 60.0, 2.0, 2.0, 40.0]);
             let mut f = Frame::default();
@@ -1234,7 +1386,7 @@ mod tests {
     fn an_amount_ceiling_is_full_colour_at_that_amount_and_repaints_when_changed() {
         let x = |t: i64| Some(50.0 + t as f32 * 20.0);
         let y = |p: f64| 180.0 - p as f32 * 50.0;
-        let view = View { plot: Rect { x: 0.0, y: 0.0, w: 200.0, h: 200.0 }, x_of: &x, y: &y, bar_spacing: 20.0, sides: None, background: BACKDROP, close_at: None, hover: None, profile: None };
+        let view = View { plot: Rect { x: 0.0, y: 0.0, w: 200.0, h: 200.0 }, x_of: &x, y: &y, bar_spacing: 20.0, sides: None, background: BACKDROP, close_at: None, mid_at: None, hover: None, profile: None };
         let rgb = |t: f32| {
             let c = Palette::Aurora.shade(t);
             [c.r, c.g, c.b, 255]
@@ -1313,7 +1465,7 @@ mod tests {
             bar_spacing: 4.0,
             sides: Some((59.85, Color::hex(0x00c805), Color::hex(0xef4d01))),
             background: BACKDROP,
-            close_at: None,
+            close_at: None, mid_at: None,
             hover: None,
             profile: Some(&p),
         };
@@ -1383,7 +1535,7 @@ mod tests {
                 Some(spacing / 2.0 + (i - first as f32) * spacing)
             };
             let y = |p: f64| (700.0 * (hi - p) / (hi - lo)) as f32;
-            let view = View { plot, x_of: &x, y: &y, bar_spacing: spacing, sides: Some((60_000.0, Color::hex(0x00c805), Color::hex(0xef4d01))), background: BACKDROP, close_at: None, hover: None, profile: None };
+            let view = View { plot, x_of: &x, y: &y, bar_spacing: spacing, sides: Some((60_000.0, Color::hex(0x00c805), Color::hex(0xef4d01))), background: BACKDROP, close_at: None, mid_at: None, hover: None, profile: None };
             let mut f = Frame::default();
             let rounds: u32 = 10;
             let at = Instant::now();

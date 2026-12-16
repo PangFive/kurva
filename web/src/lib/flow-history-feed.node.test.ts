@@ -9,7 +9,9 @@
  * - a failure is retried after a wait that doubles to a minute, and a success clears it;
  * - the bars held are capped (`MAX_HISTORY_BARS`), the oldest let go, no older page asked for past it;
  * - the feed's newest (forming) row is left out and the tape joins at its open, so no trade counts twice;
- * - a fixed-range profile drawn wholly off the screen's left edge is not paged for.
+ * - a fixed-range profile drawn wholly off the screen's left edge is not paged for;
+ * - a pair the server records: whole recorded bars take the feed's place, partial ones only fill, a venue
+ *   the feed lacks shows the recording alone, and a pair not recorded reads the feed as before.
  *
  * Run with `node --experimental-transform-types --test <this file>`.
  */
@@ -70,9 +72,29 @@ let failNext = 0;
 /** A scripted answer for the older pages (a request with `endTime`), else the feed holds every bar. */
 let olderAnswer: (() => unknown) | null = null;
 
+/** The server's recording, where a test has one: the day it starts, its bars, and which of them are partial. */
+let REC: { day: string; bars: () => { t: number; levels: number[][] }[]; partial: number[] } | null = null;
+/** The probes and recorded reads, kept apart from the feed's calls. */
+const recCalls: URL[] = [];
+
+function fakeRecording(url: URL): Response | null {
+  if (url.pathname.startsWith('/data/rec/')) {
+    recCalls.push(url);
+    return new Response(JSON.stringify({ kinds: REC ? { trades: { days: [REC.day] } } : {} }), { status: 200 });
+  }
+  if (url.pathname !== '/api/recorded/orderflow') return null;
+  recCalls.push(url);
+  const from = Number(url.searchParams.get('from'));
+  const to = Number(url.searchParams.get('to') ?? Infinity);
+  const bars = (REC?.bars() ?? []).filter((b) => b.t >= from && b.t <= to);
+  return new Response(JSON.stringify({ ok: true, source: 'recorded', step: 1, at: Date.now(), bars, partial: REC?.partial ?? [], next: null }), { status: 200 });
+}
+
 /** A feed holding every 5m bar back to the epoch: a page ends at `endTime` (seconds) and holds up to 100 bars. */
 function fakeFeed(input: string | URL): Promise<Response> {
   const url = new URL(String(input), 'http://local.test');
+  const recording = fakeRecording(url);
+  if (recording) return Promise.resolve(recording);
   calls.push({ url });
   if (failNext > 0) {
     failNext -= 1;
@@ -103,6 +125,8 @@ const reset = () => {
   FEED_NEWEST = NEWEST;
   LEVELS_OF = null;
   FEED_AT = null;
+  REC = null;
+  recCalls.length = 0;
 };
 /** The count of changes the pack has been made from (private: a test reads it to see a re-read changed nothing). */
 const versionOf = (feed: InstanceType<typeof FlowHistoryFeed>) => (feed as unknown as { version: number }).version;
@@ -724,4 +748,81 @@ test('at the cap, new bars do not each send the whole history again: the oldest 
     if (packed.keep === 0) whole += 1;
   }
   assert.ok(whole <= 1, `${whole} full resends in 300 new bars at the cap`);
+});
+
+/** A recorded bar of one 1-wide row: `buy` coins bought, one sold. */
+const recBar = (t: number, buy: number) => ({ t, levels: [[100, 101, buy, 1, buy * 100, 100, 1, 1]] });
+/** Each packed bar's time and the coins bought on its first row. */
+function packedBuys(flat: Float64Array): Map<number, number> {
+  const out = new Map<number, number>();
+  for (let p = 0; p < flat.length; ) {
+    out.set(flat[p]!, flat[p + 6]!);
+    p += 5 + flat[p + 1]! * 7;
+  }
+  return out;
+}
+const recordedReads = () => recCalls.filter((u) => u.pathname === '/api/recorded/orderflow');
+
+test('a recorded pair: its whole bars take the place of the feed\'s, a partial one does not, and the feed fills the rest', async () => {
+  reset();
+  const at = (i: number) => NEWEST - i * STEP;
+  REC = { day: '2026-12-15', bars: () => [recBar(at(3), 7), recBar(at(2), 8), recBar(at(1), 9)], partial: [at(3)] };
+  const feed = new FlowHistoryFeed();
+  feed.clock = () => NEWEST + 20_000;
+  assert.equal(await feed.ensure('binance-perp:BTCUSDT', '5m'), true);
+  const read = recordedReads()[0]!;
+  assert.equal(read.searchParams.get('market'), 'binance-perp:BTCUSDT');
+  assert.equal(read.searchParams.get('step'), '1', 'folded to the feed\'s own row width');
+  assert.equal(Number(read.searchParams.get('from')), Math.max(feed.oldestTime(), Date.UTC(2026, 11, 15)));
+  const bought = packedBuys(feed.pack().flat);
+  assert.equal(bought.get(at(1)), 9);
+  assert.equal(bought.get(at(2)), 8);
+  assert.equal(bought.get(at(3)), 1, 'the feed\'s row stands over part of a bar');
+  assert.equal(bought.get(at(4)), 1);
+  assert.equal(feed.oldestTime(), NEWEST - (PAGE_BARS - 1) * STEP, 'the feed still pages from its own oldest bar');
+  // The same page held: the recording is not read again, and a feed row re-read does not take a recorded bar back.
+  await feed.ensure('binance-perp:BTCUSDT', '5m');
+  assert.equal(recordedReads().length, 1);
+  feed.onGap();
+  await feed.ensure('binance-perp:BTCUSDT', '5m');
+  assert.equal(recordedReads().length, 2, 'read on with the latest page');
+  assert.ok(Number(recordedReads()[1]!.searchParams.get('from')) > at(2) - STEP * 2, 'only its newest bars');
+  assert.equal(packedBuys(feed.pack().flat).get(at(1)), undefined, 'unchanged: nothing sent again');
+  assert.equal(recCalls.filter((u) => u.pathname.startsWith('/data/rec/')).length, 1, 'the probe is held');
+});
+
+test('a recorded venue the feed lacks shows the recording alone, its partial bars included', async () => {
+  reset();
+  const at = (i: number) => NEWEST - i * STEP;
+  REC = { day: '2026-12-15', bars: () => [recBar(at(2), 7), recBar(at(1), 9), recBar(NEWEST, 4)], partial: [at(2), NEWEST] };
+  const feed = new FlowHistoryFeed();
+  feed.clock = () => NEWEST + 20_000;
+  assert.equal(await feed.ensure('binance-spot:BTCUSDT', '5m'), true);
+  assert.equal(calls.length, 0, 'the feed is asked nothing');
+  assert.equal(feed.hasHistory(), true, 'recorded bars count as real data');
+  assert.equal(feed.joinAt(), NEWEST, 'the tape joins at the last whole bar\'s close');
+  const bought = packedBuys(feed.pack().flat);
+  assert.deepEqual([...bought], [[at(2), 7], [at(1), 9]], 'the forming bar is the tape\'s');
+  // This browser's recording takes a part bar over where it holds more, not a whole one.
+  feed.forgetSent();
+  REC = { day: '2026-12-15', bars: () => [], partial: [] };
+  const merged = packedBuys(feed.pack([{ time: at(2), levels: [[100, 20, 1]] }]).flat);
+  assert.equal(merged.get(at(2)), 20);
+  const whole = new FlowHistoryFeed();
+  whole.clock = () => NEWEST + 20_000;
+  REC = { day: '2026-12-15', bars: () => [recBar(at(2), 7), recBar(at(1), 9)], partial: [] };
+  await whole.ensure('binance-spot:BTCUSDT', '5m');
+  assert.equal(packedBuys(whole.pack([{ time: at(2), levels: [[100, 20, 1]] }]).flat).get(at(2)), 7);
+});
+
+test('a pair not recorded reads the feed as before', async () => {
+  reset();
+  const feed = new FlowHistoryFeed();
+  feed.clock = () => NEWEST + 1_000;
+  await feed.ensure('bybit-perp:BTCUSDT', '5m');
+  await feed.ensure('bybit-perp:BTCUSDT', '5m');
+  assert.equal(calls.length, 1);
+  assert.equal(recCalls.length, 1, 'asked once whether it is recorded');
+  assert.equal(recordedReads().length, 0);
+  assert.equal(feed.pack().count, PAGE_BARS - 1);
 });

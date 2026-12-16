@@ -8,6 +8,9 @@
 #![forbid(unsafe_code)]
 
 pub mod big_traders;
+mod book_figures;
+pub mod book_sides;
+pub mod book_tape;
 pub mod chart;
 pub mod color;
 pub mod drawings;

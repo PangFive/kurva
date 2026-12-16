@@ -185,6 +185,86 @@ Public `index.json` reports only on-disk days and byte sizes (no admin `floor` o
 whitelist rule: venue, SYMBOL (no `.` prefix or `..`), a known kind, a `YYYY-MM-DD`
 name, nothing else. `/api/admin/*` never appears under `/data`.
 
+## Recorded order flow and large trades (web, no admin needed)
+
+Both routes only read `data/rec`; nothing is recorded by asking. They answer the
+exact venue and symbol asked (never another venue's or contract's), for
+`binance-spot`, `binance-perp`, `bybit-spot` and `bybit-perp`. A pair or a span
+with no recorded day is `404 {"ok": false, "reason": "not recorded"}`. Days in
+the `.v1` format are not read. Times are ms (seconds are accepted). The page
+learns whether a pair is recorded from its `index.json`.
+
+    GET /api/recorded/orderflow?market=<venue>:<SYMBOL>&interval=<1m..1d>&from=&to=&step=
+
+The `trades` days folded into bars, in the rows of `/api/feeds/orderflow`:
+
+    { "ok": true, "source": "recorded", "instrument": "recorded",
+      "intervalMs": 60000, "step": 5.0, "oldest": <ms|null>, "at": <ms>,
+      "from": <ms>, "next": <ms|null>, "end": bool,
+      "partial": [<bar ms>, …],
+      "bars": [ { "t": <bar ms>, "levels": [[lo, hi, buy, sell, buyUsd, sellUsd, buyCnt, sellCnt], …] } ] }
+
+* A row is `[k × step, (k + 1) × step)`. The page sends the feed's own row width
+  as `step`; without it one is taken from the price (about 0.01 %, on the 1-2-5
+  ladder, no finer than the market's decimals).
+* Intervals: `1m 3m 5m 15m 30m 1h 2h 4h 6h 12h 1d`; any other is `400`.
+* `partial` lists the bars the recording may not hold whole: the stream was not
+  running before the bar's open, not yet at its close (the newest minute is
+  still in the recorder's buffer), or broke in it. A break is a jump in Binance's
+  trade ids; Bybit's ids do not count up, so there it is 10 s without a print.
+* A page is the newest 1000 bars of the span at the most, from five day files at
+  the most, and 200 000 rows. `next` is the `to` of the page before it.
+
+    GET /api/recorded/large-trades?market=<venue>:<SYMBOL>&from=&to=&min=<usd>&minQty=<coins>
+
+The `orders` days (a day with none: its raw prints joined per taker order, over
+the pair's floor, $10 000 for a pair no longer listed), in the rows of
+`/api/feeds/large-trades`:
+
+    { "ok": true, "source": "recorded", "instrument": "recorded",
+      "from": <ms>, "next": <ms|null>, "covered": [[a, b], …],
+      "list": [ { "id", "turnoverTime", "price", "baseVol", "volUsd", "side", "turnoverNumber" }, … ] }
+
+* `side` 2 is a buy. `id` is below zero, so it never meets one of the feed's.
+* `from` / `to` unset: the last day up to now.
+* A page is the newest 2000 rows at the most (sent oldest first), from five day
+  files at the most. `next` is the `to` of the page before it; rows of its
+  millisecond may come twice, with the same id.
+* `covered` is where the records run with no quiet longer than 2 minutes: the
+  page takes the feed's trades only outside it.
+
+## Book history (web, no admin needed)
+
+    GET /api/book-history?market=<venue>:<SYMBOL>&interval=<1m..1d>&end=<ms|s>&limit=<n>&unit=<coin|usd>&mids=1
+
+The recorded `book` days of a pair, folded into the chart's interval, in the same
+bytes as `/api/feeds/liquidity-heatmap?format=bin`: little-endian float64s, the
+row step first, then each column as its time (ms, the bucket's open), its count
+of levels, its book mid when `mids=1`, and that many price, value pairs (oldest
+column first).
+
+* A column is the book at the last 2 s sample inside its interval. Intervals not
+  in `1m 3m 5m 15m 30m 1h 2h 4h 6h 12h 1d` (1w among them) are read as `1h`, as
+  the feed history does.
+* The page holds the recorded columns among the `limit` buckets (2–900, default
+  240) ending with the one `end` is in (unset: the one still filling). A bucket
+  not recorded is left out; before the recording the answer is the step alone, 0.
+* When days in one page were recorded with different steps, all are put onto the
+  widest.
+* A level's price is its row's lower edge; `unit=usd` is the size times it.
+* The mid is within its row: the recording keeps no exact one.
+* Headers: `x-book-interval-ms`; `x-book-open` (the bucket still filling, ms);
+  `x-book-full` (`1`: every bucket asked for is here and closed). Data on disk
+  lags the live book by up to the 60 s flush.
+* A pair with no book day on disk, or a market that is not a recordable
+  `venue:SYMBOL`, answers `404 {"ok": false, "reason": "…"}`. A pair unticked
+  since is served as long as its files are kept.
+* At most 32 day files are read for a page, two pages at a time.
+
+The page asks it only for a `single`-source heatmap on a recordable venue: its
+columns stand in place of the feed's for the same bucket, the feed fills the rest
+and the older pages, and `bookMeta().source` says `own`, `own+feed` or `feed`.
+
 ## Retention janitor & disk cap
 
 * Runs every 10 minutes, once at startup, and on every `PUT`/`prune`.

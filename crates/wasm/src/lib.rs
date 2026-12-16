@@ -849,6 +849,8 @@ impl ChartEngine {
             .filter(|c| c[0].is_finite() && c[0] > 0.0 && c[1].is_finite() && c[1] > 0.0)
             .map(|c| (c[0], c[1]))
             .collect();
+        // The clock the book's live tape samples by.
+        self.chart.set_wall_clock(js_sys::Date::now() as i64);
         self.chart.set_live_book(tick, reach, levels);
     }
 

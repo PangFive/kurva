@@ -214,8 +214,9 @@ enum State {
     Changed(Option<f64>),
     Cum(f64),
     Delta,
-    Cvd(f64),
-    CvdOf(f64),
+    /// The sum, and whether a bar with no delta broke it.
+    Cvd(f64, bool),
+    CvdOf(f64, bool),
     CumSince(f64, bool),
 }
 
@@ -223,7 +224,7 @@ enum State {
 struct Ctx {
     tr: f64,
     volume: f64,
-    /// What market buyers took less what sellers did, exact or estimated: `muara_core::indicators::bar_delta`.
+    /// What market buyers took less what sellers did: NaN where the bar reports no buyers.
     delta: f64,
 }
 
@@ -269,8 +270,8 @@ impl State {
             Keep::Changed => State::Changed(None),
             Keep::Cum => State::Cum(0.0),
             Keep::Delta => State::Delta,
-            Keep::Cvd => State::Cvd(0.0),
-            Keep::CvdOf => State::CvdOf(0.0),
+            Keep::Cvd => State::Cvd(0.0, false),
+            Keep::CvdOf => State::CvdOf(0.0, false),
             Keep::CumSince => State::CumSince(0.0, false),
         }
     }
@@ -451,14 +452,11 @@ impl State {
             }
             State::Delta => (ctx.delta, 1),
             // Started again from 0 on a bar its condition holds on, that bar's delta its first.
-            State::Cvd(total) => {
+            State::Cvd(total, broken) => {
                 if truth(a) {
                     *total = 0.0;
                 }
-                if !ctx.delta.is_nan() {
-                    *total += ctx.delta;
-                }
-                (*total, 1)
+                (running(total, broken, ctx.delta), 1)
             }
             State::CumSince(total, seen) => {
                 if truth(b) {
@@ -471,17 +469,34 @@ impl State {
                 (if *seen { *total } else { NA }, 1)
             }
             // Another market's: its delta given, NaN where it had no bar.
-            State::CvdOf(total) => {
+            State::CvdOf(total, broken) => {
                 if truth(a) {
                     *total = 0.0;
                 }
-                if !b.is_nan() {
-                    *total += b;
-                }
-                (*total, 1)
+                (running(total, broken, b), 1)
             }
         }
     }
+}
+
+/// A bar's delta added to the sum. A bar without one reads NaN, and the sum starts
+/// from 0 again at the next bar that has one, as the CVD study does (`muara_core::studies::cvd_bars`).
+fn running(total: &mut f64, broken: &mut bool, delta: f64) -> f64 {
+    if delta.is_nan() {
+        *broken = true;
+        return NA;
+    }
+    if *broken {
+        (*total, *broken) = (0.0, false);
+    }
+    *total += delta;
+    *total
+}
+
+/// What market buyers took less what sellers did, never estimated: NaN unless the bar reports its buyers.
+fn real_delta(volume: f64, buy: f64) -> f64 {
+    let delta = 2.0 * buy - volume;
+    if buy >= 0.0 && delta.is_finite() { delta } else { NA }
 }
 
 /// The standard deviation of the whole set (÷ length), or the mean absolute deviation.
@@ -922,7 +937,6 @@ impl Machine<'_> {
         Ok(Flow::Next)
     }
 
-    /// Bar `i`'s delta: from its buyers where the exchange says, else from where it closed in its range.
     /// Another market's value on this bar; NaN, and the market noted as wanted, where it was not given.
     fn of(&mut self, field: Field, market: &str) -> Result<f64, Error> {
         let i = self.i;
@@ -948,21 +962,14 @@ impl Machine<'_> {
             Field::Low => at(o.low),
             Field::Close => at(o.close),
             Field::Volume => at(o.volume),
-            Field::Delta => {
-                let (volume, high, low, close) = (at(o.volume), at(o.high), at(o.low), at(o.close));
-                if close.is_nan() {
-                    return Ok(NA);
-                }
-                muara_core::indicators::bar_delta(volume, Some(at(o.buy)).filter(|v| *v >= 0.0), high, low, close).0
-            }
+            Field::Delta => real_delta(at(o.volume), at(o.buy)),
         })
     }
 
     fn delta(&self, i: usize) -> f64 {
         let b = self.bars;
         let at = |xs: &[f64]| xs.get(i).copied().unwrap_or(NA);
-        let buy = Some(at(b.buy)).filter(|v| *v >= 0.0);
-        muara_core::indicators::bar_delta(at(b.volume), buy, at(b.high), at(b.low), at(b.close)).0
+        real_delta(at(b.volume), at(b.buy))
     }
 
     fn series(&self, s: Series, i: usize) -> f64 {

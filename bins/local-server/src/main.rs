@@ -2,6 +2,7 @@ mod admin;
 mod admission;
 mod alert_watch;
 mod alerts;
+mod book_history;
 mod catalog;
 mod feeds;
 mod dns;
@@ -10,6 +11,7 @@ mod guard;
 mod idx;
 mod liquidations;
 mod logos;
+mod recorded_flow;
 mod recorder;
 mod recorder_engine;
 mod relay_cache;
@@ -302,6 +304,9 @@ fn app(state: AppState, data_dir: &std::path::Path, web_dir: &std::path::Path) -
         .route("/feeds/liq-heatmap", get(feed_liq_heatmap))
         .route("/feeds/liquidity-heatmap", get(feed_liquidity_heatmap))
         .route("/feeds/orderflow", get(feed_orderflow))
+        .route("/book-history", get(book_history::route))
+        .route("/recorded/orderflow", get(recorded_flow::orderflow))
+        .route("/recorded/large-trades", get(recorded_flow::large_trades))
         .route("/feeds/market-list", get(feed_market_list))
         .route("/feeds/large-trades", get(feed_large_trades))
         .route("/feeds/market-derived", get(feed_market_derived))

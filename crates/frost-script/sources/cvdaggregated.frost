@@ -2,9 +2,9 @@
 // One coin's cumulative volume delta on each exchange you tick, a line each,
 // and all of them added up: who is buying where. Drawn under the candles, the
 // candles kept a gap above it, or in a pane of its own. Perpetuals, spot or both; the
-// chart's coin or another; counted in coins or in dollars. Exact where the
-// exchange reports its buyers, as Binance does; elsewhere each bar is estimated
-// from where it closed in its range. An exchange that does not list the coin
+// chart's coin or another; counted in coins or in dollars. Real only: a bar
+// without the exchange's taker buys has no delta, and the running sum holds the
+// last total over such bars. An exchange that does not list the coin
 // draws nothing. Each one is cvd("bybit-perp") and the like: copy this to read
 // any market there is.
 pane own
