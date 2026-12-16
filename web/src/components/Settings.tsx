@@ -1217,32 +1217,24 @@ function DataSection(props: { onClose(): void }) {
             </option>
           </select>
         </Row>
-        <Row label="Account & layouts">
-          <div class="set-inline">
-            <button class="btn" onClick={() => setSection('account')}>
-              {tl('Account')}
-            </button>
-            <button class="btn" onClick={() => setSection('layouts')}>
-              {tl('Layouts')}
-            </button>
-            <button
-              class="btn danger"
-              onClick={() => {
-                void confirmDialog({
-                  title: tl('Reset workspace'),
-                  message: tl('Replace this workspace with the default layout?'),
-                  confirmLabel: tl('Reset'),
-                  danger: true,
-                }).then((ok) => {
-                  if (!ok) return;
-                  resetWorkspace();
-                  props.onClose();
-                });
-              }}
-            >
-              {tl('Reset workspace')}
-            </button>
-          </div>
+        <Row label="Workspace">
+          <button
+            class="btn danger"
+            onClick={() => {
+              void confirmDialog({
+                title: tl('Reset workspace'),
+                message: tl('Replace this workspace with the default layout?'),
+                confirmLabel: tl('Reset'),
+                danger: true,
+              }).then((ok) => {
+                if (!ok) return;
+                resetWorkspace();
+                props.onClose();
+              });
+            }}
+          >
+            {tl('Reset workspace')}
+          </button>
         </Row>
       </div>
       <BrowserFootprints />
@@ -1260,6 +1252,7 @@ const CHART_SECTIONS: { id: string; label: string; icon: IconName; keywords: str
   { id: 'legend', label: 'Legend', icon: 'list', keywords: 'symbol interval exchange ohlc change indicators pair tag values background' },
   { id: 'sounds', label: 'Sounds', icon: 'indicators', keywords: 'sound audio alert liquidation tape order volume mute beep chime preview' },
   { id: 'data', label: 'Data & cache', icon: 'command', keywords: 'sync resync rebuild memory cache heatmap storage footprints reset' },
+  { id: 'account', label: 'Account', icon: 'user', keywords: 'account profile sync telegram trading layouts advanced' },
   { id: 'admin', label: 'Admin', icon: 'disk', keywords: 'admin recorder record recording server password pairs pair retention keep prune order book trades bubbles' },
 ];
 const ACCOUNT_SECTIONS: { id: string; label: string; icon: IconName }[] = [
