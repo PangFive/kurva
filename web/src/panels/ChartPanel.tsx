@@ -412,12 +412,20 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     const pick = Math.round(num(22, 0));
     return pick === 6 ? Math.min(month, Math.max(1, Math.round(num(23, 500))) * tfMs(timeframe())) : ([3_600_000, 4 * 3_600_000, 86_400_000, 7 * 86_400_000, 14 * 86_400_000, month][pick] ?? 3_600_000);
   });
+  /** Smallest trade the study shows, in coins (`Filter min.`). */
+  const bigTradersMin = createMemo(() => {
+    const spec = splitList(props.panel.studies).find((s) => s.split(':')[0] === 'bigtraders');
+    const at = (spec ?? '').split(':');
+    const v = Number(at[2]);
+    return at[2] !== undefined && at[2] !== '' && Number.isFinite(v) ? Math.max(0, v) : 30;
+  });
   createEffect(() => {
     const m = market();
     const on = bigTradersOn();
     const prev = panelBigWatches.get(id);
     if (on && prev && prev.market === m && prev.sid === sid) {
       prev.watch.setSpan(untrack(bigTradersSpan));
+      prev.watch.setMin(untrack(bigTradersMin));
       return;
     }
     if (prev) {
@@ -434,13 +442,17 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         history: (flat) => send({ t: 'bigTrades', id: sid, flat }),
         fills: (flat, fresh) => send({ t: 'bigFills', id: sid, flat, fresh }),
       },
-      { span: untrack(bigTradersSpan), min: 0 },
+      { span: untrack(bigTradersSpan), min: untrack(bigTradersMin) },
     );
     panelBigWatches.set(id, { market: m, sid, watch });
   });
   createEffect(() => {
     const span = bigTradersSpan();
     panelBigWatches.get(id)?.watch.setSpan(span);
+  });
+  createEffect(() => {
+    const min = bigTradersMin();
+    panelBigWatches.get(id)?.watch.setMin(min);
   });
   /** The row under the pointer, with the numbers that made it. */
   const hoveredCell = () => {

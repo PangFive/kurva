@@ -38,6 +38,7 @@ const HOLE_MS = 3_000;
 
 export interface BigTradesWatch {
   setSpan(span: number): void;
+  setMin(min: number): void;
   stop(): void;
 }
 
@@ -65,18 +66,35 @@ type Span = [number, number];
 
 const within = (spans: readonly Span[], t: number) => spans.some(([a, b]) => t >= a && t <= b);
 
-/** Whether the stretches, taken together, leave nothing of `startMs` to `endMs` out. */
-function covers(spans: readonly Span[], startMs: number, endMs: number): boolean {
-  let at = startMs;
-  for (const [a, b] of [...spans].sort((x, y) => x[0] - y[0])) {
-    if (a > at) break;
-    if (b >= at) at = b + 1;
+/** Trims covered leading and trailing edges off `[startMs, endMs]`, or `null` when covered whole. */
+function uncoveredBounds(spans: readonly Span[], startMs: number, endMs: number): Span | null {
+  const sorted = [...spans].sort((x, y) => x[0] - y[0]);
+  let a = startMs;
+  for (const [s, e] of sorted) {
+    if (s > a) break;
+    if (e >= a) a = e + 1;
   }
-  return at > endMs;
+  if (a > endMs) return null;
+  let b = endMs;
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const [s, e] = sorted[i]!;
+    if (e < b) break;
+    if (s <= b) b = s - 1;
+  }
+  return a <= b ? [a, b] : null;
 }
 
 /** The server's recorded large trades from `startMs` to `endMs`, newest page first; `covered` takes what they span. */
-async function recordedRows(market: string, startMs: number, endMs: number, min: number, into: Map<number, OrderRow>, covered: Span[], alive: () => boolean): Promise<void> {
+async function recordedRows(
+  market: string,
+  startMs: number,
+  endMs: number,
+  min: number,
+  into: Map<number, OrderRow>,
+  covered: Span[],
+  alive: () => boolean,
+  onProgress?: () => void,
+): Promise<void> {
   if (typeof (await recordedSince(market, ['orders', 'trades'])) !== 'number') return;
   const from = Math.floor(startMs);
   let to = Math.ceil(endMs);
@@ -86,11 +104,16 @@ async function recordedRows(market: string, startMs: number, endMs: number, min:
     if (!res?.ok) return;
     const body = (await res.json().catch(() => null)) as { list?: Row[]; covered?: Span[]; next?: number | null } | null;
     if (!Array.isArray(body?.list)) return;
+    let added = false;
     for (const row of body.list) {
       const t = read(row);
-      if (t && t[0] >= startMs && t[0] <= endMs) into.set(Number(row.id), t);
+      if (t && t[0] >= startMs && t[0] <= endMs) {
+        into.set(Number(row.id), t);
+        added = true;
+      }
     }
     covered.push(...(body.covered ?? []));
+    if (added && alive()) onProgress?.();
     const next = body.next;
     if (!next || next >= to || next < from) return;
     to = next;
@@ -98,7 +121,15 @@ async function recordedRows(market: string, startMs: number, endMs: number, min:
 }
 
 /** The large-trade feed's trades from `startMs` to `endMs` (both in), by id, paged on; none inside `covered`. */
-async function feedRows(market: string, startMs: number, endMs: number, into: Map<number, OrderRow>, alive: () => boolean, covered: readonly Span[] = []): Promise<void> {
+async function feedRows(
+  market: string,
+  startMs: number,
+  endMs: number,
+  into: Map<number, OrderRow>,
+  alive: () => boolean,
+  covered: readonly Span[] = [],
+  onProgress?: () => void,
+): Promise<void> {
   let start = Math.floor(startMs / 1000);
   const end = Math.ceil(endMs / 1000);
   for (let page = 0; page < MAX_PAGES && start < end && alive(); page++) {
@@ -107,12 +138,17 @@ async function feedRows(market: string, startMs: number, endMs: number, into: Ma
     const body = (await res.json().catch(() => null)) as { list?: Row[] } | null;
     const rows = Array.isArray(body?.list) ? body.list : [];
     let last = 0;
+    let added = false;
     for (const row of rows) {
       const t = read(row);
       if (!t || t[0] < startMs || t[0] > endMs) continue;
       last = Math.max(last, t[0]);
-      if (!within(covered, t[0])) into.set(Number(row.id), t);
+      if (!within(covered, t[0])) {
+        into.set(Number(row.id), t);
+        added = true;
+      }
     }
+    if (added && alive()) onProgress?.();
     if (rows.length < PAGE || last === 0) return;
     const next = Math.floor(last / 1000);
     if (next <= start) return;
@@ -124,10 +160,20 @@ async function feedRows(market: string, startMs: number, endMs: number, into: Ma
  * The large trades before the page: the server's recording of this very venue and symbol where it has
  * one, and the feed's outside what that covers, so no trade is counted from both.
  */
-export async function historyRows(market: string, startMs: number, endMs: number, min: number, into: Map<number, OrderRow>, alive: () => boolean): Promise<void> {
+export async function historyRows(
+  market: string,
+  startMs: number,
+  endMs: number,
+  min: number,
+  into: Map<number, OrderRow>,
+  alive: () => boolean,
+  onProgress?: () => void,
+): Promise<void> {
   const covered: Span[] = [];
-  await recordedRows(market, startMs, endMs, min, into, covered, alive);
-  if (!covers(covered, startMs, endMs)) await feedRows(market, startMs, endMs, into, alive, covered);
+  await recordedRows(market, startMs, endMs, min, into, covered, alive, onProgress);
+  if (!alive()) return;
+  const rest = uncoveredBounds(covered, startMs, endMs);
+  if (rest) await feedRows(market, rest[0], rest[1], into, alive, covered, onProgress);
 }
 
 /** The rows at least `min`, oldest first, flattened for the engine. */
@@ -142,7 +188,7 @@ function flatten(rows: Iterable<OrderRow>, min: number): Float64Array {
 export function watchBigTrades(market: string, hands: BigTradesHands, options: BigTradesOptions): BigTradesWatch {
   const venue = parseMarket(market)?.venue;
   if (!venue || venue === 'index' || venue === 'idx') {
-    return { setSpan() {}, stop() {} };
+    return { setSpan() {}, setMin() {}, stop() {} };
   }
   let alive = true;
   const isAlive = () => alive;
@@ -159,17 +205,27 @@ export function watchBigTrades(market: string, hands: BigTradesHands, options: B
   let fresh = true;
 
   let earliest = opened;
+  let fetchedMin = Math.max(0, options.min);
   const handHistory = () => {
     const cut = liveFrom ?? Infinity;
     const rows = [...[...before.values()].filter((r) => r[0] < cut), ...holes.values()];
-    hands.history(flatten(rows, options.min));
+    hands.history(flatten(rows, fetchedMin));
   };
   const loadSpan = (span: number) => {
     const targetStart = opened - Math.max(0, span);
     if (targetStart >= earliest) return;
     const endMs = earliest;
     earliest = targetStart;
-    void historyRows(market, targetStart, endMs, options.min, before, isAlive).then(() => alive && handHistory());
+    void historyRows(market, targetStart, endMs, fetchedMin, before, isAlive, handHistory).then(() => alive && handHistory());
+  };
+  const setMin = (min: number) => {
+    const next = Math.max(0, min);
+    if (next >= fetchedMin) return;
+    fetchedMin = next;
+    if (alive) handHistory();
+    if (earliest < opened) {
+      void recordedRows(market, earliest, opened, fetchedMin, before, [], isAlive, handHistory).then(() => alive && handHistory());
+    }
   };
   // Back to `span` before now: what the page had not heard.
   loadSpan(options.span);
@@ -191,7 +247,7 @@ export function watchBigTrades(market: string, hands: BigTradesHands, options: B
       if (droppedAt !== null) {
         const from = droppedAt;
         droppedAt = null;
-        if (time - from >= HOLE_MS) void feedRows(market, from + 1, time - 1, holes, isAlive).then(() => alive && handHistory());
+        if (time - from >= HOLE_MS) void feedRows(market, from + 1, time - 1, holes, isAlive, [], handHistory).then(() => alive && handHistory());
       }
       lastFill = Math.max(lastFill, time);
       pending.push(time, price, qty, buy ? 1 : 0);
@@ -203,6 +259,7 @@ export function watchBigTrades(market: string, hands: BigTradesHands, options: B
   });
   return {
     setSpan: loadSpan,
+    setMin,
     stop() {
       alive = false;
       clearInterval(timer);

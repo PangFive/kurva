@@ -117,3 +117,18 @@ test('a recorded read that fails leaves the whole span to the feed', async () =>
   PAGES = [];
   assert.equal((await load('binance-perp:BTCUSDT')).size, FEED.length);
 });
+
+test('trailing recorded coverage trims the feed endTime and reports progress after each page', async () => {
+  KINDS = { trades: { days: ['2026-12-15'] } };
+  const mid = START + 30 * 60_000;
+  PAGES = [{ list: [row(-10, mid + 1_000, 25)], covered: [[mid, END]], next: null }];
+  calls = [];
+  const into = new Map<number, [number, number, number, number, number]>();
+  const sizes: number[] = [];
+  await historyRows('binance-perp:BTCUSDT', START, END, 20, into, () => true, () => sizes.push(into.size));
+  assert.equal(sizes.length, 2, 'progress fires after the recorded page and again after the feed page');
+  assert.equal(sizes[0], 1, 'recorded bubbles arrive before the feed finishes');
+  assert.ok(sizes[1]! > 1);
+  const feed = asked('/api/feeds/large-trades')[0]!;
+  assert.equal(feed.searchParams.get('endTime'), String(Math.ceil((mid - 1) / 1000)), 'feed skips the covered tail');
+});

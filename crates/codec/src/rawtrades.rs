@@ -164,6 +164,78 @@ pub fn encode(trades: &[RawTrade], base_time: i64) -> Result<Vec<u8>, CodecError
     Ok(out)
 }
 
+/// Visit every print in a block written by `encode` without allocating a `Vec`
+/// or `String` trade ids. Calls `f(time, price, qty, buy, numeric_id)`.
+pub fn visit(bytes: &[u8], base_time: i64, mut f: impl FnMut(i64, f64, f64, bool, Option<u64>)) -> Result<(), CodecError> {
+    let mut r = Reader::new(bytes);
+    let fmt = r.u8().ok_or(CodecError::Truncated)?;
+    let count = r.u().ok_or(CodecError::Truncated)?;
+    let scales = match fmt {
+        FMT_SCALED => {
+            let ps = r.u8().ok_or(CodecError::Truncated)?;
+            let qs = r.u8().ok_or(CodecError::Truncated)?;
+            if ps > MAX_SCALE || qs > MAX_SCALE {
+                return Err(CodecError::BadVersion(fmt));
+            }
+            Some((pow10(ps), pow10(qs)))
+        }
+        FMT_FLOAT => None,
+        other => return Err(CodecError::BadVersion(other)),
+    };
+
+    let mut prev_time = base_time;
+    let mut prev_price_ticks = 0i64;
+    let mut prev_num_id = 0i64;
+
+    for _ in 0..count {
+        let dt = r.i().ok_or(CodecError::Truncated)?;
+        let time = prev_time.wrapping_add(dt);
+        prev_time = time;
+
+        let (price, qty) = match scales {
+            Some((pf, qf)) => {
+                let dp = r.i().ok_or(CodecError::Truncated)?;
+                let q_ticks = r.u().ok_or(CodecError::Truncated)?;
+                let p_ticks = prev_price_ticks.wrapping_add(dp);
+                prev_price_ticks = p_ticks;
+                (p_ticks as f64 / pf, q_ticks as f64 / qf)
+            }
+            None => {
+                let pb: [u8; 8] = r.take(8).ok_or(CodecError::Truncated)?.try_into().map_err(|_| CodecError::Truncated)?;
+                let qb: [u8; 8] = r.take(8).ok_or(CodecError::Truncated)?.try_into().map_err(|_| CodecError::Truncated)?;
+                (f64::from_le_bytes(pb), f64::from_le_bytes(qb))
+            }
+        };
+
+        let flags = r.u8().ok_or(CodecError::Truncated)?;
+        let buy = (flags & FLAG_BUY) != 0;
+        let num_id = if (flags & FLAG_NUMERIC_ID) != 0 {
+            let did = r.i().ok_or(CodecError::Truncated)?;
+            let cur = prev_num_id.wrapping_add(did);
+            if cur < 0 {
+                return Err(CodecError::BadNumber(cur.to_string()));
+            }
+            prev_num_id = cur;
+            Some(cur as u64)
+        } else {
+            let len = r.u().ok_or(CodecError::Truncated)? as usize;
+            let raw = r.take(len).ok_or(CodecError::Truncated)?;
+            if std::str::from_utf8(raw).is_err() {
+                return Err(CodecError::BadNumber("invalid utf-8 trade id".into()));
+            }
+            None
+        };
+
+        f(time, price, qty, buy, num_id);
+    }
+
+    if r.is_empty() {
+        Ok(())
+    } else {
+        Err(CodecError::TrailingBytes)
+    }
+}
+
 /// Decode a block written by `encode`.
 pub fn decode(bytes: &[u8], base_time: i64) -> Result<Vec<RawTrade>, CodecError> {
     let mut r = Reader::new(bytes);
@@ -295,6 +367,18 @@ mod tests {
         assert_eq!(encoded[0], FMT_SCALED, "exchange decimal prices and quantities use compact scaled mode");
         let decoded = decode(&encoded, base).unwrap();
         assert_eq!(decoded, sample);
+        let mut visited = Vec::new();
+        visit(&encoded, base, |time, price, qty, buy, num_id| visited.push((time, price, qty, buy, num_id))).unwrap();
+        assert_eq!(
+            visited,
+            vec![
+                (base + 12, 100_000.5, 0.25, true, Some(1_234_567_890)),
+                (base + 12, 100_000.5, 0.000_125, false, Some(1_234_567_891)),
+                (base + 9, 99_999.95, 12.345_678, true, None),
+                (base + 500, 0.000_012_34, 1_500_000.0, false, None),
+                (base + 501, 42.0, 1.0, true, None),
+            ]
+        );
     }
 
     #[test]

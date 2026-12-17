@@ -63,7 +63,8 @@ impl Aggregator {
     }
 
     /// One fill, oldest first; a fill older than the open order's is left out.
-    pub fn push(&mut self, time: i64, price: f64, qty: f64, buy: bool) {
+    /// Calls `on_close` whenever the previous open order closes and passes the floor.
+    pub fn push_with(&mut self, time: i64, price: f64, qty: f64, buy: bool, mut on_close: impl FnMut(Trade)) {
         if !(qty > 0.0 && price > 0.0 && qty.is_finite() && price.is_finite()) {
             return;
         }
@@ -86,13 +87,22 @@ impl Aggregator {
             }
         }
         if let Some((o, _, _)) = self.open.take().filter(|(o, _, _)| o.qty > self.min_fill * self.floor_fills + 1e-12) {
+            on_close(o);
+        }
+        self.open = Some((Trade { time, price, qty, buy, trades: 1 }, price * qty, price));
+    }
+
+    /// One fill, oldest first; a fill older than the open order's is left out.
+    pub fn push(&mut self, time: i64, price: f64, qty: f64, buy: bool) {
+        let mut closed = None;
+        self.push_with(time, price, qty, buy, |o| closed = Some(o));
+        if let Some(o) = closed {
             self.closed.push(o);
             if self.closed.len() > self.keep * 2 {
                 let cut = self.closed.len() - self.keep;
                 self.closed.drain(..cut);
             }
         }
-        self.open = Some((Trade { time, price, qty, buy, trades: 1 }, price * qty, price));
     }
 
     /// Every order joined so far with more coins than `floor`, oldest first, the open one last.

@@ -113,7 +113,7 @@ fn day_files(pair: &Path, kind: Kind) -> BTreeMap<i64, PathBuf> {
 /// A member still being appended, or a tail a crash left, ends the walk: what came before stands.
 fn walk(path: &Path, kind: Kind, visit: &mut impl FnMut(Header, &[u8]) -> bool) -> bool {
     let Ok(file) = File::open(path) else { return true };
-    let mut reader = BufReader::new(file);
+    let mut reader = BufReader::with_capacity(64 * 1024, file);
     let mut raw = Vec::new();
     while reader.fill_buf().is_ok_and(|b| !b.is_empty()) {
         raw.clear();
@@ -262,27 +262,26 @@ fn read_flow(pair: &Path, ask: &FlowAsk) -> Option<Value> {
     let mut last_id: Option<u64> = None;
     let days = (w0 - 3_600_000).max(0).div_euclid(DAY)..=w1.div_euclid(DAY);
     blocks_between(files.range(days).map(|(_, p)| p), Kind::Trades, w0, w1, |head, payload| {
-        let Ok(trades) = rawtrades::decode(payload, head.base_time) else { return };
-        for t in trades {
-            let id = if ask.counted_ids { t.id.parse::<u64>().ok() } else { None };
-            cover.push(t.time, |prev| match (last_id, id) {
+        let _ = rawtrades::visit(payload, head.base_time, |time, price, qty, buy, num_id| {
+            let id = if ask.counted_ids { num_id } else { None };
+            cover.push(time, |prev| match (last_id, id) {
                 (Some(a), Some(b)) => b > a.saturating_add(1),
-                _ => t.time - prev > TRADE_GAP_MS,
+                _ => time - prev > TRADE_GAP_MS,
             });
             last_id = last_id.max(id);
-            let bar = t.time.div_euclid(iv);
-            if bar < kept_from || bar > last || !(t.price > 0.0 && t.qty > 0.0) {
-                continue;
+            let bar = time.div_euclid(iv);
+            if bar < kept_from || bar > last || !(price > 0.0 && qty > 0.0) {
+                return;
             }
-            let step = *step.get_or_insert_with(|| default_step(t.price, head.decimals));
-            let row = (t.price / step + 1e-7).floor() as i64;
+            let step = *step.get_or_insert_with(|| default_step(price, head.decimals));
+            let row = (price / step + 1e-7).floor() as i64;
             let sums = bars.entry(bar).or_default().entry(row).or_insert_with(|| {
                 levels += 1;
                 [0.0; 6]
             });
-            let side = usize::from(!t.buy);
-            sums[side] += t.qty;
-            sums[2 + side] += t.qty * t.price;
+            let side = usize::from(!buy);
+            sums[side] += qty;
+            sums[2 + side] += qty * price;
             sums[4 + side] += 1.0;
             while levels > MAX_LEVELS && bars.len() > 1 {
                 if let Some((gone, rows)) = bars.pop_first() {
@@ -290,7 +289,7 @@ fn read_flow(pair: &Path, ask: &FlowAsk) -> Option<Value> {
                     kept_from = gone + 1;
                 }
             }
-        }
+        });
     });
 
     let spans = cover.finish();
@@ -399,14 +398,12 @@ fn read_large(pair: &Path, ask: &LargeAsk) -> Option<Value> {
     for &day in days {
         if let Some(path) = trades_files.get(&day) {
             blocks_between(std::iter::once(path), Kind::Trades, from, to, |head, payload| {
-                let Ok(block) = rawtrades::decode(payload, head.base_time) else { return };
-                for t in block {
-                    cover.push(t.time, gap(t.time));
-                    joiner.push(t.time, t.price, t.qty, t.buy);
-                    for o in joiner.take_closed() {
+                let _ = rawtrades::visit(payload, head.base_time, |time, price, qty, buy, _| {
+                    cover.push(time, gap(time));
+                    joiner.push_with(time, price, qty, buy, |o| {
                         rows.push(o, fits(&o));
-                    }
-                }
+                    });
+                });
             });
         } else if let Some(path) = orders_files.get(&day) {
             if let Some(o) = joiner.flush_open() {
