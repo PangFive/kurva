@@ -50,7 +50,7 @@ import { TIMEFRAMES, tfLabel, tfMs, tfName } from '../lib/timeframes';
 import { tabsOf, TPO_SPLITS, tpoFits, type ChartPanelState } from '../workspace/model';
 import { canSplit, mergeLeft, mergeRight, splitProfile, toggleExpanded } from '../lib/tpo-edits';
 import { behindMaximized, doc, focusPanel, marketOf, maximized, patchPanel, setPanelMarket, setPanelTimeframe, setThemeValue, timeframeOf, toggleFavoriteTimeframe, toggleMaximized } from '../workspace/store';
-import { activeWorkspace, isPanelInOpenWorkspaces, onPanelClosed, workspaceTabs } from '../workspace/workspaces';
+import { isPanelInOpenWorkspaces, onPanelClosed } from '../workspace/workspaces';
 import { tl, tlf } from '../lib/i18n';
 
 // Drawing settings load when a drawing is first selected: nobody needs them to see a chart.
@@ -2439,7 +2439,24 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     </>
   );
   const isMaximized = () => tabsOf(doc.root, id)?.panels.includes(maximized() ?? '') === true;
-  const currentWorkspaceName = () => workspaceTabs().find((t) => t.id === activeWorkspace())?.name ?? doc.name;
+  const symbolPill = () => (
+    <button class="mx-sym-pill" data-tip="Change symbol — or just start typing" onClick={() => setOverlay({ kind: 'symbol', panelId: id, initial: '' })}>
+      <ExchangeLogo exchange={exchangeOfVenue(parseMarket(market())?.venue ?? 'binance')} size={mobile() ? 16 : 18} />
+      <span class="mx-sym-meta">
+        <span class="mx-sym-venue">
+          {(() => {
+            if (isRatio(market())) return 'Ratio';
+            const m = parseMarket(market());
+            if (!m) return '';
+            if (m.venue === 'index') return 'Index';
+            if (m.venue === 'idx') return 'IDX · BEI';
+            return `${exchangeOfVenue(m.venue).name} · ${m.venue.endsWith('perp') ? 'Perpetual' : 'Spot'}`;
+          })()}
+        </span>
+        <span class="mx-sym-name">{symbolOf(market())}</span>
+      </span>
+    </button>
+  );
 
   return (
     <div class="panelcol chartcol" style={{ position: 'relative' }}>
@@ -2456,29 +2473,11 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           <button class="iconbtn burger" aria-label={tl('Menu')} onClick={() => setMobileMenu(true)}>
             <Icon name="menu" size={17} />
           </button>
-          <button class="mws-chip" aria-label={tlf('Workspace: {0}', currentWorkspaceName())} title={currentWorkspaceName()} onClick={() => setMobileMenu(true)}>
-            <span class="mws-chip-name">{currentWorkspaceName()}</span>
-          </button>
         </Show>
-        {/* Desktop and phone share the same mx-* symbol pill and live quote; timeframe moves to the bottom bar on phones. */}
+        {/* Desktop keeps the symbol pill and timeframe in the top bar; phones move both to the bottom bar. */}
         <Show when={!props.training} fallback={props.training?.toolbar}>
-        <button class="mx-sym-pill" data-tip="Change symbol — or just start typing" onClick={() => setOverlay({ kind: 'symbol', panelId: id, initial: '' })}>
-          <ExchangeLogo exchange={exchangeOfVenue(parseMarket(market())?.venue ?? 'binance')} size={18} />
-          <span class="mx-sym-meta">
-            <span class="mx-sym-venue">
-              {(() => {
-                if (isRatio(market())) return 'Ratio';
-                const m = parseMarket(market());
-                if (!m) return '';
-                if (m.venue === 'index') return 'Index';
-                if (m.venue === 'idx') return 'IDX · BEI';
-                return `${exchangeOfVenue(m.venue).name} · ${m.venue.endsWith('perp') ? 'Perpetual' : 'Spot'}`;
-              })()}
-            </span>
-            <span class="mx-sym-name">{symbolOf(market())}</span>
-          </span>
-        </button>
         <Show when={!mobile()}>
+          {symbolPill()}
           <button class="tb" data-tip="Compare or add ratio symbol" aria-label="Compare symbol" onClick={() => setOverlay({ kind: 'symbol', panelId: id, initial: '' })}>
             <Icon name="plus" size={12} />
           </button>
@@ -3622,6 +3621,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           fallback={
             <>
               <Show when={!props.training}>
+                {symbolPill()}
                 <div class="mx-tf-group">
                   <button
                     class="mx-tf-btn num on tf-now"

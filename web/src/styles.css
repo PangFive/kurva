@@ -2484,14 +2484,6 @@ body { background: var(--border); font-feature-settings: 'tnum' 1; }
   .toolbar { flex: 0 0 var(--bar-panel); height: var(--bar-panel); padding: 0 6px; gap: 4px; overflow-x: auto; scrollbar-width: none; }
   .chartcol .toolbar { flex: 0 0 var(--bar-chart); height: var(--bar-chart); padding: 0 6px; gap: 5px; }
   .chartcol .toolbar .burger { width: 30px; height: 30px; color: var(--text); }
-  .chartcol .toolbar .mws-chip { display: inline-flex; align-items: center; height: 28px; max-width: clamp(86px, 25vw, 120px); padding: 0 7px; border-radius: var(--radius-sm); background: #27272e; box-shadow: inset 0 0 0 1px var(--lg-line); color: var(--text); font-family: var(--font-ui); font-size: .6875rem; font-weight: 600; }
-  .chartcol .toolbar .mws-chip:hover { background: var(--surface-3); }
-  .chartcol .toolbar .mws-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .chartcol .toolbar .mx-sym-pill { height: 32px; max-width: 148px; padding: 0 8px 0 6px; gap: 6px; }
-  .chartcol .toolbar .mx-sym-meta { min-width: 0; }
-  .chartcol .toolbar.fold2 .mx-sym-venue { display: block; }
-  .chartcol .toolbar .mx-sym-venue,
-  .chartcol .toolbar .mx-sym-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chartcol .toolbar .mx-hdr-quote { gap: 5px; margin-left: 0; }
   .chartcol .toolbar .mx-hdr-price { font-size: .8125rem; }
   .chartcol .toolbar .mx-hdr-chg { font-size: .65625rem; padding: 2px 5px; }
@@ -2500,6 +2492,15 @@ body { background: var(--border); font-feature-settings: 'tnum' 1; }
   .chartcol .toolbar .live .state, .chartcol .toolbar .live .route { padding: 0 4px; }
   .rangebar.mbar { flex: 0 0 var(--bar-bottom); height: var(--bar-bottom); padding: 0 6px; gap: 4px; overflow-x: auto; scrollbar-width: none; }
   .rangebar.mbar.has-charts { padding: 0 4px; gap: 3px; }
+  .rangebar.mbar .mx-sym-pill { height: 32px; max-width: 136px; padding: 0 7px 0 6px; gap: 5px; }
+  .rangebar.mbar .mx-sym-meta { min-width: 0; }
+  .rangebar.mbar .mx-sym-venue,
+  .rangebar.mbar .mx-sym-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rangebar.mbar .mx-sym-venue { font-size: .53125rem; }
+  .rangebar.mbar .mx-sym-name { font-size: .71875rem; }
+  .rangebar.mbar.has-charts.has-layout .mx-sym-pill { height: 30px; max-width: 124px; padding: 0 6px 0 5px; gap: 4px; }
+  .rangebar.mbar.has-charts.has-layout .mx-sym-venue { font-size: .5rem; }
+  .rangebar.mbar.has-charts.has-layout .mx-sym-name { font-size: .6875rem; }
   .rangebar.mbar .sep,
   .rangebar.mbar > .spacer,
   .rangebar.mbar > .bars-info,
