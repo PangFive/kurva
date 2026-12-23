@@ -9,7 +9,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use axum::extract::{Query, State};
-use axum::http::{header, HeaderName, StatusCode};
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
@@ -231,11 +231,12 @@ fn book_dir(root: &Path, market: &str) -> Option<PathBuf> {
 }
 
 /// `GET /api/book-history`: see `docs/recorder-api.md`.
-pub async fn route(State(state): State<AppState>, Query(q): Query<BookHistoryQuery>) -> Response {
+pub async fn route(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<BookHistoryQuery>) -> Response {
     let not_recorded = || refused(StatusCode::NOT_FOUND, "this market's book is not recorded");
     let Some(dir) = q.market.as_deref().and_then(|m| book_dir(&state.recorder.root(), m)) else {
         return not_recorded();
     };
+    let accept = headers.get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()).map(str::to_string);
     let ask = Ask {
         interval: interval_ms(q.interval.as_deref().unwrap_or("1h")),
         end: q.end.filter(|v| *v > 0).map(|v| if v > 10_000_000_000 { v } else { v * 1000 }),
@@ -246,18 +247,33 @@ pub async fn route(State(state): State<AppState>, Query(q): Query<BookHistoryQue
     };
     let interval = ask.interval;
     let Ok(_turn) = READS.acquire().await else { return not_recorded() };
-    match tokio::task::spawn_blocking(move || read(&dir, &ask)).await {
-        Ok(Some(page)) => (
-            [
-                (header::CONTENT_TYPE, "application/octet-stream".to_string()),
-                (header::CACHE_CONTROL, "no-store".to_string()),
-                (HeaderName::from_static("x-book-interval-ms"), interval.to_string()),
-                (HeaderName::from_static("x-book-open"), page.open.to_string()),
-                (HeaderName::from_static("x-book-full"), u8::from(page.full).to_string()),
-            ],
-            page.body,
-        )
-            .into_response(),
+    match tokio::task::spawn_blocking(move || {
+        let page = read(&dir, &ask)?;
+        let (enc, body) = crate::feeds::compress_for_accept(accept.as_deref(), &page.body);
+        Some((page.full, page.open, enc, body))
+    })
+    .await
+    {
+        Ok(Some((full, open, enc, body))) => {
+            let mut resp = (
+                [
+                    (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+                    (header::CACHE_CONTROL, "no-store".to_string()),
+                    (header::VARY, "Accept-Encoding".to_string()),
+                    (HeaderName::from_static("x-book-interval-ms"), interval.to_string()),
+                    (HeaderName::from_static("x-book-open"), open.to_string()),
+                    (HeaderName::from_static("x-book-full"), u8::from(full).to_string()),
+                ],
+                body,
+            )
+                .into_response();
+            if let Some(enc) = enc {
+                if let Ok(val) = HeaderValue::from_str(enc) {
+                    resp.headers_mut().insert(header::CONTENT_ENCODING, val);
+                }
+            }
+            resp
+        }
         Ok(None) => not_recorded(),
         Err(e) => {
             tracing::warn!(error = %e, "reading the recorded book failed");

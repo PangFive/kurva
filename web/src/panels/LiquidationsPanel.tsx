@@ -17,6 +17,7 @@ import type { LiquidationsPanelState } from '../workspace/model';
 import { marketOf, patchPanel } from '../workspace/store';
 import { MarketButton } from './common';
 import { tl, tlf } from '../lib/i18n';
+import { PanelHeadEnd, PanelHeadStart } from '../workspace/panel-chrome';
 
 /** How often the totals are asked for again. */
 const POLL_MS = 5_000;
@@ -116,6 +117,7 @@ export function LiquidationsPanel(props: { panel: LiquidationsPanelState }) {
   return (
     <div class="panelcol liq">
       <div class="toolbar">
+        <PanelHeadStart panelId={props.panel.id} />
         <MarketButton panelId={id} market={market()} venue={false} />
         {/* Each exchange's mark, faded while it is not connected; the full status on hover. */}
         <button class="tb liq-venues" data-tip="Exchanges" onMouseEnter={() => showVenues(true)} onMouseLeave={() => showVenues(false)} onClick={() => setVenuesOpen((v) => !v)}>
@@ -133,6 +135,7 @@ export function LiquidationsPanel(props: { panel: LiquidationsPanelState }) {
             )}
           </For>
         </select>
+        <PanelHeadEnd panelId={props.panel.id} />
       </div>
 
       <Show

@@ -11,6 +11,7 @@ import { formatDateTime, formatHm, timeZone, zoneLabel } from '../lib/timezone';
 import type { EconPanelState } from '../workspace/model';
 import { patchPanel } from '../workspace/store';
 import { tl } from '../lib/i18n';
+import { PanelHeadEnd, PanelHeadStart } from '../workspace/panel-chrome';
 
 const SETTLED_MS = 60_000;
 const WAITING_MS = 15_000;
@@ -160,6 +161,7 @@ export function EconPanel(props: { panel: EconPanelState }) {
         )}
       </Show>
       <div class="toolbar">
+        <PanelHeadStart panelId={props.panel.id} />
         <button class="tb" classList={{ on: scope() === 'all' }} data-tip="CPI, PPI, the FOMC, jobs, retail sales, PMIs, PCE and GDP" onClick={() => setScope('all')}>
           {tl('All')}
         </button>
@@ -173,6 +175,7 @@ export function EconPanel(props: { panel: EconPanelState }) {
         <button class="iconbtn ec-refresh" classList={{ busy: refreshing() }} data-tip="Refresh, and back to now" aria-label={tl('Refresh, and back to now')} onClick={() => void refresh()}>
           <Icon name="reset" size={13} />
         </button>
+        <PanelHeadEnd panelId={props.panel.id} />
       </div>
       <div class="ec-list" ref={list} onWheel={() => (moved = true)} onPointerDown={() => (moved = true)} onTouchStart={() => (moved = true)}>
         <Show

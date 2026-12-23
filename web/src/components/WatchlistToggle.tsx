@@ -2,7 +2,7 @@
  * The chart's own way into the watchlist: add the market it shows, or take it
  * out again, without going to the Watchlist panel.
  */
-import { Icon } from '../lib/icons';
+import { IconTile } from '../lib/icons';
 import { toast } from '../lib/toasts';
 import { insertMarket } from '../lib/watchlist';
 import type { WatchlistPanelState } from '../workspace/model';
@@ -38,7 +38,7 @@ export function WatchlistToggle(props: { market: string }) {
       data-tip={listed() ? 'In your watchlist — click to remove it' : 'Add this market to your watchlist'}
       onClick={toggle}
     >
-      <Icon name="star" size={13} fill={listed()} />
+      <IconTile name="star" tone="amber" size={12} fill={listed()} compact />
     </button>
   );
 }

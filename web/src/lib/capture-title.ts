@@ -20,7 +20,7 @@ function themed(name: string, fallback: string): string {
 /** The owl, as the live chart shows it; none if it will not load. */
 async function owl(): Promise<HTMLImageElement | null> {
   const img = new Image();
-  img.src = '/muara-logo.png';
+  img.src = '/muara-logo.png?v=6';
   return img.decode().then(() => img, () => null);
 }
 

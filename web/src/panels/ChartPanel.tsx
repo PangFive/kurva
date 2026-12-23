@@ -6,7 +6,7 @@
 import { batch, createEffect, createMemo, createSignal, For, type JSX, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { lazy } from '../lib/lazy';
 import { barJump, pricePick, armedTool, chartControllers, clearWallFeed, controllersChanged, covered, drawingsChanged, layersOpen, liveShapes, setLiveShapes, magnet, mobile, setArmedTool, setControllersChanged, setDrawingsChanged, setLayersOpen, setMobileMenu, setMobileView, setOverlay, setShownPattern, setShownTrades, setStudyEditing, setWallFeed, sharedRail, shownPattern, type ShownPattern, shownTrades, type ShownTrades, smoothZoom, studyEditing, wallPickReq } from '../app/ui';
-import { drawFavs, DrawingRail, favsOnChart, toolName, TOOLS } from './DrawingRail';
+import { drawFavs, DrawingRail, FavBar, favOwner, favsOnChart, setFavOwner, toneOfDrawKind, toolName, TOOLS } from './DrawingRail';
 import { call, debugClient, heardAt, holdChart, lastPrice, releaseChart, send } from '../engine/client';
 import { isIdxMarket, unsupportedIdxStudies } from '../engine/idx-guard';
 import type { BacktestResult, BookWallsSnapshot, ChartEvent, ChartStatus, DrawingPoint, FootprintDetail, HeatmapMatrix, Legend, LiveStatus, PointerKind, ReplayState, StrategyRun, StudyMeta, TpoHover } from '../engine/protocol';
@@ -34,11 +34,12 @@ import { confirmDialog } from '../lib/dialog';
 import { decimalsOf, formatPct, formatPrice, formatTurnover, MAX_PRICE_DECIMALS } from '../lib/format';
 import { formatCountdown, useDerivativesMetrics } from '../lib/derivatives-feed';
 import type { LastPrice } from '../lib/last-price';
-import { Icon, type IconName } from '../lib/icons';
+import { Icon, IconTile, type IconName } from '../lib/icons';
 import { readPref, writePref } from '../lib/prefs';
 import { candleStyles } from '../lib/theme';
 import { ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
 import { WatchlistToggle } from '../components/WatchlistToggle';
+import { HeatmapQuick } from '../components/HeatmapQuick';
 import { liquidationVenues } from '../lib/liquidation-venues';
 import { formatAlertTime, formatClock, formatDateTime, formatFileTime, timeZone, zoneLabel } from '../lib/timezone';
 import { dropOwner, numberOf, plotStyle, serializeStyles, splitList, withoutLayer, withoutStudy } from '../lib/study-style';
@@ -49,7 +50,9 @@ import { toast } from '../lib/toasts';
 import { TIMEFRAMES, tfLabel, tfMs, tfName } from '../lib/timeframes';
 import { tabsOf, TPO_SPLITS, tpoFits, type ChartPanelState } from '../workspace/model';
 import { canSplit, mergeLeft, mergeRight, splitProfile, toggleExpanded } from '../lib/tpo-edits';
-import { behindMaximized, doc, focusPanel, marketOf, maximized, patchPanel, setPanelMarket, setPanelTimeframe, setThemeValue, timeframeOf, toggleFavoriteTimeframe, toggleMaximized } from '../workspace/store';
+import { behindMaximized, doc, focusedPanelId, focusPanel, marketOf, maximized, patchPanel, setPanelMarket, setPanelTimeframe, setThemeValue, timeframeOf, toggleFavoriteTimeframe, toggleMaximized } from '../workspace/store';
+import { PanelHeadEnd, PanelHeadStart } from '../workspace/panel-chrome';
+import { activePanelIds } from '../workspace/panel-cache';
 import { isPanelInOpenWorkspaces, onPanelClosed } from '../workspace/workspaces';
 import { tl, tlf } from '../lib/i18n';
 
@@ -57,6 +60,7 @@ import { tl, tlf } from '../lib/i18n';
 const LiveEntry = lazy(() => import('../trade/LiveEntry'));
 const DrawingSettings = lazy(() => import('../components/DrawingSettings').then((m) => ({ default: m.DrawingSettings })));
 const StudySettings = lazy(() => import('../components/StudySettings').then((m) => ({ default: m.StudySettings })));
+const HeatmapRangeHud = lazy(() => import('../components/HeatmapRangeHud').then((m) => ({ default: m.HeatmapRangeHud })));
 const AlertStyleSettings = lazy(() => import('../components/AlertStyleSettings').then((m) => ({ default: m.AlertStyleSettings })));
 const ChartMark = lazy(() => import('../components/ChartMark').then((m) => ({ default: m.ChartMark })));
 const DrawingToolbar = lazy(() => import('../components/DrawingToolbar').then((m) => ({ default: m.DrawingToolbar })));
@@ -141,7 +145,7 @@ const LAYERS = [
 ];
 
 /** How far a chart's toolbar can fold before it scrolls instead (styles.css, `.fold1` on). */
-const TOOLBAR_FOLDS = 5;
+const TOOLBAR_FOLDS = 6;
 const RANGES: { label: string; days: number | 'ytd' | null }[] = [
   { label: '1D', days: 1 },
   { label: '5D', days: 5 },
@@ -290,6 +294,23 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   const layoutCharts = createMemo(() => (props.training ? [] : Object.values(doc.panels).filter((p): p is ChartPanelState => p.type === 'chart')));
   const panelCount = () => Object.keys(doc.panels).length;
   const chartIndex = () => layoutCharts().findIndex((c) => c.id === id);
+  // The favourites bar sits on one chart: this one when it is alone, else the chart last in use.
+  createEffect(() => {
+    if (focusedPanelId() === id) setFavOwner(id);
+  });
+  const hasFavBar = () => {
+    if (mobile() || !favsOnChart() || drawFavs().length === 0) return false;
+    const charts = layoutCharts();
+    if (charts.length <= 1) return true;
+    // Only charts really on screen can own the bar: one in a background tab is unmounted, and one
+    // behind a maximized panel is hidden. The last-used chart owns it while it is shown, else the first shown.
+    const open = activePanelIds(doc.root);
+    const shown = charts.filter((c) => open.has(c.id) && !behindMaximized(c.id));
+    if (shown.length === 0) return chartIndex() === 0;
+    const last = favOwner();
+    const owner = shown.some((c) => c.id === last) ? last : shown[0]!.id;
+    return owner === id;
+  };
   const chartLabel = (c: ChartPanelState) => {
     const label = `${symbolOf(marketOf(c))} ${tfLabel(timeframeOf(c))}`;
     return c.tpo ? `TPO · ${label}` : label;
@@ -1187,7 +1208,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       if (!s) return null;
       const params = s.split(':').slice(1).map(Number);
       if (Math.round(params[7] ?? 0) === 2) return null;
-      return { kind: prefix, params };
+      return { kind: prefix, rawId: s, params };
     };
     return parse('bookheat') ?? parse('liqheat');
   };
@@ -1439,8 +1460,12 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         setStatus((s) => ({ ...s, loading: false, error: `this browser cannot draw off the main thread (${errorText(e)})` }));
       }
     }
-    const observer = new ResizeObserver(() => {
-      const r = box.getBoundingClientRect();
+    const observer = new ResizeObserver((entries) => {
+      // The box's layout size, not its on-screen rect: a panel gliding into its new slot after a
+      // swap is scaled from the old slot's size (workspace/drag.ts), the rect says that size, and
+      // nothing observes the scale ending — the canvas would stay drawn for the old slot.
+      const size = entries[entries.length - 1]?.borderBoxSize?.[0];
+      const r = size ? { width: size.inlineSize, height: size.blockSize } : box.getBoundingClientRect();
       send({ t: 'resize', id: sid, width: r.width, height: r.height, dpr: devicePixelRatio });
     });
     observer.observe(box);
@@ -2368,17 +2393,45 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       if (bar.scrollWidth <= bar.clientWidth) break;
     }
     if (folds < 3) setFootprintMenu(null);
+    fitKey = toolbarKey();
+  };
+  // What the last fit saw: the bar's width, how wide its content ran, and how much it holds. Observers and
+  // the queue below skip a refit when none of it moved, so a burst of DOM changes costs one pass per frame.
+  let fitKey = '';
+  let fitFrame = 0;
+  let fitForced = false;
+  const toolbarKey = () => `${bar.clientWidth}|${bar.scrollWidth}|${bar.getElementsByTagName('*').length}|${bar.textContent?.length ?? 0}`;
+  /** Refit once, before the next paint. `force`: what the bar holds changed, so refit even at the same widths. */
+  const queueFit = (force = false) => {
+    fitForced ||= force;
+    if (fitFrame !== 0) return;
+    fitFrame = requestAnimationFrame(() => {
+      fitFrame = 0;
+      const forced = fitForced;
+      fitForced = false;
+      if (!forced && toolbarKey() === fitKey) return;
+      fitToolbar();
+    });
   };
   onMount(() => {
-    const observer = new ResizeObserver(fitToolbar);
+    const observer = new ResizeObserver(() => queueFit());
     observer.observe(bar);
-    onCleanup(() => observer.disconnect());
+    // The panel head's slots (grip, link chip, maximize/pop out/⋯) come and go with the group's tab count:
+    // refit when they do. fitToolbar only toggles classes, so it never changes the child list it watches.
+    const slotWatch = new MutationObserver(() => queueFit());
+    slotWatch.observe(bar, { childList: true, subtree: true });
+    onCleanup(() => {
+      observer.disconnect();
+      slotWatch.disconnect();
+      if (fitFrame !== 0) cancelAnimationFrame(fitFrame);
+      fitFrame = 0;
+    });
   });
   // What it holds changed, with the width it had.
   createEffect(
     on(
       [() => doc.timeframes.length, timeframe, market, footprintOn, tpoShown, studyCount, () => status().live, () => status().relayed, () => price() !== null, () => !!derivs(), replaying, mobile],
-      () => queueMicrotask(fitToolbar),
+      () => queueFit(true),
       { defer: true },
     ),
   );
@@ -2467,11 +2520,13 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           bar.scrollLeft += e.deltaY;
         }}
       >
+        {/* A chart alone in its group: grip and link chip lead this row, its actions end it. */}
+        <PanelHeadStart panelId={id} />
         {/* On a phone this row is the whole top of the app, so it carries the
             menu the rest of the workspace waits behind. */}
         <Show when={mobile()}>
           <button class="iconbtn burger" aria-label={tl('Menu')} onClick={() => setMobileMenu(true)}>
-            <Icon name="menu" size={17} />
+            <IconTile name="menu" tone="blue" size={14} />
           </button>
         </Show>
         {/* Desktop keeps the symbol pill and timeframe in the top bar; phones move both to the bottom bar. */}
@@ -2479,7 +2534,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         <Show when={!mobile()}>
           {symbolPill()}
           <button class="tb" data-tip="Compare or add ratio symbol" aria-label="Compare symbol" onClick={() => setOverlay({ kind: 'symbol', panelId: id, initial: '' })}>
-            <Icon name="plus" size={12} />
+            <IconTile name="plus" tone="cyan" size={11} compact />
           </button>
           <WatchlistToggle market={market()} />
         </Show>
@@ -2503,7 +2558,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         <Show when={mobile()}>
           <WatchlistToggle market={market()} />
           <button class="tb" data-tip="Compare or add ratio symbol" aria-label="Compare symbol" onClick={() => setOverlay({ kind: 'symbol', panelId: id, initial: '' })}>
-            <Icon name="plus" size={12} />
+            <IconTile name="plus" tone="cyan" size={11} compact />
           </button>
         </Show>
         <Show when={!mobile()}>
@@ -2540,7 +2595,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           onPointerDown={(e) => e.stopPropagation()}
           onClick={() => setTypeMenu((v) => (v === null ? typeButton.offsetLeft - bar.scrollLeft : null))}
         >
-          <Icon name={chartTypes().find((t) => t.value === chartType())?.icon ?? 'candles'} size={14} />
+          <IconTile name={chartTypes().find((t) => t.value === chartType())?.icon ?? 'candles'} size={12} compact />
           <span class="tb-word">{tl(chartTypes().find((t) => t.value === chartType())?.label ?? 'Candles')}</span>
           <Icon name="chevron" size={10} />
         </button>
@@ -2572,7 +2627,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           </button>
         </Show>
         <button class="tb" aria-label={tl('Add an indicator')} data-tip="Add an indicator" onClick={() => setOverlay({ kind: 'indicators', panelId: id })}>
-          <Icon name="indicators" size={13} />
+          <IconTile name="indicators" size={12} compact />
           <span class="tb-word">{tl('Indicators')}</span>
           <Show when={studyCount() > 0}>
             <span class="mx-ind-badge">{studyCount()}</span>
@@ -2586,11 +2641,11 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
             data-tip="Bar replay — pick a bar, hide what came after it, and play the market forward from there"
             onClick={() => (replayOpen() ? replayToRealTime(true) : pickReplayBar())}
           >
-            <Icon name="replay" size={13} />
+            <IconTile name="replay" size={11} compact />
             <span>{tl('Replay')}</span>
           </button>
           <button class="tb" classList={{ on: !!tester()?.open }} aria-label={tl('Strategy tester')} data-tip="Strategy tester — backtest a strategy on this chart’s bars, worked out in your browser" onClick={toggleTester}>
-            <Icon name="flask" size={13} />
+            <IconTile name="flask" size={12} compact />
             <span class="tb-word">{tl('Backtest')}</span>
           </button>
         </Show>
@@ -2600,8 +2655,11 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           aria-label={tl('Copy a picture of this chart')}
           onClick={(e) => capture(e.shiftKey)}
         >
-          <Icon name="camera" size={13} />
+          <IconTile name="camera" size={12} compact />
         </button>
+        <Show when={!props.training}>
+          <HeatmapQuick panel={props.panel} legendIds={() => studies().map((s) => s.id)} onToggleLayer={toggleLayer} />
+        </Show>
         <Show when={!props.training && !mobile() && derivs()}>
           {(m) => (
             <div class="mx-deriv-strip num">
@@ -2631,6 +2689,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         </Show>
         <span class="spacer" />
         <LiveBadge market={market()} live={status().live} relayed={status().relayed} latency={status().latency} historyRelayed={status().historyRelayed} price={price()} replay={replaying()} />
+        <PanelHeadEnd panelId={id} />
       </div>
 
       <Show when={footprintMenu()} keyed>
@@ -2647,7 +2706,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
             <For each={chartTypes()}>
               {(t) => (
                 <button role="menuitemradio" aria-checked={chartType() === t.value} classList={{ cur: chartType() === t.value }} onClick={() => setChartType(t.value)}>
-                  <Icon name={t.icon} size={14} />
+                  <IconTile name={t.icon} size={13} compact />
                   <span>{tl(t.label)}</span>
                   <Show when={chartType() === t.value}>
                     <Icon name="check" size={13} stroke={2.2} />
@@ -2924,6 +2983,9 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
             setMenu({ x: Math.max(0, Math.min(p.x, box.clientWidth - 220)), y: Math.max(0, Math.min(p.y, box.clientHeight - (profile ? 300 : fill === undefined ? 120 : 150) - (pin === undefined ? 0 : 30))), tpo: profile, fill, pin });
           }}
         >
+          <Show when={hasFavBar()}>
+            <FavBar />
+          </Show>
           {/* A hairline over the chart while the footprint is fetched or filled: how far, or that something is under way. */}
           <Show when={hand()?.error()} keyed>
             {(e) => <div class="fp-error" role="status">{e.text}</div>}
@@ -2932,9 +2994,12 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
             {(p) => <div class="fp-progress" classList={{ busy: p().share === 'busy' }} style={{ width: p().share === 'busy' ? undefined : `${Math.max(2, Math.round((p().share as number) * 100))}%` }} />}
           </Show>
           {/* The heatmap's history and the walls are one exchange's book, whatever market is charted. */}
+          <Show when={!props.training && activeHeatmapLayer()}>
+            {(layer) => <HeatmapRangeHud panel={props.panel} slotId={sid} rawId={layer().rawId} kind={layer().kind} />}
+          </Show>
           <Show when={status().bookSource}>
             {(source) => (
-              <div class="dim" style={{ position: 'absolute', left: '8px', bottom: '28px', 'font-size': '.625rem', 'pointer-events': 'none' }}>
+              <div class="dim" style={{ position: 'absolute', left: '8px', bottom: '24px', 'font-size': '.625rem', 'pointer-events': 'none' }}>
                 {status().heatmapSource && status().heatmapSource !== source()
                   ? `${tl('Walls')}: ${source()} · ${tl('Heatmap')}: ${tl(status().heatmapSource!)}`
                   : tlf('Walls · heatmap: {0}', source())}
@@ -3215,7 +3280,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                   setOverClock(null);
                 }}
               >
-                <Icon name="alarm" size={13} />
+                <Icon name="bell" size={13} />
               </button>
             )}
           </Show>
@@ -3653,14 +3718,14 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
               </Show>
               <div class="mx-tf-group mbar-draw">
                 <button class="mx-tf-btn draw-btn" aria-label={tl('Drawing tools')} onClick={() => setDrawSheet(true)}>
-                  <Icon name="tools" size={15} stroke={1.6} />
+                  <IconTile name="tools" tone="blue" size={12} compact />
                   <Icon name="chevron" size={10} />
                 </button>
                 <Show when={favsOnChart() && drawFavs().length > 0}>
                   <For each={drawFavs()}>
                     {(k) => (
                       <button class="mx-tf-btn draw-fav" classList={{ on: armedTool() === k }} aria-label={tl(toolName(k))} onClick={() => setArmedTool(armedTool() === k ? '' : k)}>
-                        <Icon name={TOOLS.find((t) => t.kind === k)!.icon} size={15} />
+                        <IconTile name={TOOLS.find((t) => t.kind === k)!.icon} tone={toneOfDrawKind(k)} size={12} compact />
                       </button>
                     )}
                   </For>
@@ -3723,9 +3788,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => setMobileView('layout')}
           >
-            <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M20 4l-6 6M14 5v5h5M4 20l6-6M5 14h5v5" />
-            </svg>
+            <Icon name="collapse" size={15} />
           </button>
         </Show>
       </div>

@@ -83,7 +83,7 @@ export function ChartMark(props: { x: number; y: number; paused: boolean }) {
       aria-hidden="true"
     >
       <span ref={fly} class="fly">
-        <img ref={perch} class="perch" src="/muara-logo.png" alt="" draggable={false} />
+        <img ref={perch} class="perch" src="/muara-logo.png?v=6" alt="" draggable={false} />
         <span ref={owl} class="owl" style={{ 'background-position': at(REST) }} />
       </span>
     </div>

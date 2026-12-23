@@ -22,6 +22,7 @@ import type { ValuesPanelState } from '../workspace/model';
 import { marketOf, patchPanel, setPanelTimeframe, timeframeOf } from '../workspace/store';
 import { MarketButton, SESSION_NAME, TimeframeSelect } from './common';
 import { tl, tlf } from '../lib/i18n';
+import { PanelHeadEnd, PanelHeadStart } from '../workspace/panel-chrome';
 
 /** Momentum is read on these, shortest first. */
 const FRAMES = ['15m', '1h', '4h', '1d', '1w'];
@@ -114,7 +115,9 @@ export function ValuesPanel(props: { panel: ValuesPanelState }) {
   return (
     <div class="panelcol">
       <div class="toolbar">
+        <PanelHeadStart panelId={props.panel.id} />
         <MarketButton panelId={id} market={market()} />
+        <PanelHeadEnd panelId={props.panel.id} />
       </div>
       <div class="scroll vx">
         <Show when={price() !== null} fallback={<div class="empty" classList={{ warn: !!dailyError() }}>{dailyError() ? `▲ ${dailyError()}` : tl('Loading…')}</div>}>

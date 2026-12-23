@@ -28,6 +28,7 @@ import { toast } from '../lib/toasts';
 import type { FlowPanelState } from '../workspace/model';
 import { patchPanel } from '../workspace/store';
 import { tl, tlf } from '../lib/i18n';
+import { PanelHeadEnd, PanelHeadStart } from '../workspace/panel-chrome';
 
 /** How often the flow is asked for again: the server weighs it this often too. */
 const POLL_MS = 5_000;
@@ -230,6 +231,7 @@ export function FlowPanel(props: { panel: FlowPanelState }) {
   return (
     <div class="panelcol flow">
       <div class="toolbar">
+        <PanelHeadStart panelId={props.panel.id} />
         <span class="caps" style={{ padding: '0 4px' }}>
           {tl('Flow')}
         </span>
@@ -336,6 +338,7 @@ export function FlowPanel(props: { panel: FlowPanelState }) {
         >
           <Icon name="settings" size={13} />
         </button>
+        <PanelHeadEnd panelId={props.panel.id} />
       </div>
 
       <Show when={recording()}>

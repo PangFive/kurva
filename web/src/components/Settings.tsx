@@ -4,7 +4,7 @@ import { api, errorText, type TelegramStatus } from '../lib/api';
 import { OWNER_PATTERN, ownerId, session, switchOwner } from '../lib/owner';
 import { ALL_EXCHANGES, ExchangeLogo, type ExchangeDef } from '../lib/exchanges';
 import { STATE_LABEL, statusBoard, type RouteState, type Status } from '../lib/exchange-status';
-import { Icon, type IconName } from '../lib/icons';
+import { Icon, IconTile, type IconName } from '../lib/icons';
 import { deviceZone, LOCAL_ZONE, offsetLabel, offsetMinutes, TIME_ZONE_KEY, timeZone } from '../lib/timezone';
 import { CANDLE_PARTS, CHART_THEME, FONT_BOLD, FONT_PX, TEXT_SCALE, UI_THEME } from '../lib/theme';
 import { THEMES, themeOf, withTheme, type ThemePreset } from '../lib/themes';
@@ -539,7 +539,7 @@ function BrowserFootprints() {
                   <span class="num dim">{Math.round(m.minutes / 60)} {tl('h')}</span>
                   <span class="num">{megabytes(m.bytes)}</span>
                   <button class="dim" data-tip={tlf('Delete {0}\'s footprint', symbolOf(m.market))} aria-label={tlf('Delete {0}\'s footprint', symbolOf(m.market))} onClick={() => remove(m.market)}>
-                    ✕
+                    <Icon name="close" size={12} />
                   </button>
                 </div>
               )}
@@ -1239,17 +1239,17 @@ function DataSection(props: { onClose(): void }) {
 }
 
 const CHART_SECTIONS: { id: string; label: string; icon: IconName; keywords: string }[] = [
-  { id: 'appearance', label: 'Appearance', icon: 'droplet', keywords: 'mode dark grey light beige color theme random up down live data language' },
-  { id: 'text', label: 'Text', icon: 'command', keywords: 'font size chart text interface bold color' },
-  { id: 'candles', label: 'Candles', icon: 'layers', keywords: 'body border wick color front indicators last price line' },
-  { id: 'canvas', label: 'Canvas', icon: 'layout', keywords: 'background solid gradient grid vertical horizontal watermark margins top bottom right' },
-  { id: 'axes', label: 'Axes', icon: 'settings', keywords: 'axis line border last price label high low countdown time zone' },
-  { id: 'crosshair', label: 'Crosshair', icon: 'search', keywords: 'line style dashed dotted solid color axis labels day of week' },
+  { id: 'appearance', label: 'Appearance', icon: 'palette', keywords: 'mode dark grey light beige color theme random up down live data language' },
+  { id: 'text', label: 'Text', icon: 'type', keywords: 'font size chart text interface bold color' },
+  { id: 'candles', label: 'Candles', icon: 'candles', keywords: 'body border wick color front indicators last price line' },
+  { id: 'canvas', label: 'Canvas', icon: 'grid', keywords: 'background solid gradient grid vertical horizontal watermark margins top bottom right' },
+  { id: 'axes', label: 'Axes', icon: 'axes', keywords: 'axis line border last price label high low countdown time zone' },
+  { id: 'crosshair', label: 'Crosshair', icon: 'crosshair', keywords: 'line style dashed dotted solid color axis labels day of week' },
   { id: 'legend', label: 'Legend', icon: 'list', keywords: 'symbol interval exchange ohlc change indicators pair tag values background' },
-  { id: 'sounds', label: 'Sounds', icon: 'indicators', keywords: 'sound audio alert liquidation tape order volume mute beep chime preview' },
-  { id: 'data', label: 'Data & cache', icon: 'command', keywords: 'sync resync rebuild memory cache heatmap storage footprints reset' },
+  { id: 'sounds', label: 'Sounds', icon: 'sound', keywords: 'sound audio alert liquidation tape order volume mute beep chime preview' },
+  { id: 'data', label: 'Data & cache', icon: 'database', keywords: 'sync resync rebuild memory cache heatmap storage footprints reset' },
   { id: 'account', label: 'Account', icon: 'user', keywords: 'account profile sync telegram trading layouts advanced' },
-  { id: 'admin', label: 'Admin', icon: 'disk', keywords: 'admin recorder record recording server password pairs pair retention keep prune order book trades bubbles' },
+  { id: 'admin', label: 'Admin', icon: 'shield', keywords: 'admin recorder record recording server password pairs pair retention keep prune order book trades bubbles' },
 ];
 const ACCOUNT_TABS: { id: string; label: string }[] = [
   { id: 'account', label: 'Account' },
@@ -1318,7 +1318,7 @@ export function Settings(props: { onClose(): void }) {
             <For each={visibleChartSections()}>
               {(s) => (
                 <button classList={{ on: section() === s.id || (s.id === 'account' && isAccountTab()) }} onClick={() => setSection(s.id)}>
-                  <Icon name={s.icon} size={14} />
+                  <IconTile name={s.icon} size={13} />
                   <span>{tl(s.label)}</span>
                 </button>
               )}
@@ -1339,7 +1339,7 @@ export function Settings(props: { onClose(): void }) {
               }}
             />
             <button class="isd-x" aria-label={tl('Close')} onClick={() => props.onClose()}>
-              ✕
+              <Icon name="close" size={14} />
             </button>
           </header>
           <Show when={isAccountTab()}>

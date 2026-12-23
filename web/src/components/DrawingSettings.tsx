@@ -6,6 +6,7 @@ import { StyleMenu } from './StyleMenu';
 import { createEffect, createSignal, For, type JSX, on, onCleanup, onMount, Show } from 'solid-js';
 import type { DrawingPoint } from '../engine/protocol';
 import type { Drawing } from '../lib/api';
+import { Icon } from '../lib/icons';
 import {
   isPosition,
   KIND_NAMES,
@@ -175,7 +176,7 @@ export function DrawingSettings(props: {
         <span class="title">{KIND_NAMES[kind] ?? kind}</span>
         <span class="spacer" />
         <button class="x isd-x" data-tip="Cancel (esc)" aria-label={tl('Close')} onClick={cancel}>
-          ✕
+          <Icon name="close" size={14} />
         </button>
       </header>
       <nav class="dtabs">

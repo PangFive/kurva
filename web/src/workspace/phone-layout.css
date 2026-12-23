@@ -1,0 +1,149 @@
+/* Phone layout view: enable gutter resizing and header drag inside .wsroot.mlayout-root.
+ * Loaded before styles.css (main.tsx imports App before styles.css), so every selector uses
+ * .wsroot.mlayout-root prefixes to out-specify the base phone rules in styles.css and panel-chrome.css. */
+
+/* Resizable gutters on phone layout view */
+.wsroot.mlayout-root .split > .gutter {
+  flex: 0 0 4px;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: auto;
+}
+
+.wsroot.mlayout-root .split > .gutter::before {
+  display: block;
+  content: '';
+  position: absolute;
+}
+
+.wsroot.mlayout-root .split.row > .gutter::before {
+  inset: 0 -12px;
+}
+
+.wsroot.mlayout-root .split.column > .gutter::before {
+  inset: -12px 0;
+}
+
+.wsroot.mlayout-root .split > .gutter::after {
+  display: block;
+  opacity: .35;
+}
+
+.wsroot.mlayout-root .split.row > .gutter::after {
+  width: 2px;
+  height: 28px;
+}
+
+.wsroot.mlayout-root .split.column > .gutter::after {
+  width: 28px;
+  height: 2px;
+}
+
+.wsroot.mlayout-root .split > .gutter:hover::after,
+.wsroot.mlayout-root .split > .gutter:focus-visible::after,
+.wsroot.mlayout-root .split > .gutter.active::after {
+  opacity: 1;
+  background: var(--primary);
+}
+
+/* Single-tab panel: its link chip and actions sit in the panel's own first row (panel-chrome.tsx);
+ * that row is the handle for moving the panel. */
+.wsroot.mlayout-root .ph-end .iconbtn {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+}
+
+/* Multi-tab header: slightly taller strip; its empty part moves the whole group */
+.wsroot.mlayout-root .tabs .tabstrip {
+  height: 30px;
+  flex: 0 0 30px;
+}
+
+/* Seamless tabs on the phone layout view: same shape, sized for a thumb.
+ * Only the open tab carries its link chip; the others are plain tap targets. */
+.wsroot.mlayout-root .tabs .tabstrip .tablist {
+  padding: 0 2px;
+}
+
+.wsroot.mlayout-root .tabs .tabstrip .tab {
+  --tab-pl: 12px;
+  min-width: 104px;
+  padding: 0 12px;
+  font-size: .6875rem;
+  border-radius: 8px 8px 0 0;
+}
+
+.wsroot.mlayout-root .tabs .tabstrip .tab.active {
+  min-width: 120px;
+}
+
+.wsroot.mlayout-root .tabs .tabstrip .tab:not(.active) .linkchip-btn {
+  display: none;
+}
+
+/* The ⋯ menu (add, split, close tab) stays on a phone; maximize and pop out do not. */
+.wsroot.mlayout-root .tabs .tabstrip .tabtools {
+  display: flex;
+  align-items: center;
+  padding: 0 2px;
+}
+
+.wsroot.mlayout-root .tabs .tabstrip .tabtools .ts-wide-only {
+  display: none;
+}
+
+.wsroot.mlayout-root .tabs .tabstrip .tabtools .iconbtn {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+}
+
+/* A phone group too narrow for two tabs: each tab shrinks to a short label (the open one
+ * scrolls fully into view), chips leave, the strip scrolls sideways. */
+@container (max-width: 240px) {
+  .wsroot.mlayout-root .tabs .tabstrip .tab,
+  .wsroot.mlayout-root .tabs .tabstrip .tab.active {
+    min-width: 48px;
+    padding: 0 8px;
+  }
+
+  .wsroot.mlayout-root .tabs .tabstrip .tab .linkchip-btn {
+    display: none;
+  }
+
+  .wsroot.mlayout-root .tabs .tabstrip .tabtools {
+    padding: 0 1px;
+  }
+}
+
+/* A chart's own toolbar is hidden in this view (styles.css), so a lone chart group gets this slim
+ * header instead (Layout.tsx): link chip, title, ⋯. It is the group's `.ph-row`, so pressing its
+ * empty part and moving drags the chart like any other header. */
+.wsroot.mlayout-root .mlayout-chart-head {
+  display: flex;
+  align-items: center;
+  flex: 0 0 28px;
+  height: 28px;
+  min-width: 0;
+  padding: 0 4px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  overflow: hidden;
+}
+.wsroot.mlayout-root .mlayout-chart-head .mch-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: .6875rem;
+  font-weight: 600;
+}
+.wsroot.mlayout-root .mlayout-chart-head .ph-end .iconbtn {
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+}

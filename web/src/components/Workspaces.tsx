@@ -4,7 +4,7 @@
  * templates dialog, the reader's own over the four built in, each with a
  * picture of what it opens.
  */
-import { createMemo, createSignal, For, Show, type JSX } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { useDismiss } from '../lib/dismiss';
 import { confirmDialog, promptDialog } from '../lib/dialog';
@@ -33,6 +33,7 @@ import {
   type Template,
 } from '../workspace/workspaces';
 import './workspaces.css';
+import '../workspace/tab-shape.css';
 
 const [dialog, setDialog] = createSignal<'manage' | 'save' | null>(null);
 
@@ -41,8 +42,45 @@ const failed = (e: unknown) => toast({ tone: 'warn', title: 'Workspace not opene
 /** The tabs, the arrows that scroll them, and `+`. */
 export function WorkspaceTabs() {
   const [menu, setMenu] = createSignal(false);
+  const [overflow, setOverflow] = createSignal(false);
+  const [fadeL, setFadeL] = createSignal(false);
+  const [fadeR, setFadeR] = createSignal(false);
   useDismiss(menu, () => setMenu(false));
   let strip!: HTMLElement;
+  const measure = () => {
+    setOverflow(strip.scrollWidth > strip.clientWidth + 1);
+    // A tab cut off at an end of the strip fades out instead of ending hard against ‹ ›.
+    setFadeL(strip.scrollLeft > 1);
+    setFadeR(strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1);
+  };
+  onMount(() => {
+    measure();
+    let frame = 0;
+    const schedule = () => {
+      if (frame === 0) frame = requestAnimationFrame(() => { frame = 0; measure(); });
+    };
+    const ro = new ResizeObserver(schedule);
+    ro.observe(strip);
+    strip.addEventListener('scroll', measure, { passive: true });
+    onCleanup(() => strip.removeEventListener('scroll', measure));
+    // Mouse wheel turns the strip sideways; a trackpad's own sideways swipe is left alone.
+    const wheel = (e: WheelEvent) => {
+      if (strip.scrollWidth <= strip.clientWidth + 1 || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      e.preventDefault();
+      strip.scrollLeft += e.deltaY;
+    };
+    strip.addEventListener('wheel', wheel, { passive: false });
+    onCleanup(() => {
+      if (frame !== 0) cancelAnimationFrame(frame);
+      ro.disconnect();
+      strip.removeEventListener('wheel', wheel);
+    });
+  });
+  createEffect(() => {
+    workspaceTabs();
+    queueMicrotask(measure);
+  });
+  createEffect(on(activeWorkspace, () => queueMicrotask(() => strip.querySelector('.mx-ws-tab.on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }))));
   const rename = async (id: string, name: string) => {
     const next = await promptDialog({ title: tl('Rename workspace'), initial: name, placeholder: tl('Workspace name'), maxLength: 40, confirmLabel: tl('Rename') });
     if (next?.trim()) renameWorkspace(id, next.trim());
@@ -59,13 +97,26 @@ export function WorkspaceTabs() {
   };
   return (
     <>
-      <button class="mx-ws-add" data-tip="Scroll workspaces left" aria-label="Scroll left" onClick={() => strip.scrollBy({ left: -160, behavior: 'smooth' })}>
-        ‹
-      </button>
-      <nav class="mx-ws-tabs" aria-label="Workspaces" ref={strip}>
+      <Show when={overflow()}>
+        <button class="mx-ws-add wst-scroll" data-tip="Scroll workspaces left" aria-label="Scroll left" onClick={() => strip.scrollBy({ left: -160, behavior: 'smooth' })}>
+          ‹
+        </button>
+      </Show>
+      <nav class="mx-ws-tabs" classList={{ 'fade-l': fadeL(), 'fade-r': fadeR() }} aria-label="Workspaces" ref={strip}>
         <For each={workspaceTabs()}>
           {(tab) => (
-            <div class="mx-ws-tab wst-tab" classList={{ on: tab.id === activeWorkspace() }}>
+            <div
+              class="mx-ws-tab wst-tab"
+              classList={{ on: tab.id === activeWorkspace() }}
+              onClick={(e) => {
+                // The padding around the name (and the hidden × of an idle tab on touch) belongs to the tab too.
+                if ((e.target as Element).closest('.wst-name, .wst-x')) return;
+                switchWorkspace(tab.id);
+              }}
+              onDblClick={(e) => {
+                if (!(e.target as Element).closest('.wst-name, .wst-x')) void rename(tab.id, tab.name);
+              }}
+            >
               <button
                 class="wst-name"
                 data-tip={tl('Double-click to rename')}
@@ -73,7 +124,8 @@ export function WorkspaceTabs() {
                 onDblClick={() => void rename(tab.id, tab.name)}
                 onAuxClick={(e) => e.button === 1 && workspaceTabs().length > 1 && void close(tab.id, tab.name)}
               >
-                {tab.name}
+                <Icon name="layout" size={14} />
+                <span class="wst-label">{tab.name}</span>
               </button>
               <Show when={workspaceTabs().length > 1}>
                 <button class="wst-x" aria-label={tlf('Close {0}', tab.name)} data-tip={tlf('Close {0}', tab.name)} onClick={() => void close(tab.id, tab.name)}>
@@ -84,12 +136,17 @@ export function WorkspaceTabs() {
           )}
         </For>
       </nav>
-      <button class="mx-ws-add" data-tip="Scroll workspaces right" aria-label="Scroll right" onClick={() => strip.scrollBy({ left: 160, behavior: 'smooth' })}>
-        ›
-      </button>
+      <Show when={overflow()}>
+        <button class="mx-ws-add wst-scroll" data-tip="Scroll workspaces right" aria-label="Scroll right" onClick={() => strip.scrollBy({ left: 160, behavior: 'smooth' })}>
+          ›
+        </button>
+      </Show>
+      <span class="wst-div" aria-hidden="true" />
       <span class="wst-at">
         <button class="mx-ws-add" classList={{ on: menu() }} data-tip={tl('New workspace')} aria-label={tl('New workspace')} onPointerDown={(e) => e.stopPropagation()} onClick={() => setMenu(!menu())}>
-          <Icon name="plus" size={13} />
+          <svg class="wst-plus" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" aria-hidden="true">
+            <path d="M7 2.5v9M2.5 7h9" />
+          </svg>
         </button>
         <Show when={menu()}>
           <WorkspaceMenu onClose={() => setMenu(false)} />

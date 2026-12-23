@@ -5,6 +5,7 @@
  */
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import { tl } from '../lib/i18n';
+import { Icon } from '../lib/icons';
 import { tradeOn } from '../trade/present';
 import './help.css';
 
@@ -201,7 +202,7 @@ export function Help(props: { onClose(): void }) {
           <span class="title">{tl('Keyboard & mouse')}</span>
           <input ref={input} class="q" placeholder={tl('Find a shortcut: undo, magnet, alert…')} value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
           <button class="x isd-x" aria-label={tl('Close')} onClick={() => props.onClose()}>
-            ✕
+            <Icon name="close" size={14} />
           </button>
         </header>
         <nav class="hk-sections" aria-label={tl('Sections')}>

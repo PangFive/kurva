@@ -16,6 +16,7 @@ import { batch, createSignal } from 'solid-js';
 import { unwrap } from 'solid-js/store';
 import { api, type ChartKind } from '../lib/api';
 import { dropPref, readJson, writePref } from '../lib/prefs';
+import { BOOK_HEAT_FIRST } from '../lib/legacy-ids';
 import { studyTitle } from '../lib/study-schema';
 import { toast } from '../lib/toasts';
 import { MAIN_WORKSPACE, setWorkspaceScope } from '../lib/workspace-scope';
@@ -283,7 +284,7 @@ function placedCharts(layout: Pick<Layout, 'root' | 'panels'>): ChartPanelState[
   });
 }
 
-const chartMarket = (layout: Pick<Layout, 'links'>, p: ChartPanelState): string => (p.link ? layout.links[p.link].market : p.market);
+const chartMarket = (layout: Pick<Layout, 'links'>, p: ChartPanelState): string => (p.link && layout.links[p.link] ? layout.links[p.link]!.market : p.market);
 const chartMarkets = (layout: Layout): string[] => [...new Set(placedCharts(layout).map((p) => chartMarket(layout, p)))];
 
 // ---------------------------------------------------------------- drawings
@@ -386,7 +387,7 @@ const BUILT_IN: readonly BuiltIn[] = [
     sidebar: 'scalping',
     look: { heat: ['book'], bubbles: true, profile: true, subs: ['line'] },
   },
-  { id: 'order_flow', name: 'Order flow', shows: ['Liquidity Heatmap', 'Footprint', 'Volume', 'CVD', 'Taker Buy/Sell Volume (USD)'], studies: 'bookheat,cvd,taker', footprint: true, volume: true, look: { heat: ['book'], volume: true, subs: ['line', 'hist'] } },
+  { id: 'order_flow', name: 'Order flow', shows: ['Liquidity Heatmap', 'Footprint', 'Volume', 'CVD', 'Taker Buy/Sell Volume (USD)'], studies: `${BOOK_HEAT_FIRST},cvd,taker`, footprint: true, volume: true, look: { heat: ['book'], volume: true, subs: ['line', 'hist'] } },
   { id: 'liquidation', name: 'Liquidation hunt', shows: ['Liquidation Heatmap', 'Pair Liquidations', 'Open Interest', 'Funding Rate'], studies: 'liqheat,liq,oi,funding', look: { heat: ['liq'], subs: ['hist', 'area', 'line'] } },
   { id: 'sentiment', name: 'Derivatives sentiment', shows: ['Open Interest', 'Funding Rate', 'Aggregated Long/Short Ratio', 'Fear & Greed'], studies: 'oi,funding,ls,fng', look: { subs: ['area', 'hist', 'line', 'line'] } },
   { id: 'spot_futures', name: 'Spot vs futures', shows: ['Volume', 'Aggregated Futures CVD', 'Aggregated Spot CVD', 'Aggregated Futures/Spot Volume Ratio', 'Coinbase Premium Index'], studies: 'futcvd,spotcvd,futspot,premium', volume: true, look: { volume: true, subs: ['line', 'line', 'hist'] } },

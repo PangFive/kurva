@@ -6,6 +6,7 @@
 import { createSignal, For, onCleanup, onMount } from 'solid-js';
 import type { AlertStyle } from '../lib/api';
 import { ColorField } from './ColorField';
+import { Icon } from '../lib/icons';
 import { tl } from '../lib/i18n';
 
 /** The line every alert has until given another: the theme's alert green, dashed, a pixel wide. */
@@ -55,7 +56,7 @@ export function AlertStyleSettings(props: { title: string; style: AlertStyle | u
         <span class="title">{tl('Alert line')}</span>
         <span class="spacer" />
         <button class="x isd-x" data-tip="Cancel (esc)" aria-label={tl('Close')} onClick={() => props.onCancel()}>
-          ✕
+          <Icon name="close" size={14} />
         </button>
       </header>
       <div class="dbody">

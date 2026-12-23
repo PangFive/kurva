@@ -58,7 +58,7 @@ export function site(): Plugin {
           // Each page its own address: the app at the root, the showcase at its file.
           const page = ctx.path === '/index.html' ? '/' : ctx.path;
           out = out
-            .replaceAll('content="/og.png"', `content="${url}/og.png"`)
+            .replace(/content="\/og\.png(\?v=\d+)?"/g, (_, q = '') => `content="${url}/og.png${q}"`)
             .replace('<meta property="og:type"', `<link rel="canonical" href="${url}${page}" />\n    <meta property="og:url" content="${url}${page}" />\n    <meta property="og:type"`);
         }
         return out;

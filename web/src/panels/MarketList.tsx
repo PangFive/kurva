@@ -499,9 +499,17 @@ export function MarketList(props: { keyword: string; current: string | null; inL
   let rowsEl!: HTMLDivElement;
   const [width, setWidth] = createSignal(320);
   onMount(() => {
-    const ro = new ResizeObserver(([e]) => setWidth(Math.round(e!.contentRect.width)));
+    let frame = 0;
+    let nextW = width();
+    const ro = new ResizeObserver(([e]) => {
+      nextW = Math.round(e!.contentRect.width);
+      if (frame === 0) frame = requestAnimationFrame(() => { frame = 0; setWidth(nextW); });
+    });
     ro.observe(root);
-    onCleanup(() => ro.disconnect());
+    onCleanup(() => {
+      if (frame !== 0) cancelAnimationFrame(frame);
+      ro.disconnect();
+    });
   });
 
   const [choice, setChoiceRaw] = createSignal<Choice>(readChoice());

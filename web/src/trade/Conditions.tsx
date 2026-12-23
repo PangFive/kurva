@@ -4,6 +4,7 @@
  * time; up to five, all at once or any.
  */
 import { createSignal, For, Index, Show, type Accessor } from 'solid-js';
+import { Icon } from '../lib/icons';
 import { TIMEFRAMES, type Condition, type Timeframe } from './protocol';
 
 type Kind = Condition['kind'];
@@ -105,8 +106,8 @@ export function ConditionsEditor(props: { state: ReturnType<typeof useConditions
               </select>
               <input class="om-input num" inputmode="decimal" placeholder={r().kind === 'volume' ? '$' : 'level'} value={r().value} onInput={(e) => set(at, { value: e.currentTarget.value })} />
             </Show>
-            <button class="tb" data-tip="Take this condition away" onClick={() => (s.rows().length > 1 ? s.setRows(s.rows().filter((_, j) => j !== at)) : s.setOn(false))}>
-              ✕
+            <button class="tb" aria-label="Remove condition" data-tip="Take this condition away" onClick={() => (s.rows().length > 1 ? s.setRows(s.rows().filter((_, j) => j !== at)) : s.setOn(false))}>
+              <Icon name="close" size={12} />
             </button>
           </div>
         )}

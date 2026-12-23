@@ -72,7 +72,9 @@ impl ChartEngine {
         let feed = text::TextLayer::new(feed_canvas)?;
         chart.set_char_width(text.char_width(chart.theme().font_px));
         let gl = if flat { gl::Surface::Flat(gl::Flat::new(gl_canvas)?) } else { gl::Surface::new(gl_canvas)? };
-        chart.set_smooth_lines(matches!(gl, gl::Surface::Gpu(_)));
+        let is_gpu = matches!(gl, gl::Surface::Gpu(_));
+        chart.set_smooth_lines(is_gpu);
+        chart.set_gpu_heatmaps(is_gpu);
         Ok(Self { chart, gl, text, feed, size: (0.0, 0.0, 1.0) })
     }
 
@@ -106,6 +108,7 @@ impl ChartEngine {
         let mut text = text::TextLayer::new(labels)?;
         let smooth = matches!(self.gl, gl::Surface::Gpu(_));
         self.chart.set_smooth_lines(false);
+        self.chart.set_gpu_heatmaps(false);
         // A picture carries the mark in it, as it stands still.
         self.chart.set_page_mark(!mark);
         self.chart.resize(width, height, dpr * scale);
@@ -116,6 +119,7 @@ impl ChartEngine {
         text.draw_layer(self.chart.render_feed(now as i64), false);
         // Back to the size and the renderer it is shown at.
         self.chart.set_smooth_lines(smooth);
+        self.chart.set_gpu_heatmaps(smooth);
         self.chart.set_page_mark(true);
         self.chart.resize(width, height, dpr);
         self.chart.touch();
@@ -882,6 +886,21 @@ impl ChartEngine {
             .map(|c| (c[0] as i64, c[1]))
             .collect();
         self.chart.set_book_heatmap_mids(mids);
+    }
+
+    /// Serialize the live book tape to bytes for IndexedDB persistence.
+    pub fn export_book_tape(&self) -> Vec<u8> {
+        self.chart.export_book_tape()
+    }
+
+    /// Hydrate the live book tape from persisted bytes; returns whether the tape changed.
+    pub fn import_book_tape(&mut self, bytes: &[u8]) -> bool {
+        self.chart.import_book_tape(bytes)
+    }
+
+    /// Monotonic counter bumped whenever the live book tape changes.
+    pub fn book_tape_generation(&self) -> f64 {
+        self.chart.book_tape_generation() as f64
     }
 
     pub fn set_gex(&mut self, raw: &str) {

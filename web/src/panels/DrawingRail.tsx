@@ -6,10 +6,10 @@
  * for all of them, as TradingView does: the tool armed there draws on whichever
  * chart is clicked next, and the rest act on the chart in use.
  */
-import { createSignal, For, Show } from 'solid-js';
+import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { useDismiss } from '../lib/dismiss';
 import { armedTool, cycleMagnet, layersOpen, magnet, setArmedTool, setLayersOpen, TOOL_KEYS, type ChartController, type MagnetMode } from '../app/ui';
-import { Icon, type IconName } from '../lib/icons';
+import { Icon, IconTile, type IconName, type Tone } from '../lib/icons';
 import { tl, tlf } from '../lib/i18n';
 import { readJson, readPref, writePref } from '../lib/prefs';
 
@@ -94,6 +94,27 @@ export const GROUPS: { name: string; kinds: string[] }[] = [
   { name: 'Forecasting and measure', kinds: ['long', 'short', 'forecast', 'barspattern', 'measure', 'pricerange', 'daterange'] },
 ];
 
+/** Custom palette colour for each drawing tool group. */
+export const GROUP_TONE: Record<string, Tone> = {
+  Lines: 'cyan',
+  Pitchforks: 'blue',
+  'Gann and Fibonacci': 'cyan',
+  Brushes: 'sunset',
+  Arrows: 'amber',
+  Shapes: 'orange',
+  'Text and notes': 'cream',
+  Volume: 'cyan',
+  'Forecasting and measure': 'amber',
+};
+
+export const toneOfDrawKind = (kind: string): Tone => {
+  if (kind === '') return 'blue';
+  if (kind === 'long') return 'cyan';
+  if (kind === 'short') return 'orange';
+  const g = GROUPS.find((x) => x.kinds.includes(kind));
+  return (g && GROUP_TONE[g.name]) || 'blue';
+};
+
 /** Each group's tool last picked, which its rail button shows and arms. */
 const savedShown = readJson('railShown');
 const [shown, setShown] = createSignal<Record<string, string>>(savedShown && typeof savedShown === 'object' ? (savedShown as Record<string, string>) : {});
@@ -146,7 +167,7 @@ export function DrawingRail(props: { target: () => ChartController | undefined }
   return (
     <div class="rail">
       <button classList={{ on: armedTool() === '' }} data-tip={toolTip(TOOLS[0]!)} onClick={() => setArmedTool('')}>
-        <Icon name="pointer" />
+        <IconTile name="pointer" tone="blue" size={16} />
       </button>
       <For each={GROUPS}>{(g) => <RailGroup rail={rail} group={g} offline={offline} />}</For>
       <hr />
@@ -156,7 +177,7 @@ export function DrawingRail(props: { target: () => ChartController | undefined }
         data-tip="Object tree — every drawing on this market: hide, clone, delete, group"
         onClick={() => setLayersOpen(layersOpen() === props.target()?.id ? null : (props.target()?.id ?? null))}
       >
-        <Icon name="layers" />
+        <IconTile name="layers" tone="blue" size={16} />
       </button>
       <button
         class="favs"
@@ -165,18 +186,18 @@ export function DrawingRail(props: { target: () => ChartController | undefined }
         data-tip={favsOnChart() ? 'Hide the favourites bar' : 'Show the favourites bar — star tools in the lists to put them in it'}
         onClick={() => showFavsOnChart(!favsOnChart())}
       >
-        <Icon name="star" fill={favsOnChart()} />
+        <IconTile name="star" tone="amber" size={16} fill={favsOnChart()} />
       </button>
       <hr />
       <button class="magnet" classList={{ on: magnet() !== 'off', strong: magnet() === 'strong' }} data-tip={MAGNET_TIP[magnet()]} onClick={cycleMagnet}>
-        <Icon name="magnet" />
+        <IconTile name="magnet" tone={magnet() === 'weak' ? 'amber' : 'orange'} size={16} />
       </button>
       <hr />
       <button disabled={!props.target()?.canUndo()} data-tip="Undo (Ctrl Z)" onClick={() => props.target()?.undo()}>
-        <Icon name="undo" />
+        <IconTile name="undo" tone="cream" size={15} />
       </button>
       <button disabled={!props.target()?.canRedo()} data-tip="Redo (Ctrl Y)" onClick={() => props.target()?.redo()}>
-        <Icon name="redo" />
+        <IconTile name="redo" tone="cream" size={15} />
       </button>
       <hr />
       <button
@@ -185,10 +206,10 @@ export function DrawingRail(props: { target: () => ChartController | undefined }
         data-tip={props.target()?.selected() == null ? 'Select a drawing on the chart first' : 'Delete the selected drawing (Delete)'}
         onClick={() => props.target()?.deleteSelected()}
       >
-        <Icon name="trash" />
+        <IconTile name="trash" tone="orange" size={15} />
       </button>
       <button class="del" disabled={count() === 0} data-tip={tlf('Remove all {0} drawings on this market, on every timeframe', count())} onClick={() => props.target()?.clearDrawings()}>
-        <Icon name="eraser" />
+        <IconTile name="eraser" tone="orange" size={15} />
       </button>
       <Show when={count() > 0}>
         <span class="count num">{count()}</span>
@@ -220,7 +241,7 @@ function RailGroup(props: { rail: object; group: { name: string; kinds: string[]
         data-tip={props.offline() ? tlf('{0} — unavailable: drawings are saved on the Muara server ({1})', toolName(kind()), props.offline()) : toolTip(tool())}
         onClick={() => setArmedTool(armedTool() === kind() ? '' : kind())}
       >
-        <Icon name={tool().icon} />
+        <IconTile name={tool().icon} tone={toneOfDrawKind(kind())} size={16} />
       </button>
       <Show when={props.group.kinds.length > 1}>
         <button
@@ -245,7 +266,7 @@ function RailGroup(props: { rail: object; group: { name: string; kinds: string[]
               {(k) => (
                 <div class="rrow">
                   <button classList={{ cur: armedTool() === k }} disabled={props.offline() !== null} onClick={() => pick(k)}>
-                    <Icon name={TOOLS.find((t) => t.kind === k)!.icon} />
+                    <IconTile name={TOOLS.find((t) => t.kind === k)!.icon} tone={toneOfDrawKind(k)} size={13} compact />
                     <span class="grow">{tl(toolName(k))}</span>
                     <Show when={toolKey(k)}>{(key) => <kbd>{key()}</kbd>}</Show>
                   </button>
@@ -266,39 +287,97 @@ function RailGroup(props: { rail: object; group: { name: string; kinds: string[]
   );
 }
 
-/** Where the favourites bar was left, from the window's top left. */
-const savedAt = readJson('favBarAt') as { x?: number; y?: number } | null;
-const legacyDefault = savedAt && savedAt.x === 420 && savedAt.y === 72;
+/** Where the favourites bar was left, from its chart's top left corner. */
+const savedAt = readJson('favBarIn') as { x?: number; y?: number } | null;
 const [barAt, setBarAt] = createSignal<{ x: number; y: number }>(
-  savedAt && typeof savedAt === 'object' && !legacyDefault && Number.isFinite(savedAt.x) && Number.isFinite(savedAt.y)
-    ? { x: savedAt.x!, y: savedAt.y! }
-    : { x: 64, y: 132 },
+  savedAt && typeof savedAt === 'object' && Number.isFinite(savedAt.x) && Number.isFinite(savedAt.y) ? { x: savedAt.x!, y: savedAt.y! } : { x: 12, y: 96 },
 );
 
-/** A wide screen's starred tools in a small bar over the chart, dragged by its
- *  grip wherever it is out of the way; a phone keeps them in its bottom bar. */
+/** The chart the favourites bar sits on while a workspace shows several: the one last clicked or focused (ChartPanel). */
+export const [favOwner, setFavOwner] = createSignal<string | null>(null);
+
+/** A wide screen's starred tools in a small bar over its chart, dragged by its
+ *  grip wherever it is out of the way, never past the chart's edges; it is part
+ *  of the chart's own panel, so it goes where the panel goes. A phone keeps them in its bottom bar. */
 export function FavBar() {
   let bar!: HTMLDivElement;
-  const clamp = (p: { x: number; y: number }) => ({ x: Math.min(Math.max(0, p.x), innerWidth - (bar?.offsetWidth ?? 120)), y: Math.min(Math.max(0, p.y), innerHeight - (bar?.offsetHeight ?? 34)) });
-  const grab = (e: PointerEvent) => {
-    e.preventDefault();
-    const from = { x: e.clientX - barAt().x, y: e.clientY - barAt().y };
-    const move = (m: PointerEvent) => setBarAt(clamp({ x: m.clientX - from.x, y: m.clientY - from.y }));
-    const up = () => {
-      removeEventListener('pointermove', move);
-      removeEventListener('pointerup', up);
-      writePref('favBarAt', JSON.stringify(barAt()));
+  const [room, setRoom] = createSignal({ w: 0, h: 0 });
+  onMount(() => {
+    const host = bar.parentElement!;
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const w = host.clientWidth;
+      const h = host.clientHeight;
+      setRoom((cur) => (cur.w === w && cur.h === h ? cur : { w, h }));
     };
-    addEventListener('pointermove', move);
-    addEventListener('pointerup', up);
+    const schedule = () => {
+      if (frame === 0) frame = requestAnimationFrame(measure);
+    };
+    measure();
+    const observer = new ResizeObserver(schedule);
+    observer.observe(host);
+    onCleanup(() => {
+      if (frame !== 0) cancelAnimationFrame(frame);
+      observer.disconnect();
+    });
+  });
+  const clamp = (p: { x: number; y: number }) => {
+    const w = bar?.offsetWidth ?? 120;
+    const h = bar?.offsetHeight ?? 34;
+    return { x: Math.max(0, Math.min(p.x, room().w - w)), y: Math.max(0, Math.min(p.y, room().h - h)) };
   };
+  const at = () => clamp(barAt());
+  // The grip holds the pointer (capture), so its own move/up/cancel handlers see the whole drag even though
+  // the bar stops those events from reaching the chart under it. Solid delegates pointer events at the
+  // document, so listeners on `window` would never fire while the pointer is over the bar.
+  let held: { grip: HTMLElement; pointerId: number; from: { x: number; y: number } } | null = null;
+  const release = () => {
+    const h = held;
+    held = null;
+    if (!h) return;
+    try {
+      if (h.grip.hasPointerCapture(h.pointerId)) h.grip.releasePointerCapture(h.pointerId);
+    } catch {
+      /* the pointer is already gone */
+    }
+  };
+  const grab = (e: PointerEvent & { currentTarget: HTMLElement }) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    release();
+    const grip = e.currentTarget;
+    grip.setPointerCapture(e.pointerId);
+    held = { grip, pointerId: e.pointerId, from: { x: e.clientX - at().x, y: e.clientY - at().y } };
+  };
+  const drag = (e: PointerEvent) => {
+    if (!held || e.pointerId !== held.pointerId) return;
+    setBarAt(clamp({ x: e.clientX - held.from.x, y: e.clientY - held.from.y }));
+  };
+  const drop = (e: PointerEvent) => {
+    if (!held || e.pointerId !== held.pointerId) return;
+    if (e.type === 'pointerup') drag(e);
+    release();
+    writePref('favBarIn', JSON.stringify(barAt()));
+  };
+  onCleanup(release);
+  const keep = (e: Event) => e.stopPropagation();
   return (
-    <div class="favbar" ref={bar} style={{ left: `${clamp(barAt()).x}px`, top: `${clamp(barAt()).y}px` }} onPointerDown={(e) => e.stopPropagation()}>
-      <span class="grip" aria-hidden="true" onPointerDown={grab} />
+    <div
+      class="favbar"
+      ref={bar}
+      style={{ left: `${at().x}px`, top: `${at().y}px` }}
+      onPointerDown={keep}
+      onPointerMove={keep}
+      onPointerUp={keep}
+      onDblClick={keep}
+      onContextMenu={keep}
+    >
+      <span class="grip" aria-hidden="true" onPointerDown={grab} onPointerMove={drag} onPointerUp={drop} onPointerCancel={drop} onLostPointerCapture={drop} />
       <For each={drawFavs()}>
         {(k) => (
           <button classList={{ on: armedTool() === k }} data-tip={toolTip(TOOLS.find((t) => t.kind === k)!)} onClick={() => setArmedTool(armedTool() === k ? '' : k)}>
-            <Icon name={TOOLS.find((t) => t.kind === k)!.icon} size={16} />
+            <IconTile name={TOOLS.find((t) => t.kind === k)!.icon} tone={toneOfDrawKind(k)} size={14} compact />
           </button>
         )}
       </For>

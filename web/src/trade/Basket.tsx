@@ -6,6 +6,7 @@
  */
 import { createEffect, createSignal, For, Index, onCleanup, Show } from 'solid-js';
 import { setDraft } from './chart-live';
+import { Icon } from '../lib/icons';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
 import { order, placeOf, trade } from './client';
@@ -167,8 +168,8 @@ export function Basket(props: { account: AccountRef; coin: string }) {
                 <For each={trading()}>{(a) => <option value={a.id}>{a.label}</option>}</For>
               </select>
             </Show>
-            <button class="tb" onClick={() => setLegs(legs().filter((_, j) => j !== i))} disabled={legs().length <= 1}>
-              ✕
+            <button class="tb" aria-label="Remove leg" onClick={() => setLegs(legs().filter((_, j) => j !== i))} disabled={legs().length <= 1}>
+              <Icon name="close" size={12} />
             </button>
           </div>
         )}

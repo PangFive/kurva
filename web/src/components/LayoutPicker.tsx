@@ -14,9 +14,9 @@ import { confirmDialog } from '../lib/dialog';
 /** The template's cells, drawn small. */
 function TemplateIcon(props: { template: Template }) {
   return (
-    <svg viewBox="0 0 26 18" width="26" height="18" aria-hidden="true">
+    <svg class="ic" viewBox="0 0 26 18" width="26" height="18" aria-hidden="true">
       <For each={cellRects(props.template.shape)}>
-        {([x, y, w, h]) => <rect x={1 + x * 24} y={1 + y * 16} width={w * 24} height={h * 16} rx="1" fill="none" stroke="currentColor" stroke-width="1.2" />}
+        {([x, y, w, h]) => <rect x={1 + x * 24} y={1 + y * 16} width={w * 24} height={h * 16} rx="2" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round" />}
       </For>
     </svg>
   );

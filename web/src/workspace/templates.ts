@@ -94,7 +94,7 @@ export function surplus(doc: WorkspaceDoc, template: Template): number {
 export function applyTemplate(doc: WorkspaceDoc, template: Template): number {
   const all = groups(doc.root);
   const charts = all.flatMap((g) => g.panels).filter((id) => isChart(doc.panels[id]));
-  const marketOf = (p: Panel): string => (p.link ? doc.links[p.link].market : p.market);
+  const marketOf = (p: Panel): string => (p.link && doc.links[p.link] ? doc.links[p.link]!.market : p.market);
 
   // The column at the right: what the layout had there already, when its last
   // column holds no chart, and every other group of side panels under it.

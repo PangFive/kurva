@@ -5,6 +5,7 @@
  */
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
 import { formatPrice } from '../lib/format';
+import { Icon } from '../lib/icons';
 import {
   activeGexSources,
   GEX_ASSETS,
@@ -18,6 +19,7 @@ import {
 } from '../lib/gex-settings';
 import type { GexPanelState } from '../workspace/model';
 import { marketOf, patchPanel, targetChart } from '../workspace/store';
+import { PanelHeadEnd, PanelHeadStart } from '../workspace/panel-chrome';
 
 interface GexLevelItem {
   kind: 'call' | 'put' | 'flip';
@@ -218,6 +220,7 @@ export function GexPanel(props: { panel: GexPanelState }) {
   return (
     <div class="panelcol mx-gex-panel">
       <div class="mx-gex-head">
+        <PanelHeadStart panelId={props.panel.id} />
         <div class="mx-gex-tabs">
           <button class="tb" classList={{ on: tab() === 'levels' }} onClick={() => setTab('levels')}>
             Key Levels
@@ -233,12 +236,13 @@ export function GexPanel(props: { panel: GexPanelState }) {
             data-tip="Refresh sekarang"
             aria-label="Refresh sekarang"
           >
-            {loading() ? '…' : '↻'}
+            <Icon name="reset" size={13} />
           </button>
           <button class="tb" classList={{ on: hasChartOverlay() }} onClick={toggleOverlay} data-tip="Gambar garis GEX di chart aktif">
             {hasChartOverlay() ? 'On chart' : 'Show on chart'}
           </button>
         </div>
+        <PanelHeadEnd panelId={props.panel.id} />
       </div>
 
       <Show

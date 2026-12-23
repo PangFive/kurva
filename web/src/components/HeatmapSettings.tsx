@@ -3,6 +3,7 @@ import { call } from '../engine/client';
 import type { BookSource } from '../engine/feeds';
 import type { HeatmapStats, StudyParam } from '../engine/protocol';
 import { bookHistoryLabel } from '../lib/book-depth-stream';
+import { Icon } from '../lib/icons';
 import { tl, tlf } from '../lib/i18n';
 
 const GRID_TICKS = [1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10_000] as const;
@@ -48,6 +49,8 @@ export function HeatmapSettings(props: {
   values: number[];
   onSet(index: number, value: number): void;
   onSetMany?(pairs: readonly [number, number][]): void;
+  /** Quick-panel layout: the very same controls and order, tighter, notes hidden. */
+  compact?: boolean;
 }) {
   const isBook = () => props.kind === 'bookheat';
   const val = (idx: number, def = 0) => props.values[idx] ?? props.params[idx]?.default ?? def;
@@ -58,6 +61,8 @@ export function HeatmapSettings(props: {
   };
 
   const screenIdx = () => (isBook() ? 10 : 9);
+  const gammaIdx = () => (isBook() ? 24 : 16);
+  const gammaVal = () => Math.max(0.25, Math.min(4.0, val(gammaIdx(), 1.0)));
   const screenOn = () => val(screenIdx(), 0) !== 0;
   const wantUnit = (): 'usd' | 'coin' => (!isBook() || Math.round(val(9, 0)) === 0 ? 'usd' : 'coin');
   const wantMode = (): 'single' | 'agg' => (Math.round(val(8, 0)) === 1 ? 'agg' : 'single');
@@ -84,8 +89,9 @@ export function HeatmapSettings(props: {
   createEffect(() => {
     const s = stats();
     const needsWait = isBook() ? (!s || s.max <= 0 || isLoading() || unitMismatch()) : (!s || s.max <= 0);
-    if (!needsWait) return;
-    const timer = window.setTimeout(() => setPollTick((n) => n + 1), 220);
+    // The quick panel stays open beside a moving chart: once settled it keeps following the data, slowly.
+    if (!needsWait && !props.compact) return;
+    const timer = window.setTimeout(() => setPollTick((n) => n + 1), needsWait ? 220 : 2500);
     onCleanup(() => window.clearTimeout(timer));
   });
 
@@ -149,9 +155,11 @@ export function HeatmapSettings(props: {
       if (edited === 'thr') low = Math.floor(high * 99) / 100;
       else high = amount(low + Math.max(0.01, max * 0.01));
     }
+    const shareLow = share(low, 0, 89.99);
+    const shareHigh = Math.max(hundredths(Math.min(100, shareLow + 0.01)), share(high, 1, 100));
     setMany([
-      [2, share(low, 0, 89.99)],
-      [ceilingIdx(), share(high, 1, 100)],
+      [2, shareLow],
+      [ceilingIdx(), shareHigh],
       [thrAmtIdx(), low],
       [ceilAmtIdx(), high],
     ]);
@@ -172,9 +180,10 @@ export function HeatmapSettings(props: {
     if (!commit && v <= thr) return;
     return lock(thr, v, 'ceil')?.ceil;
   };
+  const roundAmt = (v: number, max: number) => (max >= 1000 ? Math.round(v) : Math.round(v * 100) / 100);
   const preset = (thr: number, ceil: number) => {
     const max = liveMax();
-    if (max > 0) lock((max * thr) / 100, (max * ceil) / 100, 'ceil');
+    if (max > 0) lock(roundAmt((max * thr) / 100, max), roundAmt((max * ceil) / 100, max), 'ceil');
     else if (!locked()) setMany([[2, thr], [ceilingIdx(), ceil]]);
   };
   /** Another unit or set of venues: an amount taken from the old data means nothing there, so both go and the shares stay. */
@@ -226,38 +235,108 @@ export function HeatmapSettings(props: {
     return raw.map((n) => Math.max(8, Math.round((Math.log1p(n) / Math.log1p(top)) * 100)));
   };
 
-  const dragThumb = (which: 'thr' | 'ceil', e: PointerEvent) => {
-    const track = (e.currentTarget as HTMLElement).parentElement!;
+  const [dragging, setDragging] = createSignal<'thr' | 'ceil' | null>(null);
+  let trackEl: HTMLDivElement | undefined;
+  let endActiveDrag: (() => void) | undefined;
+  onCleanup(() => endActiveDrag?.());
+
+  const startDrag = (e: PointerEvent) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const track = trackEl;
+    if (!track) return;
+    endActiveDrag?.();
+    e.preventDefault();
+    e.stopPropagation();
+    const captureEl = e.currentTarget as HTMLElement;
+    try {
+      captureEl.setPointerCapture(e.pointerId);
+    } catch {
+      // synthetic pointer event
+    }
     const rect = track.getBoundingClientRect();
+    const posAt = (clientX: number) =>
+      Math.max(0, Math.min(100, ((clientX - rect.left) / Math.max(1, rect.width)) * 100));
+    const startPos = posAt(e.clientX);
+    const tp0 = thrPct();
+    const cp0 = ceilPct();
+    const dt = Math.abs(startPos - tp0);
+    const dc = Math.abs(startPos - cp0);
+    const touchSlop = e.pointerType === 'touch' ? 9 : 5;
+    const ambiguous = Math.abs(cp0 - tp0) <= touchSlop && dt <= touchSlop && dc <= touchSlop;
+    let which: 'thr' | 'ceil' = dt < dc ? 'thr' : dc < dt ? 'ceil' : startPos <= tp0 ? 'thr' : 'ceil';
+    let resolved = !ambiguous;
+    const max0 = liveMax();
+    let anchorThr = thrNow();
+    let anchorCeil = ceilNow();
+    let baseThr = Math.max(0, Math.min(89, Math.round(tp0)));
+    let baseCeil = Math.max(baseThr + 1, Math.min(100, Math.round(cp0)));
+    setDragging(which);
+
     const apply = (clientX: number) => {
-      const pct = Math.round(Math.max(0, Math.min(100, ((clientX - rect.left) / Math.max(1, rect.width)) * 100)));
-      const max = liveMax();
-      if (max <= 0) {
-        // No maximum to take an amount from: a locked handle stays, an unlocked one moves its share.
-        if (locked()) return;
-        if (which === 'thr') set(2, Math.min(pct, ceilShare() - 1, 90));
-        else set(ceilingIdx(), Math.max(pct, thrShare() + 1, 1));
-      } else if (which === 'thr') {
-        const ceil = ceilNow();
-        const under = ceil - Math.min(max, ceil) * 0.01;
-        lock(Math.max(0, Math.min((max * Math.min(pct, 90)) / 100, under)), ceil, 'thr');
+      const pos = posAt(clientX);
+      if (max0 > 0) {
+        const amt = roundAmt((max0 * pos) / 100, max0);
+        const stored = which === 'thr'
+          ? lock(amt, anchorCeil, 'thr')
+          : lock(anchorThr, amt, 'ceil');
+        if (stored) {
+          anchorThr = stored.thr;
+          anchorCeil = stored.ceil;
+        }
+        return;
+      }
+      if (locked()) return;
+      const pct = Math.round(pos);
+      if (which === 'thr') {
+        const nextThr = Math.max(0, Math.min(pct, baseCeil - 1, 89));
+        baseThr = nextThr;
+        set(2, nextThr);
       } else {
-        const thr = thrNow();
-        lock(thr, Math.max((max * pct) / 100, thr + max * 0.01), 'ceil');
+        const nextCeil = Math.max(baseThr + 1, Math.min(100, Math.max(pct, 1)));
+        baseCeil = nextCeil;
+        set(ceilingIdx(), nextCeil);
       }
     };
-    // A tap leaves a handle's amount alone: only a drag of a few pixels moves it.
-    let moved = false;
+
+    // Tapping away from both handles jumps the nearest handle; touching near a handle moves smoothly on drag.
+    const nearHandle = Math.min(dt, dc) <= touchSlop;
+    let moved = !nearHandle;
+    if (moved) apply(e.clientX);
+
     const onMove = (ev: PointerEvent) => {
-      moved ||= Math.abs(ev.clientX - e.clientX) >= 3;
+      if (ev.pointerId !== e.pointerId) return;
+      ev.preventDefault();
+      const dx = ev.clientX - e.clientX;
+      if (!resolved && Math.abs(dx) >= 2) {
+        which = dx > 0 ? 'ceil' : 'thr';
+        resolved = true;
+        setDragging(which);
+      }
+      if (!moved && Math.abs(dx) >= 2) moved = true;
       if (moved) apply(ev.clientX);
     };
-    const onUp = () => {
+    const detach = () => {
+      endActiveDrag = undefined;
+      setDragging(null);
+      try {
+        if (captureEl.hasPointerCapture(e.pointerId)) captureEl.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      captureEl.removeEventListener('lostpointercapture', cleanup);
     };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    const cleanup = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
+      detach();
+    };
+    endActiveDrag = detach;
+    window.addEventListener('pointermove', onMove, { passive: false });
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
+    captureEl.addEventListener('lostpointercapture', cleanup);
   };
 
   const heatmapOn = () => Math.round(val(7, 0)) !== 2;
@@ -305,7 +384,7 @@ export function HeatmapSettings(props: {
   };
 
   return (
-    <div class="hm-set">
+    <div class="hm-set" classList={{ 'hm-compact': props.compact }}>
       <Show when={isBook()}>
         <div class="hm-row">
           <span class="hm-lbl">{tl('Exchanges')}</span>
@@ -352,7 +431,7 @@ export function HeatmapSettings(props: {
               <i style={{ background: paletteInfo().dots[2] }} />
             </span>
             <span class="hm-pal-name">{paletteInfo().name}</span>
-            <span class="hm-pal-chev">{palOpen() ? '▴' : '▾'}</span>
+            <span class="hm-pal-chev"><Icon name={palOpen() ? 'up' : 'down'} size={13} /></span>
           </button>
           <Show when={palOpen()}>
             <div class="hm-pal-menu">
@@ -402,15 +481,17 @@ export function HeatmapSettings(props: {
       <div class="hm-sec">
         <div class="hm-sec-head">
           <span>{tl('Sensitivity')}</span>
-          <button type="button" class="hm-link" onClick={() => setMany([[2, 0], [ceilingIdx(), ceilDefault()], [thrAmtIdx(), 0], [ceilAmtIdx(), 0]])}>{tl('Reset')}</button>
+          <button type="button" class="hm-link" onClick={() => setMany([[2, 0], [ceilingIdx(), ceilDefault()], [thrAmtIdx(), 0], [ceilAmtIdx(), 0], [gammaIdx(), 1]])}>{tl('Reset')}</button>
         </div>
         <div class="hm-hist-wrap">
-          <div class="hm-hist-bars">
-            <For each={bins()}>{(h) => <span class="hm-hist-bar" style={{ height: `${h}%` }} />}</For>
-          </div>
-          <div class="hm-hist-track" style={{ background: paletteInfo().grad }}>
-            <div class="hm-thumb" style={{ left: `${thrPct()}%` }} onPointerDown={(e) => dragThumb('thr', e)} title="Threshold" />
-            <div class="hm-thumb" style={{ left: `${ceilPct()}%` }} onPointerDown={(e) => dragThumb('ceil', e)} title="Ceiling" />
+          <div class="hm-hist-slider" on:pointerdown={startDrag} role="group" aria-label={tl('Sensitivity')}>
+            <div class="hm-hist-bars">
+              <For each={bins()}>{(h) => <span class="hm-hist-bar" style={{ height: `${h}%` }} />}</For>
+            </div>
+            <div class="hm-hist-track" ref={trackEl} style={{ background: paletteInfo().grad }}>
+              <div class="hm-thumb" classList={{ dragging: dragging() === 'thr' }} style={{ left: `${thrPct()}%` }} title="Threshold" />
+              <div class="hm-thumb" classList={{ dragging: dragging() === 'ceil' }} style={{ left: `${ceilPct()}%` }} title="Ceiling" />
+            </div>
           </div>
           <div class="hm-hist-vals" ref={valsEl}>
             <span ref={thrLblEl} style={{ left: lblPos().thr }}>{thrText()}</span>
@@ -419,9 +500,9 @@ export function HeatmapSettings(props: {
           <div class="hm-hist-hint">{tl('Threshold · drag to adjust · Ceiling')}</div>
         </div>
         <div class="hm-seg three">
-          <button type="button" classList={{ active: thrAmt() === 0 && thrShare() === 0 && ceilShare() <= 22 }} onClick={() => preset(0, 20)}>{level('High sensitivity', 'High')}</button>
-          <button type="button" classList={{ active: thrShare() >= 2 && thrShare() <= 6 && ceilShare() >= 30 && ceilShare() <= 45 }} onClick={() => preset(4, 38)}>{level('Medium sensitivity', 'Medium')}</button>
-          <button type="button" classList={{ active: thrShare() >= 10 && ceilShare() >= 60 }} onClick={() => preset(12, 70)}>{level('Low sensitivity', 'Low')}</button>
+          <button type="button" classList={{ active: thrPct() <= 0.5 && ceilPct() <= 22 }} onClick={() => preset(0, 20)}>{level('High sensitivity', 'High')}</button>
+          <button type="button" classList={{ active: thrPct() >= 2 && thrPct() <= 6 && ceilPct() >= 30 && ceilPct() <= 45 }} onClick={() => preset(4, 38)}>{level('Medium sensitivity', 'Medium')}</button>
+          <button type="button" classList={{ active: thrPct() >= 10 && ceilPct() >= 60 }} onClick={() => preset(12, 70)}>{level('Low sensitivity', 'Low')}</button>
         </div>
       </div>
 
@@ -467,6 +548,19 @@ export function HeatmapSettings(props: {
           </div>
         </div>
 
+        <div class="hm-gamma-row">
+          <span class="hm-lbl">{tl('Gamma')}</span>
+          <input
+            type="range"
+            class="hm-gamma-slider"
+            min="0.25"
+            max="4"
+            step="0.05"
+            value={gammaVal()}
+            onInput={(e) => set(gammaIdx(), Number(e.currentTarget.value))}
+          />
+          <span class="hm-meta">{gammaVal().toFixed(2)}</span>
+        </div>
         <div class="hm-toggle-row">
           <div>
             <div class="hm-toggle-title">{tl('Screen range only')}</div>
@@ -542,7 +636,7 @@ export function HeatmapSettings(props: {
         </div>
         <Show when={isBook()}>
           <div class="hm-seg three">
-            <button type="button" disabled={!profileShown()} classList={{ active: profileShown() && val(21, 1) !== 0 }} onClick={() => set(21, val(21, 1) !== 0 ? 0 : 1)}>{tl('Depth curve')}</button>
+            <button type="button" disabled={!profileShown()} classList={{ active: profileShown() && val(21, 0) !== 0 }} onClick={() => set(21, val(21, 0) !== 0 ? 0 : 1)}>{tl('Depth curve')}</button>
             <button type="button" disabled={!heatmapOn()} classList={{ active: heatmapOn() && val(22, 1) !== 0 }} onClick={() => set(22, val(22, 1) !== 0 ? 0 : 1)}>{tl('Live tape')}</button>
             <button type="button" disabled={!heatmapOn()} classList={{ active: heatmapOn() && val(23, 0) !== 0 }} onClick={() => set(23, val(23, 0) !== 0 ? 0 : 1)}>{tl('Extend right')}</button>
           </div>

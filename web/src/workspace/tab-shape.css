@@ -1,0 +1,73 @@
+/* The shape of the open tab, for the workspace tabs in the top bar and the panel tabs.
+ *
+ * One unbroken 1px line: it runs along the bar's baseline, turns up through a concave
+ * quarter circle (the foot) into the tab's side, over a rounded top corner, along the top, and
+ * mirrors back out into the baseline. The tab is the colour of what lies under it and has no
+ * line at its bottom, so it runs into that area.
+ *
+ * Each strip sets three things on its open tab:
+ *   --foot      radius of the feet (and of the top corners)
+ *   --tab-fill  the colour under the tab (what the feet are filled with)
+ *   --tab-line  the line colour (the same token as the baseline)
+ * The tab must end flush with the bar's baseline (no bottom border of its own).
+ *
+ * A foot is a square of --foot at an outer bottom corner of the tab. Its circle is centred on the
+ * corner that faces away from the tab: inside the circle it is transparent (the bar shows),
+ * on the circle a 1px ring in the line colour, outside it the tab's fill. The ring and the fill
+ * edge are soft by a pixel so the curve is smooth at any device pixel ratio. The square reaches
+ * 1px into the tab so the ring ends exactly on the tab's own side line. */
+.topbar .mx-ws-tab.wst-tab.on::before,
+.topbar .mx-ws-tab.wst-tab.on::after,
+.wsroot .tabs > .tabstrip .tablist .tab.active::before,
+.wsroot .tabs > .tabstrip .tablist .tab.active::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  width: var(--foot);
+  height: var(--foot);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  pointer-events: none;
+}
+.topbar .mx-ws-tab.wst-tab.on::before,
+.wsroot .tabs > .tabstrip .tablist .tab.active::before {
+  right: 100%;
+  left: auto;
+  background:
+    radial-gradient(circle at 0 0, transparent calc(var(--foot) - 1.5px), var(--tab-line) calc(var(--foot) - .5px), transparent calc(var(--foot) + .5px)),
+    radial-gradient(circle at 0 0, transparent calc(var(--foot) - .5px), var(--tab-fill) calc(var(--foot) + .5px));
+}
+.topbar .mx-ws-tab.wst-tab.on::after,
+.wsroot .tabs > .tabstrip .tablist .tab.active::after {
+  left: 100%;
+  right: auto;
+  background:
+    radial-gradient(circle at 100% 0, transparent calc(var(--foot) - 1.5px), var(--tab-line) calc(var(--foot) - .5px), transparent calc(var(--foot) + .5px)),
+    radial-gradient(circle at 100% 0, transparent calc(var(--foot) - .5px), var(--tab-fill) calc(var(--foot) + .5px));
+}
+
+/* Panel tabs. The open tab is the colour of the row right under it: panels whose first row is a
+ * .toolbar (Liquidations, Tape, Values, Chart…) are painted var(--surface) by the panel-bar rule in
+ * styles.css; the rest sit on the plain background. Same condition as panel-chrome.css. */
+.wsroot .tabs > .tabstrip .tablist .tab.active {
+  --foot: 8px;
+  --tab-fill: var(--bg);
+  --tab-line: var(--lg-line);
+  border-radius: var(--foot) var(--foot) 0 0;
+}
+/* The side and top line sits over the bar, like the baseline, not over the tab's fill. Beats the
+ * `background` shorthand of the open tab in panel-chrome.css in both of its cases. */
+.wsroot :is(.tabs, .tabs:has(> .panelbody > .panelhost > * > .toolbar:first-child)) > .tabstrip .tablist .tab.active {
+  background-clip: padding-box;
+}
+.wsroot .tabs:has(> .panelbody > .panelhost > * > .toolbar:first-child) > .tabstrip .tablist .tab.active {
+  --tab-fill: var(--surface);
+}
+/* Room at both ends of the list for the feet of the first and last tab. */
+.wsroot .tabs > .tabstrip .tablist,
+.wsroot.mlayout-root .tabs > .tabstrip .tablist {
+  padding-left: 10px;
+  padding-right: 10px;
+  scroll-padding-inline: 10px;
+}

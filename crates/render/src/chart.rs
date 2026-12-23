@@ -26,7 +26,7 @@ use crate::ticks;
 const TIME_AXIS_HEIGHT: f32 = 22.0;
 /// The most live orders the Big traders study holds: a day and more of a busy market's, over its floor.
 const BIG_LIVE_KEEP: usize = 300_000;
-const MIN_AXIS_WIDTH: f32 = 56.0;
+const MIN_AXIS_WIDTH: f32 = 48.0;
 const MIN_PANE_HEIGHT: f32 = 40.0;
 const SEPARATOR_GRAB: f32 = 4.0;
 /// A finger takes the footprint table's top edge from further off.
@@ -2283,8 +2283,9 @@ impl Chart {
         let is_liq = spec.kind == StudyKind::LiqHeat;
         let (upper_at, upper) = if is_liq { (5, 70.0) } else { (6, 20.0) };
         let at = |i: usize, d: f64| spec.params.get(i).copied().unwrap_or(d);
-        // The threshold and ceiling amounts, last in each heatmap's list.
+        // The threshold and ceiling amounts, then gamma.
         let amount_at = if is_liq { 14 } else { 18 };
+        let gamma_at = if is_liq { 16 } else { 24 };
         crate::heatmap::Settings {
             palette: crate::heatmap::Palette::from_index(at(0, 0.0) as usize),
             opacity: (at(1, 85.0) / 100.0) as f32,
@@ -2300,9 +2301,10 @@ impl Chart {
             book_side: if is_liq { Default::default() } else { crate::book_sides::BookSide::from_param(at(20, 0.0)) },
             figures: !is_liq && at(15, 0.0) == 1.0,
             figures_usd: !is_liq && at(9, 0.0).round() == 0.0,
-            depth_curve: !is_liq && at(21, 1.0) == 1.0,
+            depth_curve: !is_liq && at(21, 0.0) == 1.0,
             live_tape: !is_liq && at(22, 1.0) == 1.0,
             extend_right: !is_liq && at(23, 0.0) == 1.0,
+            gamma: at(gamma_at, 1.0) as f32,
         }
     }
 
@@ -2807,6 +2809,33 @@ impl Chart {
         }
     }
 
+    /// Emit GPU `HeatmapCmd` quads instead of full-viewport CPU RGBA bitmaps.
+    pub fn set_gpu_heatmaps(&mut self, on: bool) {
+        if self.frame.gpu_heatmaps != on {
+            self.frame.gpu_heatmaps = on;
+            self.touch();
+        }
+    }
+
+    /// Export the live book tape as a compact binary blob for browser IndexedDB persistence.
+    pub fn export_book_tape(&self) -> Vec<u8> {
+        self.book_tape.export_bytes()
+    }
+
+    /// Hydrate the live book tape from a persisted binary blob, returning whether it changed.
+    pub fn import_book_tape(&mut self, bytes: &[u8]) -> bool {
+        let changed = self.book_tape.import_bytes(bytes);
+        if changed {
+            self.touch();
+        }
+        changed
+    }
+
+    /// Monotonic counter bumped whenever the live book tape changes.
+    pub fn book_tape_generation(&self) -> u64 {
+        self.book_tape.generation()
+    }
+
     pub fn set_log_scale(&mut self, log: bool) {
         if log != self.log_scale {
             self.log_scale = log;
@@ -3165,8 +3194,16 @@ impl Chart {
 
         let p = self.precision();
         let (hi, lo) = self.candles.iter().fold((f64::NEG_INFINITY, f64::INFINITY), |(h, l), c| (h.max(c.high), l.min(c.low)));
-        let widest = [format_price(hi, Some(p)), format_price(lo, Some(p)), "100.00".to_string()].iter().map(String::len).max().unwrap_or(6);
-        self.axis_width = (widest as f32 * self.char_width + 18.0).max(MIN_AXIS_WIDTH).min(self.width * 0.45);
+        let label_w = |s: &str| -> f32 {
+            s.chars()
+                .map(|ch| match ch {
+                    ',' | '.' | ':' | ' ' => self.char_width * 0.42,
+                    _ => self.char_width,
+                })
+                .sum()
+        };
+        let widest = [format_price(hi, Some(p)), format_price(lo, Some(p)), "100.00".to_string()].iter().map(|s| label_w(s)).fold(0.0f32, f32::max);
+        self.axis_width = (widest + 12.0).max(MIN_AXIS_WIDTH).min(self.width * 0.45);
         let plot_w = (self.width - self.axis_width).max(10.0);
         let avail = self.time_axis_top();
 
@@ -3503,20 +3540,16 @@ impl Chart {
         profiles.at_bar(bar).map(|k| (k, bar))
     }
 
-    /// The muara mark, bottom left of the price pane, drawn on the icon's own
-    /// sixteen-unit grid. Part of the frame itself, so every capture of a chart
-    /// carries it — the name is not written out; the door is what is known.
+    /// The muara M-wave mark, bottom left of the price pane, drawn on the icon's
+    /// sixteen-unit grid without any text or slogan.
     fn paint_watermark(&self, f: &mut Frame, plot: Rect) {
         let Some((x, y)) = mark_at(plot, self.table_top().unwrap_or(plot.bottom())).filter(|_| !self.page_mark) else { return };
         let u = MARK / 16.0;
-        let (at, line) = (|dx: f32, dy: f32| (x + dx * u, y + dy * u), (1.5 * u).max(1.0));
-        let accent = self.theme.ribbon_fast;
-        f.stroke_rect(x + 1.8 * u, y + 3.0 * u, 7.6 * u, 10.0 * u, line, accent.with_alpha(150));
-        let door = [(9.4, 3.0), (13.6, 1.2), (13.6, 14.8), (9.4, 13.0), (9.4, 3.0)];
-        f.polyline(&door.iter().map(|(dx, dy)| at(*dx, *dy)).collect::<Vec<_>>(), line, accent.with_alpha(175));
-        f.rect(x + 3.3 * u, y + 7.6 * u, 1.7 * u, 3.4 * u, accent.with_alpha(205));
-        // The middle candle is the falling one, as the icon draws it.
-        f.rect(x + 6.2 * u, y + 5.6 * u, 1.7 * u, 5.2 * u, self.theme.bear.with_alpha(205));
+        let (at, line) = (|dx: f32, dy: f32| (x + dx * u, y + dy * u), (1.7 * u).max(1.2));
+        let wave_l = [(1.2, 11.4), (3.6, 10.6), (5.5, 5.2), (8.0, 9.8)];
+        let wave_r = [(8.0, 9.8), (10.5, 5.2), (12.4, 10.6), (14.8, 11.4)];
+        f.polyline(&wave_l.iter().map(|(dx, dy)| at(*dx, *dy)).collect::<Vec<_>>(), line, Color::hex(0x0ea5e9).with_alpha(190));
+        f.polyline(&wave_r.iter().map(|(dx, dy)| at(*dx, *dy)).collect::<Vec<_>>(), line, Color::hex(0x2dd4bf).with_alpha(190));
     }
 
     fn request_history_if_near_start(&mut self) {
@@ -3527,13 +3560,15 @@ impl Chart {
         }
     }
 
-    fn line_color(&self, owner: &str, line: &muara_core::studies::StudyLine, study_index: usize, line_index: usize) -> Color {
+    /// A line's colour: the reader's, a script's, the study's own, else the indicator slot its place
+    /// in the study names. The study's place on the chart does not matter, so every lone line starts alike.
+    fn line_color(&self, owner: &str, line: &muara_core::studies::StudyLine, _study_index: usize, line_index: usize) -> Color {
         self.styles
             .of(owner, line.key)
             .color
             .or_else(|| line.rgba.map(Color::rgba))
             .or_else(|| line.color.and_then(Color::parse))
-            .unwrap_or(self.theme.study_palette[(study_index + line_index) % self.theme.study_palette.len()])
+            .unwrap_or(self.theme.study_palette[line_index % self.theme.study_palette.len()])
     }
 
     /// A script's colour for candle `i`, where one colours them.
@@ -6262,12 +6297,14 @@ mod tests {
         };
         assert_eq!(painted_now(&mut c, red), 0);
         let default = c.studies_meta()[0].lines[0].2;
-        assert!(painted_now(&mut c, default) > 0, "the palette's colour, until it is changed");
+        let before = painted_now(&mut c, default);
+        assert!(before > 0, "the palette's colour, until it is changed");
+        assert_eq!(c.studies_meta()[1].lines[0].2, default, "a lone line starts in the same colour wherever it sits");
 
         c.set_styles("ema:20/ema=#ff0000,,");
         let thin = painted_now(&mut c, red);
         assert!(thin > 0, "the reader's colour");
-        assert_eq!(painted_now(&mut c, default), 0, "and not the palette's");
+        assert!(painted_now(&mut c, default) < before, "and not the palette's: only the RSI, which the reader left alone, still draws in it");
         let meta = c.studies_meta();
         assert_eq!(meta[0].lines[0].2, red, "the legend reads the colour it draws in");
 
@@ -8440,13 +8477,15 @@ mod tests {
         let price = c.panes[0].plot;
         assert!(!frame.texts.iter().any(|t| t.text == "muara"), "the mark stands alone; the name is not written out");
 
-        // The mark is drawn in the accent, and nowhere else is down there.
-        let accent = c.theme.ribbon_fast;
+        // The M-wave mark is drawn in sky/teal, and nowhere else is down there.
+        let wave_l = Color::hex(0x0ea5e9).with_alpha(190);
+        let wave_r = Color::hex(0x2dd4bf).with_alpha(190);
+        let mark_color = |c: &[u8]| *c == [wave_l.r, wave_l.g, wave_l.b, wave_l.a] || *c == [wave_r.r, wave_r.g, wave_r.b, wave_r.a];
         let corner: Vec<(f32, f32)> = frame
             .positions
             .chunks(2)
             .zip(frame.colors.chunks(4))
-            .filter(|(_, c)| *c == [accent.r, accent.g, accent.b, 205])
+            .filter(|(_, c)| mark_color(c))
             .map(|(p, _)| (p[0], p[1]))
             .collect();
         assert!(!corner.is_empty(), "the mark is painted");
@@ -8454,9 +8493,10 @@ mod tests {
         assert_eq!(c.legend().mark, None, "the frame draws it: the page need not");
 
         // Drawn by the page instead, over a live chart: the frame leaves it out and says where it goes.
+        let accent = c.theme.ribbon_fast;
         c.set_page_mark(true);
         let frame = c.render(1_800_000_000_000).clone();
-        assert!(!frame.colors.chunks(4).any(|c| *c == [accent.r, accent.g, accent.b, 205]), "not painted twice");
+        assert!(!frame.colors.chunks(4).any(mark_color), "not painted twice");
         let (x, y, ink, _) = c.legend().mark.expect("the page is told where");
         assert_eq!((x, y, ink), (price.x + 12.0, price.bottom() - 46.0, accent));
 

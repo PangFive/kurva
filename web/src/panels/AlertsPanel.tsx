@@ -57,6 +57,7 @@ import { toast } from '../lib/toasts';
 import type { AlertSort, AlertsPanelState } from '../workspace/model';
 import { marketOf, patchPanel, targetChart } from '../workspace/store';
 import { tl, tlf } from '../lib/i18n';
+import { PanelHeadEnd, PanelHeadStart } from '../workspace/panel-chrome';
 
 const SORTS: { value: AlertSort; label: string }[] = [
   { value: 'newest', label: 'Newest first' },
@@ -502,9 +503,10 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
         </button>
       </Show>
       <div class="toolbar">
+        <PanelHeadStart panelId={props.panel.id} />
         <Show when={tab() === 'alerts'}>
           <button class="iconbtn" data-tip="Create an alert on the chart's market" onClick={newAlert}>
-            <Icon name="alarm" size={14} />
+            <Icon name="bell" size={14} />
           </button>
         </Show>
         <Show when={searching()} fallback={<span class="spacer" />}>
@@ -557,6 +559,7 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
             </div>
           </Show>
         </span>
+        <PanelHeadEnd panelId={props.panel.id} />
       </div>
 
       {/* The log's clean-up in sight rather than only under the menu. */}

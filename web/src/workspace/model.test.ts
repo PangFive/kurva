@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 /** Moving panels: onto a group, beside it, and among a strip's tabs. */
 import { assertEquals } from 'jsr:@std/assert@1';
-import { defaultWorkspace, movePanel, newPanel, panelTimeframe, tabsOf, validate, type ChartPanelState, type LayoutNode, type WorkspaceDoc } from './model.ts';
+import { defaultWorkspace, findNode, movePanel, newPanel, panelTimeframe, swapPanels, tabsOf, validate, type ChartPanelState, type LayoutNode, type SplitNode, type WorkspaceDoc } from './model.ts';
 
 const types = (doc: WorkspaceDoc, n: LayoutNode): string => (n.kind === 'tabs' ? `[${n.panels.map((p) => doc.panels[p]!.type).join(',')}]` : `${n.dir}(${n.children.map((c) => types(doc, c)).join(' ')})`);
 const idOf = (doc: WorkspaceDoc, type: string) => Object.values(doc.panels).find((p) => p.type === type)!.id;
@@ -71,4 +71,56 @@ Deno.test('a chart keeps how its studies draw, and nothing that cannot be a styl
   // From before a chart had any.
   delete (chart as Partial<ChartPanelState>).studyStyles;
   assertEquals((validate(JSON.parse(JSON.stringify(doc)))!.panels[chart.id] as ChartPanelState).studyStyles, {});
+});
+
+Deno.test('swapping two groups exchanges the dragged panel with the target active panel and keeps sizes', () => {
+  const doc = defaultWorkspace();
+  const root = doc.root as SplitNode;
+  const sizesBefore = [...root.sizes];
+  const chartId = idOf(doc, 'chart');
+  const watchId = idOf(doc, 'watchlist');
+  const chartGroup = tabsOf(doc.root, chartId)!;
+  const sideGroup = tabsOf(doc.root, watchId)!;
+  sideGroup.active = watchId;
+
+  swapPanels(doc, chartId, sideGroup.id);
+
+  assertEquals(chartGroup.panels, [watchId]);
+  assertEquals(chartGroup.active, watchId);
+  assertEquals(sideGroup.panels.map((p) => doc.panels[p]!.type), ['chart', 'dom', 'liquidations']);
+  assertEquals(sideGroup.active, chartId);
+  assertEquals(root.sizes, sizesBefore);
+});
+
+Deno.test('swapping with a multi-tab target swaps only its active tab and keeps other tabs in order', () => {
+  const doc = defaultWorkspace();
+  const chartId = idOf(doc, 'chart');
+  const domId = idOf(doc, 'dom');
+  const watchId = idOf(doc, 'watchlist');
+  const liqId = idOf(doc, 'liquidations');
+  const chartGroup = tabsOf(doc.root, chartId)!;
+  const sideGroup = tabsOf(doc.root, domId)!;
+  sideGroup.active = domId;
+
+  swapPanels(doc, chartId, sideGroup.id);
+
+  assertEquals(chartGroup.panels, [domId]);
+  assertEquals(chartGroup.active, domId);
+  assertEquals(sideGroup.panels, [watchId, chartId, liqId]);
+  assertEquals(sideGroup.active, chartId);
+});
+
+Deno.test('swapping within the same group or with unknown ids is a no-op', () => {
+  const doc = defaultWorkspace();
+  const before = JSON.stringify(doc);
+  const watchId = idOf(doc, 'watchlist');
+  const sideGroup = tabsOf(doc.root, watchId)!;
+  const split = findNode(doc.root, doc.root.id)!;
+
+  swapPanels(doc, watchId, sideGroup.id);
+  swapPanels(doc, 'missing-panel', sideGroup.id);
+  swapPanels(doc, watchId, 'missing-group');
+  swapPanels(doc, watchId, split.id);
+
+  assertEquals(JSON.stringify(doc), before);
 });

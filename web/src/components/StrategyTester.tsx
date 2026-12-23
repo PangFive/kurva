@@ -148,7 +148,7 @@ export function StrategyTester(props: TesterProps) {
           <Icon name={props.state.draw ? 'eye' : 'eyeOff'} size={13} />
         </button>
         <button class="iconbtn" classList={{ on: props.state.alerts }} aria-label={tl('Notify on the strategy\'s orders')} data-tip={props.state.alerts ? 'A notice whenever a bar closes with an order, while Muara is open · click to stop' : 'Tell me when a bar closes with an order, while Muara is open'} onClick={() => void toggleAlerts(props)}>
-          <Icon name="alarm" size={13} />
+          <Icon name="bell" size={13} />
         </button>
         <button class="tb bt-live" classList={{ on: liveOpen() }} data-tip="Trade this strategy on an account as its bars close" onClick={() => setLiveOpen(!liveOpen())}>
           Live

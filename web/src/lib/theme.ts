@@ -26,12 +26,12 @@ export const CHART_THEME: readonly { name: string; value: string }[] = [
   { name: 'tpoPoc', value: '#e5484d' },
   { name: 'drawing', value: '#6b9bff' },
   { name: 'drawingSelected', value: '#93b6ff' },
-  { name: 'study0', value: '#6b9bff' },
-  { name: 'study1', value: '#ff9800' },
-  { name: 'study2', value: '#b39ddb' },
-  { name: 'study3', value: '#22b07d' },
-  { name: 'study4', value: '#fdd835' },
-  { name: 'study5', value: '#e5484d' },
+  { name: 'study0', value: '#ff9800' },
+  { name: 'study1', value: '#29b6f6' },
+  { name: 'study2', value: '#b388ff' },
+  { name: 'study3', value: '#26a69a' },
+  { name: 'study4', value: '#f06292' },
+  { name: 'study5', value: '#ffeb3b' },
 ];
 
 /**

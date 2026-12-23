@@ -11,6 +11,7 @@ import { parseSessions, serializeSessions, themedTpoColor, TPO_DEFAULTS, tpoValu
 import { TPO_SPLITS, tpoFits, type ChartPanelState } from '../workspace/model';
 import { doc, patchPanel, timeframeOf } from '../workspace/store';
 import { IndicatorDialog } from './IndicatorDialog';
+import { Icon } from '../lib/icons';
 import { tl, tlf } from '../lib/i18n';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -61,7 +62,7 @@ export function TpoSettings(props: { panel: ChartPanelState; onClose(): void }) 
               />
               <ColorField value={s().color} onChange={(c) => change(i, { color: c.slice(0, 7) })} title={tlf('Session {0} colour', i + 1)} />
               <button class="dim" data-tip="Remove this session" aria-label={tlf('Remove session {0}', i + 1)} onClick={() => save(list().filter((_, j) => j !== i))}>
-                ✕
+                <Icon name="close" size={12} />
               </button>
             </div>
           )}

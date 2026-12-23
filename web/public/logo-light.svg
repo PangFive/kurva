@@ -1,1 +1,48 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1b2335"/><stop offset="1" stop-color="#0b0e15"/></linearGradient><linearGradient id="rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5b9cf6" stop-opacity=".95"/><stop offset=".5" stop-color="#2962ff" stop-opacity=".35"/><stop offset="1" stop-color="#00ff0a" stop-opacity=".6"/></linearGradient><linearGradient id="v" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8fb8ff"/><stop offset="1" stop-color="#2962ff"/></linearGradient><linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".16"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="url(#bg)"/><path d="M16 1h32a15 15 0 0 1 15 15v10H1V16A15 15 0 0 1 16 1z" fill="url(#gloss)"/><rect x="1" y="1" width="62" height="62" rx="15" fill="none" stroke="url(#rim)" stroke-width="2"/><path d="M17 13v39" stroke="#00ff0a" stroke-width="2.5" stroke-linecap="round"/><rect x="12.5" y="21" width="9" height="24" rx="2.5" fill="#00ff0a"/><path d="M47 11v37" stroke="#f23645" stroke-width="2.5" stroke-linecap="round"/><rect x="42.5" y="18" width="9" height="22" rx="2.5" fill="#f23645"/><path d="M21.5 23 32 38.5 42.5 21" fill="none" stroke="url(#v)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#001246"/>
+      <stop offset="0.45" stop-color="#00071e"/>
+      <stop offset="0.82" stop-color="#000a28"/>
+      <stop offset="1" stop-color="#002b8a"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="100%" r="55%">
+      <stop offset="0" stop-color="#0044d6" stop-opacity="0.85"/>
+      <stop offset="0.5" stop-color="#001d66" stop-opacity="0.3"/>
+      <stop offset="1" stop-color="#00071e" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="spark" cx="50%" cy="54%" r="16%">
+      <stop offset="0" stop-color="#fff9db" stop-opacity="1"/>
+      <stop offset="0.35" stop-color="#ffb32c" stop-opacity="0.85"/>
+      <stop offset="0.7" stop-color="#ff8c00" stop-opacity="0.25"/>
+      <stop offset="1" stop-color="#ff8c00" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="leftBack" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#0038c8"/>
+      <stop offset="0.5" stop-color="#007eff"/>
+      <stop offset="1" stop-color="#22d3ff"/>
+    </linearGradient>
+    <linearGradient id="leftFront" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#00208c"/>
+      <stop offset="0.55" stop-color="#005ce6"/>
+      <stop offset="1" stop-color="#00c8ff"/>
+    </linearGradient>
+    <linearGradient id="rightBack" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e8fff5"/>
+      <stop offset="0.45" stop-color="#22f5d8"/>
+      <stop offset="1" stop-color="#0077ee"/>
+    </linearGradient>
+    <linearGradient id="rightFront" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8cfbf0"/>
+      <stop offset="0.5" stop-color="#00c9ff"/>
+      <stop offset="1" stop-color="#004ad6"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#bg)"/>
+  <rect width="64" height="64" rx="14" fill="url(#glow)"/>
+  <path d="M6.5 41.5 C12.5 41 15 21.5 22 21.5 C27 21.5 29.5 31.5 32.5 34.5 C36 31.5 38.5 21.5 43.5 21.5 C50 21.5 52.5 41 57.5 41.5 C52.5 41.8 49.5 28 43.5 28 C38.5 28 35.5 34 32 36 C28.5 34 26 28 22 28 C16.5 28 13 41.8 6.5 41.5 Z" fill="url(#leftBack)" opacity="0.92"/>
+  <path d="M32 35.5 C36 31 38.5 21.5 43.5 21.5 C49.5 21.5 52 38.5 57.5 41.5 C52 41.2 48.5 27.5 43.5 27.5 C39 27.5 36.5 33 32 36.2 Z" fill="url(#rightBack)"/>
+  <path d="M6.5 41.5 C13 41.5 16.5 28 22 28 C27.5 28 32 37.5 41 41.2 C33.5 41 27.5 32.5 22 32.5 C17.5 32.5 15.5 41.5 11.5 41.5 Z" fill="url(#leftFront)"/>
+  <path d="M33.5 36.2 C37 33 39.5 29.5 43 29.5 C48.5 29.5 51.5 38.5 57.5 41.5 L51.5 41.5 C48.5 41.2 46.5 33.5 42.5 33.5 C39.5 33.5 36.5 35.5 33.5 36.2 Z" fill="url(#rightFront)"/>
+  <circle cx="32" cy="34.5" r="9.5" fill="url(#spark)"/>
+</svg>

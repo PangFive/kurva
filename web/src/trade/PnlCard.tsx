@@ -48,11 +48,8 @@ function draw(c: HTMLCanvasElement, p: Position, a: AccountRef, mark: number | n
   if (logo) ctx.drawImage(logo, 64, 56, 56, 56);
   const nameX = logo ? 134 : 64;
   ctx.font = `700 34px ${font}`;
-  ctx.fillStyle = css('--primary', '#2962ff');
-  ctx.fillText('My', nameX, 96);
-  const myW = ctx.measureText('My').width;
   ctx.fillStyle = text;
-  ctx.fillText('Terminal', nameX + myW, 96);
+  ctx.fillText('Muara', nameX, 96);
   ctx.fillStyle = muted;
   ctx.font = `400 20px ${font}`;
   ctx.textAlign = 'right';
@@ -110,7 +107,7 @@ export function PnlCard(props: { account: AccountRef; position: Position; mark: 
   onMount(() => {
     const img = new Image();
     img.onload = () => setLogo(img);
-    img.src = '/muara-logo.png';
+    img.src = '/muara-logo.png?v=6';
   });
   createEffect(() => draw(canvas, props.position, props.account, props.mark, money(), prices(), logo()));
   const blob = () => new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));

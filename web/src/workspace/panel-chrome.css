@@ -1,0 +1,348 @@
+/* Panel chrome overrides: tab reachability, symmetric headers, moving panels, gutter hit zones. */
+
+/* U11: browser-style, seamless tab strip.
+ * The active tab is a rounded-top tab in the panel's own background, bordered on top and
+ * both sides and open at the bottom, so it runs straight into the content below; the strip's
+ * line runs only under the other tabs. Inactive tabs are bare text with a thin divider
+ * between neighbours. No accent line, glow, gradient or pill.
+ * Tabs never shrink below a readable width: the list scrolls sideways instead. */
+.wsroot .tabstrip {
+  background: var(--surface-2);
+  box-shadow: inset 0 -1px 0 var(--lg-line);
+}
+.wsroot .tabstrip .tablist {
+  align-items: stretch;
+  gap: 0;
+  padding: 4px 4px 0 2px;
+  border-radius: 0;
+  overscroll-behavior-x: contain;
+}
+.wsroot .tabstrip .tab {
+  position: relative;
+  flex: 0 0 auto;
+  /* chip (18) + close (16) + gaps and padding leave the label at least ~48px */
+  min-width: 112px;
+  max-width: 200px;
+  gap: 6px;
+  --tab-pl: 10px;
+  padding: 0 6px 0 10px;
+  font-size: .75rem;
+  font-weight: 500;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  box-shadow: none;
+  cursor: pointer;
+}
+/* The open tab is the colour of the row right under it: panels whose first row is a .toolbar
+ * (Liquidations, Tape, Values, Chart…) are painted var(--surface) by the panel-bar rule in styles.css (the later `.toolbar` block); the rest sit on the plain background. */
+.wsroot .tabs:has(> .panelbody > .panelhost > * > .toolbar:first-child) > .tabstrip .tab.active { background: var(--surface); }
+.wsroot .tabstrip .tab:not(.active):hover { color: var(--text); background: transparent; }
+.wsroot .tabstrip .tab.drag-pressing { color: var(--text); background: color-mix(in oklab, var(--text) 8%, transparent); }
+.wsroot .tabstrip .tab.active {
+  z-index: 1;
+  color: var(--text);
+  background: var(--bg);
+  border-color: var(--lg-line);
+  box-shadow: none;
+}
+.wsroot .tabstrip .tab:not(.active) + .tab:not(.active)::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 50%;
+  width: 1px;
+  height: 14px;
+  margin-top: -7px;
+  background: var(--lg-line);
+  pointer-events: none;
+}
+.wsroot .tabstrip .tab .label { flex: 1 1 auto; min-width: 0; }
+.wsroot .tabstrip .tab .close { flex: none; }
+
+/* Touch: the whole tab body is the target. Only the open tab carries its link chip and
+ * close ×; on the others they would sit under a thumb and steal the tap. The tab fills the
+ * strip's full height so no band above it is dead. */
+@media (pointer: coarse), (any-pointer: coarse) {
+  .wsroot .tabstrip .tablist { padding-top: 0; }
+  .wsroot .tabstrip .tab { --tab-pl: 12px; min-width: 104px; padding: 0 8px 0 12px; }
+  .wsroot .tabstrip .tab.active { min-width: 128px; }
+  .wsroot .tabstrip .tab:not(.active) .linkchip-btn,
+  .wsroot .tabstrip .tab:not(.active) .close { display: none; }
+}
+
+/* A group too narrow for two whole tabs: tabs shrink to a label, chips and × leave, the strip
+ * scrolls. */
+@container (max-width: 240px) {
+  .wsroot .tabstrip .tab,
+  .wsroot .tabstrip .tab.active { min-width: 64px; padding: 0 8px; }
+  .wsroot .tabstrip .tab .linkchip-btn,
+  .wsroot .tabstrip .tab .close { display: none; }
+}
+
+@container (max-width: 420px) {
+  .wsroot .tabstrip .tabtools .ts-wide-only {
+    display: none;
+  }
+}
+
+/* U5: Symmetric corner buttons, insets, heights, and backgrounds. */
+.wsroot:not(.mlayout-root) .tabstrip {
+  padding: 0;
+  background: var(--surface-2);
+}
+
+.wsroot:not(.mlayout-root) .tabstrip .tabtools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px;
+}
+
+.wsroot:not(.mlayout-root) .tabstrip .tabtools .iconbtn {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+}
+
+@media (pointer: coarse), (any-pointer: coarse) {
+  .wsroot:not(.mlayout-root) .tabstrip {
+    padding: 0;
+  }
+  .wsroot:not(.mlayout-root) .tabstrip .tabtools {
+    padding: 0 6px;
+  }
+  .wsroot:not(.mlayout-root) .tabstrip .tabtools .iconbtn {
+    width: 30px;
+    height: 30px;
+    min-width: 30px;
+  }
+}
+
+/* U7: fine pointers get a ±8px gutter zone; tablets that report a fine primary pointer still get the touch gutter */
+/* Scoped under .wsroot because main.tsx imports App (→ Layout → panel-chrome.css) before styles.css. */
+.wsroot:not(.mlayout-root) .split.row > .gutter::before { inset: 0 -8px; }
+.wsroot:not(.mlayout-root) .split.column > .gutter::before { inset: -8px 0; }
+@media (any-pointer: coarse) {
+  .wsroot:not(.mlayout-root) .gutter { flex: 0 0 4px; }
+  .wsroot:not(.mlayout-root) .split.row > .gutter::before { inset: 0 -12px; }
+  .wsroot:not(.mlayout-root) .split.column > .gutter::before { inset: -12px 0; }
+  .wsroot:not(.mlayout-root) .gutter:not(:hover):not(:focus-visible):not(.active)::after { opacity: .35; }
+  .wsroot:not(.mlayout-root) .split.row > .gutter::after { width: 2px; height: 28px; }
+  .wsroot:not(.mlayout-root) .split.column > .gutter::after { width: 28px; height: 2px; }
+}
+
+/* U10: a single-tab panel has no row of its own. Its link chip sits at the start of
+ * the panel's first row, and maximize / pop out / ⋯ at the end. Sized to sit inside that row. */
+.wsroot .ph-start,
+.wsroot .ph-end {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+}
+/* The chip sits 8px in from the panel's edge (1px border + the row's 7px) and 6px before what follows
+ * it (the row's own gap counts, `--ph-gap`, measured by HeadStart). The tab's chip does the same:
+ * it pulls itself back to 7px from the tab's padding edge. */
+/* Tripled class: above every panel's own padding rule for its first row, whatever its file order.
+ * Right padding lives on `.ph-end` instead of the row itself so sticky clamping against the row's
+ * content box never leaves an uncovered strip. A 2px border-right in the row's own background
+ * (`--ph-bg`, set by panel-chrome.tsx) pulls the scrollport's clip edge 2px inside the panel so
+ * Chromium's fractional-DPR sticky compositor rounding can never expose a 1px sliver of scrolled
+ * content at the far right edge. */
+.wsroot .tabs .ph-row.ph-row.ph-row {
+  padding-left: 7px;
+  padding-right: 0;
+  border-right: 2px solid var(--ph-bg, transparent);
+}
+.wsroot .ph-start { margin-right: calc(6px - var(--ph-gap, 0px)); }
+.wsroot .tabstrip .tab > .linkchip-btn { margin-left: calc(7px - var(--tab-pl, 10px)); }
+/* The ⋯ slot sticks to the row's right edge while the rest of the row scrolls under it. It covers the
+ * row's full height (`align-self: stretch` plus negative margins absorbing any vertical row padding
+ * such as `.wl-top` or `.mx-gex-head`) and reaches the 2px right border seam cleanly. */
+.wsroot .ph-end {
+  margin-left: auto;
+  margin-right: 0;
+  margin-top: calc(-1 * var(--ph-pt, 0px));
+  margin-bottom: calc(-1 * var(--ph-pb, 0px));
+  padding-top: var(--ph-pt, 0px);
+  padding-bottom: var(--ph-pb, 0px);
+  padding-left: 4px;
+  padding-right: 6px;
+  align-self: stretch;
+  position: sticky;
+  right: -2px;
+  z-index: 1;
+  background: inherit;
+  box-shadow: 2px 0 0 0 var(--ph-bg, transparent);
+}
+/* A row with no background of its own sits on the panel body; the slot paints that. */
+.wsroot .ph-row[data-ph-bare] > .ph-end { background: var(--bg); }
+/* Content wider than the row fades out before the ⋯, so nothing shows half-cut against it.
+ * Overlaps the slot's left edge by 1px (solid #000 stop) so fractional DPR never opens a subpixel seam. */
+.wsroot .ph-row[data-ph-over] > .ph-end::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: calc(100% - 1px);
+  width: 15px;
+  background: inherit;
+  -webkit-mask-image: linear-gradient(to left, #000 1px, transparent);
+  mask-image: linear-gradient(to left, #000 1px, transparent);
+  pointer-events: none;
+}
+.wsroot .ph-link { display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.wsroot .ph-end .iconbtn {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+}
+.wsroot .ph-end .iconbtn.on { color: var(--primary); background: var(--surface-3); }
+@media (pointer: coarse), (any-pointer: coarse) {
+  .wsroot .ph-end .iconbtn { width: 28px; height: 28px; min-width: 28px; }
+}
+
+/* GEX's single-tab head: its actions take the free space, so the end slots sit flush at the right. */
+.wsroot .mx-gex-head .mx-gex-actions { margin-left: auto; }
+.wsroot .mx-gex-head .ph-end { margin-left: 0; }
+/* A single-tab group has no tab row above its body, so the body keeps its own rounded top corners. */
+.wsroot .tabs.single > .panelbody { border-radius: calc(var(--radius) - 1px); }
+
+/* Panels whose first row is a tab row of its own keep it whole: the slots flank it. */
+.wsroot .dom-head,
+.wsroot .fpp-top {
+  display: flex;
+  align-items: center;
+  flex: none;
+  min-width: 0;
+  padding: 0 4px;
+}
+.wsroot .dom-head { border-bottom: 1px solid var(--lg-line); background: var(--lg-surface); }
+.wsroot .fpp-top { border-bottom: 1px solid var(--border); }
+.wsroot .dom-head > .dom-tabs,
+.wsroot .fpp-top > .fpp-tabs {
+  flex: 1;
+  min-width: 0;
+  border-bottom: 0;
+}
+
+/* ------------------------------------------------------------------ moving a panel
+ * Press a panel's own header — a lone panel's first row (`.ph-row`, marked by panel-chrome.tsx), or
+ * the empty part of a tab strip — and drag. The real panel lifts into a card that follows the
+ * pointer (drag.ts); the slot it left stays as a dashed placeholder; the panel under the pointer
+ * gets a lighter border; releasing there swaps the two, and both glide to their new slots.
+ * There is no grip button. */
+.wsroot .ph-row,
+.wsroot .tabs:not(.single) > .tabstrip {
+  cursor: grab;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.wsroot .ph-row.drag-pressing,
+.wsroot .tabstrip.drag-pressing { filter: brightness(1.25); }
+
+/* The lifted card: the same element at the same size, above everything, with a shadow. */
+.wsroot .tabs.drag-card {
+  z-index: 60;
+  cursor: grabbing;
+  border-color: color-mix(in oklab, var(--text) 26%, transparent);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, .6), 0 4px 12px rgba(0, 0, 0, .4);
+  transition: box-shadow 140ms ease, border-color 140ms ease;
+}
+.wsroot .panelhost.drag-card {
+  z-index: 60;
+  cursor: grabbing;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--lg-panel-bg);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--text) 26%, transparent), 0 18px 44px rgba(0, 0, 0, .6), 0 4px 12px rgba(0, 0, 0, .4);
+}
+
+/* The slot the card left: an empty placeholder with a thin dashed outline. */
+.wsroot .cell.drag-slot::after,
+.wsroot .panelbody.drag-slot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border: 1px dashed color-mix(in oklab, var(--text) 26%, transparent);
+  border-radius: var(--radius);
+}
+.wsroot .cell.drag-slot::after { background: var(--bg); }
+.wsroot .panelbody.drag-slot::after { inset: 4px; }
+
+/* The panel the card is over. */
+.wsroot .tabs.drop-target {
+  border-color: color-mix(in oklab, var(--text) 44%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--text) 24%, transparent);
+}
+
+/* Docking beside a panel (a thin line on its edge), and a lone panel's header taking a tab. */
+.wsroot .dropedge,
+.wsroot .dropband {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.wsroot .dropedge {
+  border-radius: 2px;
+  background: var(--primary);
+  box-shadow: 0 0 8px color-mix(in oklab, var(--primary) 60%, transparent);
+}
+.wsroot .dropband {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed color-mix(in oklab, var(--primary) 70%, transparent);
+  border-radius: var(--radius-sm);
+}
+.wsroot .dropedge.on,
+.wsroot .dropband.on,
+.wsroot .drag-overlay .tabslot.on { opacity: 1; }
+.wsroot .dropband-label {
+  padding: 1px 8px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--surface) 90%, transparent);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: .6875rem;
+  font-weight: 600;
+}
+
+/* Panels gliding into their new slots after a swap (drag.ts plays the transform). They are the
+ * real panels, so each is made opaque and lifted while it travels over its neighbour's frame. */
+.wsroot .panelhost.flip-fly,
+.wsroot .tabs.flip-fly { z-index: 30; box-shadow: 0 10px 28px rgba(0, 0, 0, .5); }
+.wsroot .panelhost.flip-fly {
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--lg-panel-bg);
+  box-shadow: 0 0 0 1px var(--lg-line), 0 10px 28px rgba(0, 0, 0, .5);
+}
+.wsroot .panelhost.flip-fly.lead,
+.wsroot .tabs.flip-fly.lead { z-index: 31; }
+
+/* Whatever the pointer crosses mid-drag, the cursor stays a hand and nothing gets selected. */
+html.panel-dragging,
+html.panel-dragging * {
+  cursor: grabbing !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wsroot .tabs.drag-card,
+  .wsroot .dropedge,
+  .wsroot .dropband { transition: none; }
+}

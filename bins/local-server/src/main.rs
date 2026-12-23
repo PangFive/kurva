@@ -1365,18 +1365,37 @@ async fn feed_liq_heatmap(
 async fn feed_liquidity_heatmap(
     State(state): State<AppState>,
     who: Caller,
+    headers: HeaderMap,
     Query(q): Query<FeedObHeatQuery>,
 ) -> Response {
     let binary = q.format.as_deref() == Some("bin");
     let include_mids = q.mids.as_deref().is_some_and(|m| matches!(m, "1" | "true"));
+    if binary {
+        let accept = headers.get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok());
+        let (enc, body) = match as_feed_caller(&who, state.feeds.liquidity_heatmap_bin(q, include_mids, accept)).await {
+            Ok(v) => v,
+            Err(busy) => return busy.into_response(),
+        };
+        let mut resp = (
+            [
+                (header::CONTENT_TYPE, "application/octet-stream"),
+                (header::CACHE_CONTROL, "no-store"),
+                (header::VARY, "Accept-Encoding"),
+            ],
+            body.to_vec(),
+        )
+            .into_response();
+        if let Some(enc) = enc {
+            if let Ok(val) = HeaderValue::from_str(enc) {
+                resp.headers_mut().insert(header::CONTENT_ENCODING, val);
+            }
+        }
+        return resp;
+    }
     let v = match as_feed_caller(&who, state.feeds.liquidity_heatmap(q)).await {
         Ok(v) => v,
         Err(busy) => return busy.into_response(),
     };
-    if binary {
-        let body = crate::feeds::heatmap_bytes(&v, include_mids);
-        return ([(header::CONTENT_TYPE, "application/octet-stream"), (header::CACHE_CONTROL, "no-store")], body).into_response();
-    }
     Json(v).into_response()
 }
 

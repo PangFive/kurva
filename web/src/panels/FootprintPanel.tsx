@@ -19,6 +19,7 @@ import { formatDateTime } from '../lib/timezone';
 import { activate, tabsOf, type ChartPanelState, type FootprintPanelState } from '../workspace/model';
 import { doc, focusPanel, marketOf, patchPanel, timeframeOf, update } from '../workspace/store';
 import './footprint-panel.css';
+import { PanelHeadEnd, PanelHeadStart } from '../workspace/panel-chrome';
 
 /** How often the lists are read again: a live bar's signals can change as it trades. */
 const POLL_MS = 3_000;
@@ -171,17 +172,21 @@ export function FootprintPanel(props: { panel: FootprintPanelState }) {
 
   return (
     <div class="fpp">
-      <nav class="fpp-tabs" role="tablist">
-        <button role="tab" classList={{ on: tab() === 'bar' }} onClick={() => setTab('bar')}>
-          {tl('Bar details')}
-        </button>
-        <button role="tab" classList={{ on: tab() === 'signals' }} onClick={() => setTab('signals')}>
-          {tl('Signals')}
-        </button>
-        <button role="tab" classList={{ on: tab() === 'imbalances' }} onClick={() => setTab('imbalances')}>
-          {tl('Imbalances')}
-        </button>
-      </nav>
+      <div class="fpp-top">
+        <PanelHeadStart panelId={props.panel.id} />
+        <nav class="fpp-tabs" role="tablist">
+          <button role="tab" classList={{ on: tab() === 'bar' }} onClick={() => setTab('bar')}>
+            {tl('Bar details')}
+          </button>
+          <button role="tab" classList={{ on: tab() === 'signals' }} onClick={() => setTab('signals')}>
+            {tl('Signals')}
+          </button>
+          <button role="tab" classList={{ on: tab() === 'imbalances' }} onClick={() => setTab('imbalances')}>
+            {tl('Imbalances')}
+          </button>
+        </nav>
+        <PanelHeadEnd panelId={props.panel.id} />
+      </div>
       <Show when={sets().length > 0} fallback={<div class="fpp-empty">{tl('Turn the footprint on in a chart of this workspace, and its signals, imbalance zones and bars are listed here.')}</div>}>
         <Show when={tab() === 'signals'}>
           <div class="fpp-head">

@@ -21,21 +21,31 @@ export function useCanvas(host: HTMLElement, canvas: HTMLCanvasElement, draw: (c
   let height = 0;
   let dpr = 1;
   let forced = true;
+  let resized = true;
   let last = 0;
   const ctx = canvas.getContext('2d', { alpha: false });
   const observer = new ResizeObserver(() => {
-    width = host.clientWidth;
-    height = host.clientHeight;
-    dpr = devicePixelRatio || 1;
-    canvas.width = Math.max(1, Math.round(width * dpr));
-    canvas.height = Math.max(1, Math.round(height * dpr));
-    canvas.style.width = `${width}px`;
-    canvas.style.height = `${height}px`;
-    forced = true;
+    resized = true;
   });
   observer.observe(host);
   let frame = requestAnimationFrame(function loop(t) {
     frame = requestAnimationFrame(loop);
+    if (resized) {
+      resized = false;
+      const w = host.clientWidth;
+      const h = host.clientHeight;
+      const d = devicePixelRatio || 1;
+      if (w !== width || h !== height || d !== dpr) {
+        width = w;
+        height = h;
+        dpr = d;
+        canvas.width = Math.max(1, Math.round(width * dpr));
+        canvas.height = Math.max(1, Math.round(height * dpr));
+        canvas.style.width = `${width}px`;
+        canvas.style.height = `${height}px`;
+        forced = true;
+      }
+    }
     if (!ctx || width === 0 || height === 0) return;
     if (!forced && (t - last < every || !due())) return;
     last = t;

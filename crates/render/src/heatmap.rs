@@ -12,7 +12,7 @@ use crate::book_figures;
 use crate::book_sides::{self, BookSide};
 use crate::book_tape::{self, Tape};
 use crate::color::Color;
-use crate::paint::{Align, Baseline, Frame, ImageCmd, Rect};
+use crate::paint::{Align, Baseline, Frame, HeatmapCmd, ImageCmd, Rect};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
@@ -681,11 +681,13 @@ pub struct Settings {
     pub live_tape: bool,
     /// The newest column carried on to the plot's right edge.
     pub extend_right: bool,
+    /// Contrast power curve applied to normalized intensity (`t.powf(gamma)`), 1.0 = linear.
+    pub gamma: f32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { palette: Palette::Aurora, opacity: 0.85, threshold: 0.0, upper: 0.2, threshold_abs: 0.0, upper_abs: 0.0, profile: true, show: 0, lens: 0, key_levels: false, screen_range: false, book_side: BookSide::Both, figures: false, figures_usd: true, depth_curve: true, live_tape: true, extend_right: false }
+        Self { palette: Palette::Aurora, opacity: 0.85, threshold: 0.0, upper: 0.2, threshold_abs: 0.0, upper_abs: 0.0, profile: true, show: 0, lens: 0, key_levels: false, screen_range: false, book_side: BookSide::Both, figures: false, figures_usd: true, depth_curve: false, live_tape: true, extend_right: false, gamma: 1.0 }
     }
 }
 
@@ -737,6 +739,33 @@ const PROFILE_SHARE: f32 = 0.13;
 /// Shades a gradient is cut into: past the eight bits a colour has, more is not seen.
 const SHADES: usize = 1024;
 
+/// Cached GPU cell-space tile (`RG32F`) and LUT (`256 x 2` RGBA8) so pan within
+/// the overscan window and slider/palette/gamma drags avoid CPU rasterization
+/// and full-viewport texture uploads.
+#[derive(Debug, Default)]
+struct GpuCache {
+    /// Grid/filter identity of `cells` (independent of pan/zoom within tile and shading).
+    tile_key: u64,
+    /// `true` when `cells` is an overscan 1:1 grid tile `[tc0..tc1] x [tr0..tr1]`.
+    overscan: bool,
+    tc0: usize,
+    tc1: usize,
+    tr0: usize,
+    tr1: usize,
+    width: u32,
+    height: u32,
+    cells: Rc<Vec<f32>>,
+    data_key: u64,
+    /// Cached `visible_max` for `(c0, c_end, r0, r1, data_key)`.
+    vis_max_key: u64,
+    vis_max: [f32; 2],
+    /// Cached `256 x 2` RGBA8 LUT and its key.
+    lut_key: u64,
+    lut: Rc<Vec<u8>>,
+    /// Cached `figures` key when painted on the GPU path.
+    figures_key: u64,
+}
+
 /// A heatmap as last painted, kept while the data, the view and the settings
 /// stay as they were: a pointer moving over the chart redraws the frame, not
 /// the picture under it.
@@ -753,6 +782,8 @@ pub struct Raster {
     /// Each row's density for the edge profile: across the visible columns, or
     /// the newest column alone where the profile splits at the price.
     rows: Vec<f32>,
+    /// Which `(generation, n)` `rows` was filled for when `view.sides.is_some()` (newest-column profile).
+    rows_key: u64,
     /// The sizes written over the cells.
     figures: Vec<book_figures::Figure>,
     /// The strongest bid and ask cell, and the data and mids they were found in.
@@ -760,6 +791,7 @@ pub struct Raster {
     /// What the picture's bid and ask cells were scaled against, and the tape's picture beside it.
     bases: [f32; 2],
     tape: book_tape::Picture,
+    gpu: GpuCache,
 }
 
 /// The gradients and the scale a cell's colour comes from.
@@ -770,6 +802,7 @@ pub(crate) struct Shading {
     /// The bids' and the asks' floor, full-colour value and faint-noise cut.
     scales: [(f32, f32, f32); 2],
     lens: u8,
+    gamma: f32,
 }
 
 impl Shading {
@@ -800,7 +833,8 @@ impl Shading {
                 })
                 .collect()
         };
-        Self { bids: gradient(&bids_table), asks: if two_tone { gradient(&asks_table) } else { Vec::new() }, scales, lens: s.lens }
+        let gamma = if s.gamma.is_finite() { s.gamma.clamp(0.25, 4.0) } else { 1.0 };
+        Self { bids: gradient(&bids_table), asks: if two_tone { gradient(&asks_table) } else { Vec::new() }, scales, lens: s.lens, gamma }
     }
 
     /// The colour of a cell of value `v`, `over` where its row is at or over its
@@ -816,6 +850,7 @@ impl Shading {
             return None;
         }
         let t = ((v - floor) / (ceiling - floor)).clamp(0.0, 1.0);
+        let t = if t > 0.0 && (self.gamma - 1.0).abs() > 1e-4 { t.powf(self.gamma) } else { t };
         let shaded = match self.lens {
             1 => (t * 5.0).floor() / 5.0,
             3 | 4 if t < 0.55 => return None,
@@ -823,6 +858,28 @@ impl Shading {
         };
         let shade = (shaded * SHADES as f32).round() as usize;
         Some(if ask { self.asks[shade] } else { self.bids[shade] })
+    }
+
+    /// Build a `256 x 2` RGBA8 lookup table (row 0 = bids, row 1 = asks) for the GPU shader.
+    pub(crate) fn lut_rgba(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(256 * 2 * 4);
+        for row in 0..2 {
+            let grad = if row == 1 && !self.asks.is_empty() { &self.asks } else { &self.bids };
+            for i in 0..256 {
+                let idx = (i * SHADES + 127) / 255;
+                out.extend_from_slice(&grad[idx].to_le_bytes());
+            }
+        }
+        out
+    }
+
+    pub(crate) fn is_dual(&self) -> bool {
+        !self.asks.is_empty()
+    }
+
+    pub(crate) fn gpu_scale(&self, side: usize) -> [f32; 3] {
+        let (floor, ceiling, cut) = self.scales[side];
+        [floor, ceiling, if cut.is_finite() { cut } else { -1.0 }]
     }
 }
 
@@ -931,7 +988,7 @@ pub fn paint_with(f: &mut Frame, view: &View<'_>, grid: &Grid, s: Settings, rast
     let dual = s.palette.is_dual() && view.sides.is_some();
     (generation, n, grid.prices.len(), c0, c_end, r0, r1).hash(&mut hash);
     (view.bar_spacing.to_bits(), plot.x.to_bits(), plot.y.to_bits(), plot.w.to_bits(), plot.h.to_bits()).hash(&mut hash);
-    (s.palette as u8, s.opacity.to_bits(), s.threshold.to_bits(), s.upper.to_bits(), s.show, s.lens, s.screen_range, s.profile).hash(&mut hash);
+    (s.palette as u8, s.opacity.to_bits(), s.threshold.to_bits(), s.upper.to_bits(), s.gamma.to_bits(), s.show, s.lens, s.screen_range, s.profile).hash(&mut hash);
     (s.threshold_abs.to_bits(), s.upper_abs.to_bits()).hash(&mut hash);
     (s.book_side as u8, s.figures, s.figures_usd).hash(&mut hash);
     view.sides.is_some().hash(&mut hash);
@@ -964,138 +1021,165 @@ pub fn paint_with(f: &mut Frame, view: &View<'_>, grid: &Grid, s: Settings, rast
     let key = hash.finish();
     let shown = |span: Span| span.to as f32 >= plot.x && span.from as f32 <= plot.right();
 
-    if raster.key != key || raster.rows.len() != grid.prices.len() {
-        raster.key = key;
-        raster.rows.clear();
-        raster.rows.resize(grid.prices.len(), 0.0);
-        // The profile's rows: the newest column's whole book where it splits at
-        // the price, else every visible cell.
-        if view.sides.is_some() {
-            for &(_, r, v) in grid.column(n - 1) {
-                if let Some(sum) = raster.rows.get_mut(r as usize) {
-                    *sum += v;
+    if f.gpu_heatmaps {
+        paint_gpu(
+            f,
+            view,
+            grid,
+            &s,
+            raster,
+            generation,
+            c0,
+            c_end,
+            r0,
+            r1,
+            &x_spans,
+            &col_span,
+            &y_spans,
+            &row_span,
+            dual,
+            sided,
+            split,
+            &mids,
+            &all_mids,
+            mids_key,
+            cut,
+            key,
+        );
+    } else {
+        if raster.key != key || raster.rows.len() != grid.prices.len() {
+            raster.key = key;
+            raster.rows.clear();
+            raster.rows.resize(grid.prices.len(), 0.0);
+            // The profile's rows: the newest column's whole book where it splits at
+            // the price, else every visible cell.
+            if view.sides.is_some() {
+                for &(_, r, v) in grid.column(n - 1) {
+                    if let Some(sum) = raster.rows.get_mut(r as usize) {
+                        *sum += v;
+                    }
                 }
             }
-        }
-        // One walk over the visible cells: each row's density, the loudest value
-        // on screen, and per column of pixels the loudest cell of each row of
-        // pixels (the reference's depth test: no muddy overdraw where many fold
-        // into one). The floor is applied to the loudest after, which leaves
-        // what applying it to every cell first would: it keeps all above a line.
-        let tall = y_spans.len();
-        raster.loudest.clear();
-        raster.loudest.resize(x_spans.len() * tall, (0.0, 0, 0));
-        let mut visible_max = [0.0f32; 2];
-        for c in c0..c_end {
-            let span = col_span[c - c0];
-            if !shown(x_spans[span]) {
-                continue;
-            }
-            let slots = &mut raster.loudest[span * tall..(span + 1) * tall];
-            for &(_, r, v) in grid.column_rows(c, r0, r1) {
-                if view.sides.is_none() {
-                    raster.rows[r as usize] += v;
+            // One walk over the visible cells: each row's density, the loudest value
+            // on screen, and per column of pixels the loudest cell of each row of
+            // pixels (the reference's depth test: no muddy overdraw where many fold
+            // into one). The floor is applied to the loudest after, which leaves
+            // what applying it to every cell first would: it keeps all above a line.
+            let tall = y_spans.len();
+            raster.loudest.clear();
+            raster.loudest.resize(x_spans.len() * tall, (0.0, 0, 0));
+            let mut visible_max = [0.0f32; 2];
+            for c in c0..c_end {
+                let span = col_span[c - c0];
+                if !shown(x_spans[span]) {
+                    continue;
                 }
-                let mut side = 0;
-                if sided {
-                    let ask = book_sides::is_ask(grid.prices[r as usize] + grid.step / 2.0, mids[c - c0]);
-                    if !s.book_side.shows(ask) {
+                let slots = &mut raster.loudest[span * tall..(span + 1) * tall];
+                for &(_, r, v) in grid.column_rows(c, r0, r1) {
+                    if view.sides.is_none() {
+                        raster.rows[r as usize] += v;
+                    }
+                    let mut side = 0;
+                    if sided {
+                        let ask = book_sides::is_ask(grid.prices[r as usize] + grid.step / 2.0, mids[c - c0]);
+                        if !s.book_side.shows(ask) {
+                            continue;
+                        }
+                        side = usize::from(ask == Some(true));
+                    }
+                    visible_max[side] = visible_max[side].max(v);
+                    let slot = &mut slots[row_span[r as usize - r0]];
+                    if v > slot.0 {
+                        *slot = (v, r, c as u32);
+                    }
+                }
+            }
+            // What each side is scaled against: one strongest cell, or its own when split.
+            let bases = if split && !s.screen_range {
+                if raster.side_max.0 != mids_key {
+                    raster.side_max = (mids_key, book_sides::side_max(grid, &all_mids));
+                }
+                raster.side_max.1
+            } else if split {
+                visible_max
+            } else {
+                let seen = visible_max[0].max(visible_max[1]);
+                [if s.screen_range && seen > 0.0 { seen } else { grid.max }; 2]
+            };
+            raster.bases = bases;
+            let shading = Shading::new(&s, view.background, dual, bases);
+
+            // Each column's split between the two colours: its mid where the sides are
+            // told apart, else its close.
+            let closes: Vec<f64> = if dual && !sided { (c0..c_end).map(|c| view.close_at.and_then(|at| at(grid.times[c])).unwrap_or(f64::NAN)).collect() } else { Vec::new() };
+            let turns = if sided { &mids } else { &closes };
+            // The colour of the cell of value `v` at row `r`, column `c`; none where it is not drawn.
+            let word_of = |v: f32, r: u32, c: u32| -> Option<u32> {
+                let over = turns.get(c as usize - c0).is_some_and(|turn| grid.prices[r as usize] + grid.step / 2.0 >= *turn);
+                shading.word(v, over)
+            };
+
+            let (ox, oy) = (plot.x.floor() as i32, plot.y.floor() as i32);
+            let (width, height) = (plot.w.ceil().max(1.0) as u32, plot.h.ceil().max(1.0) as u32);
+            raster.width = width;
+            raster.height = height;
+            raster.any = false;
+            raster.figures.clear();
+            let pixels = Rc::make_mut(&mut raster.pixels);
+            pixels.clear();
+            if s.show != 2 {
+                pixels.resize(width as usize * height as usize, 0);
+                let w = width as usize;
+                // The columns as drawn: the last ends at the cut. Its cells still count
+                // in the profile and the scale above.
+                let mut drawn = x_spans.clone();
+                if let (Some(cut), Some(last)) = (cut, drawn.last_mut()) {
+                    last.to = last.to.min(cut).max(last.from);
+                }
+                for (span_index, span) in drawn.iter().enumerate() {
+                    if !shown(*span) {
                         continue;
                     }
-                    side = usize::from(ask == Some(true));
+                    let xa = (span.from - ox).clamp(0, width as i32) as usize;
+                    let xb = (span.to - ox).clamp(0, width as i32) as usize;
+                    if xa >= xb {
+                        continue;
+                    }
+                    for (row_index, &(v, r, c)) in raster.loudest[span_index * tall..(span_index + 1) * tall].iter().enumerate() {
+                        let Some(word) = word_of(v, r, c) else { continue };
+                        let y = y_spans[row_index];
+                        let high = if s.lens == 2 { ((y.to - y.from).max(2) as f32 * 0.85).round().max(1.0) as i32 } else { (y.to - y.from).max(1) };
+                        let ya = (y.from - oy).clamp(0, height as i32) as usize;
+                        let yb = (y.from + high - oy).clamp(0, height as i32) as usize;
+                        for line in ya..yb {
+                            pixels[line * w + xa..line * w + xb].fill(word);
+                        }
+                        raster.any = true;
+                    }
                 }
-                visible_max[side] = visible_max[side].max(v);
-                let slot = &mut slots[row_span[r as usize - r0]];
-                if v > slot.0 {
-                    *slot = (v, r, c as u32);
+                if s.figures && !x_spans.is_empty() {
+                    let mut first = vec![usize::MAX; x_spans.len()];
+                    for (i, &span) in col_span.iter().enumerate() {
+                        first[span] = first[span].min(c0 + i);
+                    }
+                    let column = (x_spans[x_spans.len() - 1].to - x_spans[0].from) as f32 / col_span.len() as f32;
+                    let loudest = &raster.loudest;
+                    raster.figures = book_figures::collect(plot, &drawn, &first, &y_spans, column, s.figures_usd, |span, row| {
+                        if drawn[span].to <= drawn[span].from {
+                            return None;
+                        }
+                        let (v, r, c) = loudest[span * tall + row];
+                        word_of(v, r, c).map(|word| (v, word))
+                    });
                 }
             }
         }
-        // What each side is scaled against: one strongest cell, or its own when split.
-        let bases = if split && !s.screen_range {
-            if raster.side_max.0 != mids_key {
-                raster.side_max = (mids_key, book_sides::side_max(grid, &all_mids));
-            }
-            raster.side_max.1
-        } else if split {
-            visible_max
-        } else {
-            let seen = visible_max[0].max(visible_max[1]);
-            [if s.screen_range && seen > 0.0 { seen } else { grid.max }; 2]
-        };
-        raster.bases = bases;
-        let shading = Shading::new(&s, view.background, dual, bases);
 
-        // Each column's split between the two colours: its mid where the sides are
-        // told apart, else its close.
-        let closes: Vec<f64> = if dual && !sided { (c0..c_end).map(|c| view.close_at.and_then(|at| at(grid.times[c])).unwrap_or(f64::NAN)).collect() } else { Vec::new() };
-        let turns = if sided { &mids } else { &closes };
-        // The colour of the cell of value `v` at row `r`, column `c`; none where it is not drawn.
-        let word_of = |v: f32, r: u32, c: u32| -> Option<u32> {
-            let over = turns.get(c as usize - c0).is_some_and(|turn| grid.prices[r as usize] + grid.step / 2.0 >= *turn);
-            shading.word(v, over)
-        };
-
-        let (ox, oy) = (plot.x.floor() as i32, plot.y.floor() as i32);
-        let (width, height) = (plot.w.ceil().max(1.0) as u32, plot.h.ceil().max(1.0) as u32);
-        raster.width = width;
-        raster.height = height;
-        raster.any = false;
-        raster.figures.clear();
-        let pixels = Rc::make_mut(&mut raster.pixels);
-        pixels.clear();
-        if s.show != 2 {
-            pixels.resize(width as usize * height as usize, 0);
-            let w = width as usize;
-            // The columns as drawn: the last ends at the cut. Its cells still count
-            // in the profile and the scale above.
-            let mut drawn = x_spans.clone();
-            if let (Some(cut), Some(last)) = (cut, drawn.last_mut()) {
-                last.to = last.to.min(cut).max(last.from);
-            }
-            for (span_index, span) in drawn.iter().enumerate() {
-                if !shown(*span) {
-                    continue;
-                }
-                let xa = (span.from - ox).clamp(0, width as i32) as usize;
-                let xb = (span.to - ox).clamp(0, width as i32) as usize;
-                if xa >= xb {
-                    continue;
-                }
-                for (row_index, &(v, r, c)) in raster.loudest[span_index * tall..(span_index + 1) * tall].iter().enumerate() {
-                    let Some(word) = word_of(v, r, c) else { continue };
-                    let y = y_spans[row_index];
-                    let high = if s.lens == 2 { ((y.to - y.from).max(2) as f32 * 0.85).round().max(1.0) as i32 } else { (y.to - y.from).max(1) };
-                    let ya = (y.from - oy).clamp(0, height as i32) as usize;
-                    let yb = (y.from + high - oy).clamp(0, height as i32) as usize;
-                    for line in ya..yb {
-                        pixels[line * w + xa..line * w + xb].fill(word);
-                    }
-                    raster.any = true;
-                }
-            }
-            if s.figures && !x_spans.is_empty() {
-                let mut first = vec![usize::MAX; x_spans.len()];
-                for (i, &span) in col_span.iter().enumerate() {
-                    first[span] = first[span].min(c0 + i);
-                }
-                let column = (x_spans[x_spans.len() - 1].to - x_spans[0].from) as f32 / col_span.len() as f32;
-                let loudest = &raster.loudest;
-                raster.figures = book_figures::collect(plot, &drawn, &first, &y_spans, column, s.figures_usd, |span, row| {
-                    if drawn[span].to <= drawn[span].from {
-                        return None;
-                    }
-                    let (v, r, c) = loudest[span * tall + row];
-                    word_of(v, r, c).map(|word| (v, word))
-                });
-            }
+        if raster.any && s.show != 2 {
+            let (ox, oy) = (plot.x.floor(), plot.y.floor());
+            f.image(ImageCmd { x: ox, y: oy, w: raster.width as f32, h: raster.height as f32, width: raster.width, height: raster.height, pixels: raster.pixels.clone(), key });
+            book_figures::paint(f, &raster.figures, plot);
         }
-    }
-
-    if raster.any && s.show != 2 {
-        let (ox, oy) = (plot.x.floor(), plot.y.floor());
-        f.image(ImageCmd { x: ox, y: oy, w: raster.width as f32, h: raster.height as f32, width: raster.width, height: raster.height, pixels: raster.pixels.clone(), key });
-        book_figures::paint(f, &raster.figures, plot);
     }
     if let Some((tape, newest)) = tape.filter(|_| s.show != 2) {
         let lent = book_tape::Lent { bases: raster.bases, generation, figures: raster.figures.len(), newest };
@@ -1116,6 +1200,484 @@ pub fn paint_with(f: &mut Frame, view: &View<'_>, grid: &Grid, s: Settings, rast
             }
         }
     }
+}
+
+/// GPU-shaded heatmap path: builds/reuses a cached `RG32F` cell-space or
+/// max-pooled texture and a `256 x 2` RGBA8 palette LUT, emitting `HeatmapCmd`
+/// so pan/zoom within overscan tiles and threshold/ceiling/gamma/palette drags
+/// execute entirely in WebGL2 with zero full-viewport CPU rasterization.
+#[allow(clippy::too_many_arguments)]
+fn paint_gpu(
+    f: &mut Frame,
+    view: &View<'_>,
+    grid: &Grid,
+    s: &Settings,
+    raster: &mut Raster,
+    generation: u64,
+    c0: usize,
+    c_end: usize,
+    r0: usize,
+    r1: usize,
+    x_spans: &[Span],
+    col_span: &[usize],
+    y_spans: &[Span],
+    row_span: &[usize],
+    dual: bool,
+    sided: bool,
+    split: bool,
+    mids: &[f64],
+    all_mids: &[f64],
+    mids_key: u64,
+    cut: Option<i32>,
+    key: u64,
+) {
+    let plot = view.plot;
+    let n = grid.times.len();
+    let rows = grid.prices.len();
+    let half = view.bar_spacing / 2.0;
+    let x_at = |c: usize| (view.x_of)(grid.times[c]);
+    let shown = |span: Span| span.to as f32 >= plot.x && span.from as f32 <= plot.right();
+    let want_sides = view.sides.is_some() || sided;
+    let turn_of = |c: usize| -> f64 {
+        if sided {
+            book_sides::reference(view.mid_at, view.close_at, grid.times[c])
+        } else if want_sides {
+            view.close_at.and_then(|at| at(grid.times[c])).unwrap_or(f64::NAN)
+        } else {
+            f64::NAN
+        }
+    };
+
+    // Update profile row sums: newest column for BookHeat (`sides.is_some()`), cached per `(generation, n)`.
+    if view.sides.is_some() {
+        let mut rh = std::collections::hash_map::DefaultHasher::new();
+        (generation, n, rows).hash(&mut rh);
+        let rkey = rh.finish();
+        if raster.rows_key != rkey || raster.rows.len() != rows {
+            raster.rows_key = rkey;
+            raster.rows.clear();
+            raster.rows.resize(rows, 0.0);
+            for &(_, r, v) in grid.column(n - 1) {
+                if let Some(sum) = raster.rows.get_mut(r as usize) {
+                    *sum += v;
+                }
+            }
+        }
+    } else if raster.key != key || raster.rows.len() != rows {
+        raster.rows.clear();
+        raster.rows.resize(rows, 0.0);
+        for c in c0..c_end {
+            let span = col_span[c - c0];
+            if !shown(x_spans[span]) {
+                continue;
+            }
+            for &(_, r, v) in grid.column_rows(c, r0, r1) {
+                raster.rows[r as usize] += v;
+            }
+        }
+    }
+
+    if s.show == 2 || c_end <= c0 || r1 <= r0 {
+        raster.key = key;
+        raster.figures.clear();
+        return;
+    }
+
+    let vis_key_of = |data_key: u64| -> u64 {
+        let mut vh = std::collections::hash_map::DefaultHasher::new();
+        (data_key, c0, c_end, r0, r1).hash(&mut vh);
+        vh.finish()
+    };
+
+    // Check if the visible window qualifies for the zero-upload overscan 1:1 cell tile:
+    // uniform column spacing >= 1 px, uniform contiguous price rows on a linear scale with row height >= 1 px, and <= 2048 texels.
+    let overscan_geom = (|| -> Option<(f32, f32, f32)> {
+        if c_end - c0 > 2048 || r1 - r0 > 2048 || !(grid.step > 0.0 && grid.step.is_finite()) {
+            return None;
+        }
+        let x_start = x_at(c0)? - half;
+        let col_w = if c0 + 1 < n {
+            x_at(c0 + 1).map_or(view.bar_spacing, |x| (x - half) - x_start)
+        } else {
+            view.bar_spacing
+        };
+        if !(col_w >= 1.0 && col_w.is_finite()) {
+            return None;
+        }
+        for c in c0..c_end {
+            let x = x_at(c)? - half;
+            if (x - (x_start + (c - c0) as f32 * col_w)).abs() > 0.75 {
+                return None;
+            }
+        }
+        let p0 = grid.prices[r0];
+        let tol = (grid.step * 1e-3).max(1e-9);
+        for r in (r0 + 1)..r1 {
+            if (grid.prices[r] - (p0 + (r - r0) as f64 * grid.step)).abs() > tol {
+                return None;
+            }
+        }
+        let y_bot = (view.y)(p0);
+        let y_top = (view.y)(grid.prices[r1 - 1] + grid.step);
+        let row_h = (y_bot - y_top) / (r1 - r0) as f32;
+        if !(row_h >= 1.0 && row_h.is_finite()) {
+            return None;
+        }
+        if r1 - r0 >= 3 {
+            let y_mid = (view.y)(0.5 * (p0 + grid.prices[r1 - 1] + grid.step));
+            if (y_mid - 0.5 * (y_bot + y_top)).abs() > 0.5 {
+                return None;
+            }
+        }
+        Some((x_start, col_w, row_h))
+    })();
+
+    let quad_x;
+    let quad_y;
+    let quad_w;
+    let quad_h;
+    let block_rows;
+    let mut visible_max = [0.0f32; 2];
+    let mut have_visible_max = false;
+
+    if let Some((x_start, col_w, row_h)) = overscan_geom {
+        let hash_tile = |tc0: usize, tc1: usize, tr0: usize, tr1: usize| -> u64 {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            ("gpu-overscan", generation, n, rows, want_sides, sided, s.book_side as u8, tc0, tc1, tr0, tr1).hash(&mut h);
+            if want_sides {
+                for c in tc0..tc1 {
+                    turn_of(c).to_bits().hash(&mut h);
+                }
+            }
+            h.finish()
+        };
+
+        let cached_ok = raster.gpu.overscan
+            && raster.gpu.tc0 <= c0
+            && raster.gpu.tc1 >= c_end
+            && raster.gpu.tr0 <= r0
+            && raster.gpu.tr1 >= r1
+            && {
+                let tc0 = raster.gpu.tc0;
+                let tc1 = raster.gpu.tc1;
+                let x_ok = x_at(tc0).is_some_and(|x| ((x - half) - (x_start - (c0 - tc0) as f32 * col_w)).abs() <= 0.75)
+                    && x_at(tc1 - 1).is_some_and(|x| ((x - half) - (x_start + (tc1 - 1 - c0) as f32 * col_w)).abs() <= 0.75);
+                x_ok && raster.gpu.tile_key == hash_tile(tc0, tc1, raster.gpu.tr0, raster.gpu.tr1)
+            };
+
+        if !cached_ok {
+            let pad_c = 64usize.min(2048usize.saturating_sub(c_end - c0) / 2);
+            let pad_r = 96usize.min(2048usize.saturating_sub(r1 - r0) / 2);
+            let mut tc0 = c0.saturating_sub(pad_c);
+            while tc0 < c0 {
+                if x_at(tc0).is_some_and(|x| ((x - half) - (x_start - (c0 - tc0) as f32 * col_w)).abs() <= 0.75) {
+                    break;
+                }
+                tc0 += 1;
+            }
+            let mut tc1 = (c_end + pad_c).min(n);
+            while tc1 > c_end {
+                if x_at(tc1 - 1).is_some_and(|x| ((x - half) - (x_start + (tc1 - 1 - c0) as f32 * col_w)).abs() <= 0.75) {
+                    break;
+                }
+                tc1 -= 1;
+            }
+            let p0 = grid.prices[r0];
+            let p_tol = (grid.step * 1e-3).max(1e-9);
+            let mut tr0 = r0;
+            let tr0_min = r0.saturating_sub(pad_r);
+            while tr0 > tr0_min {
+                let prev = tr0 - 1;
+                if (grid.prices[prev] - (p0 - (r0 - prev) as f64 * grid.step)).abs() <= p_tol {
+                    tr0 = prev;
+                } else {
+                    break;
+                }
+            }
+            let mut tr1 = r1;
+            let tr1_max = (r1 + pad_r).min(rows);
+            while tr1 < tr1_max {
+                if (grid.prices[tr1] - (p0 + (tr1 - r0) as f64 * grid.step)).abs() <= p_tol {
+                    tr1 += 1;
+                } else {
+                    break;
+                }
+            }
+            let tw = tc1 - tc0;
+            let th = tr1 - tr0;
+            let tkey = hash_tile(tc0, tc1, tr0, tr1);
+            let cells = Rc::make_mut(&mut raster.gpu.cells);
+            cells.clear();
+            cells.resize(tw * th * 2, 0.0);
+            for c in tc0..tc1 {
+                let tx = c - tc0;
+                let turn = turn_of(c);
+                for &(_, r, v) in grid.column_rows(c, tr0, tr1) {
+                    let r_idx = r as usize;
+                    let mid_p = grid.prices[r_idx] + grid.step / 2.0;
+                    let over = if sided {
+                        let ask = book_sides::is_ask(mid_p, turn);
+                        if !s.book_side.shows(ask) {
+                            continue;
+                        }
+                        ask == Some(true)
+                    } else {
+                        turn.is_finite() && mid_p >= turn
+                    };
+                    let ty = (tr1 - 1) - r_idx;
+                    let off = (ty * tw + tx) * 2;
+                    cells[off] = v;
+                    cells[off + 1] = if over { 1.0 } else { 0.0 };
+                }
+            }
+            raster.gpu.overscan = true;
+            raster.gpu.tc0 = tc0;
+            raster.gpu.tc1 = tc1;
+            raster.gpu.tr0 = tr0;
+            raster.gpu.tr1 = tr1;
+            raster.gpu.width = tw as u32;
+            raster.gpu.height = th as u32;
+            raster.gpu.tile_key = tkey;
+            raster.gpu.data_key = tkey;
+            raster.gpu.vis_max_key = 0;
+        }
+
+        let (tc0, tc1, tr0, tr1) = (raster.gpu.tc0, raster.gpu.tc1, raster.gpu.tr0, raster.gpu.tr1);
+        quad_x = x_start - (c0 - tc0) as f32 * col_w;
+        quad_w = (tc1 - tc0) as f32 * col_w;
+        quad_y = (view.y)(grid.prices[tr1 - 1] + grid.step);
+        quad_h = (view.y)(grid.prices[tr0]) - quad_y;
+        block_rows = if s.lens == 2 && row_h >= 3.5 { raster.gpu.height as f32 } else { 0.0 };
+    } else {
+        // Zoomed-out (max-pooled) or non-uniform/log-scale GPU path.
+        let mut ph = std::collections::hash_map::DefaultHasher::new();
+        ("gpu-pool", generation, n, rows, c0, c_end, r0, r1, want_sides, sided, s.book_side as u8, s.lens == 2).hash(&mut ph);
+        (plot.x.to_bits(), plot.y.to_bits(), plot.w.to_bits(), plot.h.to_bits()).hash(&mut ph);
+        for sp in x_spans {
+            (sp.from, sp.to).hash(&mut ph);
+        }
+        for sp in y_spans {
+            (sp.from, sp.to).hash(&mut ph);
+        }
+        if want_sides {
+            for c in c0..c_end {
+                turn_of(c).to_bits().hash(&mut ph);
+            }
+        }
+        let pool_key = ph.finish();
+        let (ox, oy) = (plot.x.floor() as i32, plot.y.floor() as i32);
+        let (width, height) = (plot.w.ceil().max(1.0) as u32, plot.h.ceil().max(1.0) as u32);
+        if raster.gpu.overscan || raster.gpu.tile_key != pool_key {
+            let tall = y_spans.len();
+            raster.loudest.clear();
+            raster.loudest.resize(x_spans.len() * tall, (0.0, 0, 0));
+            for c in c0..c_end {
+                let span = col_span[c - c0];
+                if !shown(x_spans[span]) {
+                    continue;
+                }
+                let slots = &mut raster.loudest[span * tall..(span + 1) * tall];
+                for &(_, r, v) in grid.column_rows(c, r0, r1) {
+                    let mut side = 0;
+                    if sided {
+                        let ask = book_sides::is_ask(grid.prices[r as usize] + grid.step / 2.0, mids[c - c0]);
+                        if !s.book_side.shows(ask) {
+                            continue;
+                        }
+                        side = usize::from(ask == Some(true));
+                    }
+                    visible_max[side] = visible_max[side].max(v);
+                    let slot = &mut slots[row_span[r as usize - r0]];
+                    if v > slot.0 {
+                        *slot = (v, r, c as u32);
+                    }
+                }
+            }
+            have_visible_max = true;
+            let closes: Vec<f64> = if want_sides && !sided { (c0..c_end).map(|c| view.close_at.and_then(|at| at(grid.times[c])).unwrap_or(f64::NAN)).collect() } else { Vec::new() };
+            let turns = if sided { mids } else { &closes };
+            let w = width as usize;
+            let cells = Rc::make_mut(&mut raster.gpu.cells);
+            cells.clear();
+            cells.resize(w * height as usize * 2, 0.0);
+            for (span_index, span) in x_spans.iter().enumerate() {
+                if !shown(*span) {
+                    continue;
+                }
+                let xa = (span.from - ox).clamp(0, width as i32) as usize;
+                let xb = (span.to - ox).clamp(0, width as i32) as usize;
+                if xa >= xb {
+                    continue;
+                }
+                for (row_index, &(v, r, c)) in raster.loudest[span_index * tall..(span_index + 1) * tall].iter().enumerate() {
+                    if v <= 0.0 {
+                        continue;
+                    }
+                    let over = turns.get(c as usize - c0).is_some_and(|turn| grid.prices[r as usize] + grid.step / 2.0 >= *turn);
+                    let side_f = if over { 1.0f32 } else { 0.0f32 };
+                    let y = y_spans[row_index];
+                    let high = if s.lens == 2 { ((y.to - y.from).max(2) as f32 * 0.85).round().max(1.0) as i32 } else { (y.to - y.from).max(1) };
+                    let ya = (y.from - oy).clamp(0, height as i32) as usize;
+                    let yb = (y.from + high - oy).clamp(0, height as i32) as usize;
+                    for line in ya..yb {
+                        let base = line * w;
+                        for px in xa..xb {
+                            let off = (base + px) * 2;
+                            cells[off] = v;
+                            cells[off + 1] = side_f;
+                        }
+                    }
+                }
+            }
+            raster.gpu.overscan = false;
+            raster.gpu.width = width;
+            raster.gpu.height = height;
+            raster.gpu.tile_key = pool_key;
+            raster.gpu.data_key = pool_key;
+            raster.gpu.vis_max_key = vis_key_of(pool_key);
+            raster.gpu.vis_max = visible_max;
+        }
+        quad_x = ox as f32;
+        quad_y = oy as f32;
+        quad_w = raster.gpu.width as f32;
+        quad_h = raster.gpu.height as f32;
+        block_rows = 0.0;
+    }
+
+    // Compute visible_max only when `screen_range` needs it and it wasn't just calculated.
+    if s.screen_range && !have_visible_max {
+        let vkey = vis_key_of(raster.gpu.data_key);
+        if raster.gpu.vis_max_key != vkey {
+            let mut vm = [0.0f32; 2];
+            for c in c0..c_end {
+                let span = col_span[c - c0];
+                if !shown(x_spans[span]) {
+                    continue;
+                }
+                for &(_, r, v) in grid.column_rows(c, r0, r1) {
+                    let mut side = 0;
+                    if sided {
+                        let ask = book_sides::is_ask(grid.prices[r as usize] + grid.step / 2.0, mids[c - c0]);
+                        if !s.book_side.shows(ask) {
+                            continue;
+                        }
+                        side = usize::from(ask == Some(true));
+                    }
+                    vm[side] = vm[side].max(v);
+                }
+            }
+            raster.gpu.vis_max_key = vkey;
+            raster.gpu.vis_max = vm;
+        }
+        visible_max = raster.gpu.vis_max;
+    }
+
+    let bases = if split && !s.screen_range {
+        if raster.side_max.0 != mids_key {
+            raster.side_max = (mids_key, book_sides::side_max(grid, all_mids));
+        }
+        raster.side_max.1
+    } else if split {
+        visible_max
+    } else {
+        let seen = visible_max[0].max(visible_max[1]);
+        [if s.screen_range && seen > 0.0 { seen } else { grid.max }; 2]
+    };
+    raster.bases = bases;
+
+    let shading = Shading::new(s, view.background, dual, bases);
+    let mut lh = std::collections::hash_map::DefaultHasher::new();
+    (s.palette as u8, s.opacity.to_bits(), s.book_side as u8, dual, view.background.r, view.background.g, view.background.b).hash(&mut lh);
+    let lut_key = lh.finish();
+    if raster.gpu.lut_key != lut_key || raster.gpu.lut.len() < 256 * 2 * 4 {
+        raster.gpu.lut_key = lut_key;
+        raster.gpu.lut = Rc::new(shading.lut_rgba());
+    }
+
+    let gamma = if s.gamma.is_finite() { s.gamma.clamp(0.25, 4.0) } else { 1.0 };
+    let mut clip_right = cut.map_or(1e30f32, |c| c as f32);
+    if raster.gpu.overscan && raster.gpu.tc1 == n {
+        if let Some(last_x) = x_at(n - 1) {
+            let last_right = (last_x - half + view.bar_spacing).round();
+            clip_right = clip_right.min(last_right);
+        }
+    }
+    if quad_w > 0.0 && quad_h > 0.0 && raster.gpu.width > 0 && raster.gpu.height > 0 {
+        f.heatmap(HeatmapCmd {
+            x: quad_x,
+            y: quad_y,
+            w: quad_w,
+            h: quad_h,
+            clip_right,
+            width: raster.gpu.width,
+            height: raster.gpu.height,
+            cells: raster.gpu.cells.clone(),
+            data_key: raster.gpu.data_key,
+            lut: raster.gpu.lut.clone(),
+            lut_key: raster.gpu.lut_key,
+            bid_scale: shading.gpu_scale(0),
+            ask_scale: shading.gpu_scale(1),
+            gamma,
+            lens: s.lens,
+            dual: shading.is_dual(),
+            block_rows,
+        });
+    }
+
+    if s.figures && !x_spans.is_empty() {
+        if raster.gpu.figures_key != key {
+            raster.gpu.figures_key = key;
+            let tall = y_spans.len();
+            if raster.gpu.overscan {
+                raster.loudest.clear();
+                raster.loudest.resize(x_spans.len() * tall, (0.0, 0, 0));
+                for c in c0..c_end {
+                    let span = col_span[c - c0];
+                    if !shown(x_spans[span]) {
+                        continue;
+                    }
+                    let slots = &mut raster.loudest[span * tall..(span + 1) * tall];
+                    for &(_, r, v) in grid.column_rows(c, r0, r1) {
+                        if sided {
+                            let ask = book_sides::is_ask(grid.prices[r as usize] + grid.step / 2.0, mids[c - c0]);
+                            if !s.book_side.shows(ask) {
+                                continue;
+                            }
+                        }
+                        let slot = &mut slots[row_span[r as usize - r0]];
+                        if v > slot.0 {
+                            *slot = (v, r, c as u32);
+                        }
+                    }
+                }
+            }
+            let closes: Vec<f64> = if dual && !sided { (c0..c_end).map(|c| view.close_at.and_then(|at| at(grid.times[c])).unwrap_or(f64::NAN)).collect() } else { Vec::new() };
+            let turns = if sided { mids } else { &closes };
+            let mut drawn = x_spans.to_vec();
+            if let (Some(cut), Some(last)) = (cut, drawn.last_mut()) {
+                last.to = last.to.min(cut).max(last.from);
+            }
+            let mut first = vec![usize::MAX; x_spans.len()];
+            for (i, &span) in col_span.iter().enumerate() {
+                first[span] = first[span].min(c0 + i);
+            }
+            let column = (x_spans[x_spans.len() - 1].to - x_spans[0].from) as f32 / col_span.len() as f32;
+            let loudest = &raster.loudest;
+            raster.figures = book_figures::collect(plot, &drawn, &first, y_spans, column, s.figures_usd, |span, row| {
+                if drawn[span].to <= drawn[span].from {
+                    return None;
+                }
+                let (v, r, c) = loudest[span * tall + row];
+                let over = turns.get(c as usize - c0).is_some_and(|turn| grid.prices[r as usize] + grid.step / 2.0 >= *turn);
+                shading.word(v, over).map(|word| (v, word))
+            });
+        }
+        book_figures::paint(f, &raster.figures, plot);
+    } else {
+        raster.figures.clear();
+        raster.gpu.figures_key = 0;
+    }
+    raster.key = key;
 }
 
 /// The density profile against the right edge: a bar a row, as long as its
@@ -1471,6 +2033,41 @@ mod tests {
         };
         paint(&mut f, &view, &Grid::default(), Settings { profile: true, ..Settings::default() }, &mut Raster::default(), 1);
         assert!(f.vertex_count() > 0, "live profile draws even without CoinGlass grid");
+    }
+
+    #[test]
+    fn gamma_curves_intensity_and_gpu_reuses_tile_across_slider_changes() {
+        let g = Grid::from_cells(vec![0, 1, 2], vec![0.0, 1.0, 2.0], 1.0, &[0.0, 0.0, 100.0, 1.0, 1.0, 20.0, 2.0, 2.0, 10.0]);
+        let x = |t: i64| Some(50.0 + t as f32 * 20.0);
+        let y = |p: f64| 180.0 - p as f32 * 50.0;
+        let view = View { plot: Rect { x: 0.0, y: 0.0, w: 200.0, h: 200.0 }, x_of: &x, y: &y, bar_spacing: 20.0, sides: None, background: BACKDROP, close_at: None, mid_at: None, hover: None, profile: None };
+
+        // CPU shading with gamma = 2.0: 0.5^2 = 0.25.
+        let mut f_cpu = Frame::default();
+        f_cpu.begin(200.0, 200.0, 1.0, Color::hex(0));
+        paint(&mut f_cpu, &view, &g, Settings { opacity: 1.0, profile: false, gamma: 2.0, ..Settings::default() }, &mut Raster::default(), 1);
+        let q = Palette::Aurora.shade(0.25);
+        let c = pixel(&f_cpu, 90, 55);
+        assert_eq!([c[0], c[1], c[2]], [q.r, q.g, q.b], "gamma=2.0 turns t=0.5 into t=0.25");
+
+        // GPU path emits HeatmapCmd and reuses the same RG32F data_key when threshold/upper/gamma/palette change.
+        let mut raster = Raster::default();
+        let mut f1 = Frame::default();
+        f1.gpu_heatmaps = true;
+        f1.begin(200.0, 200.0, 1.0, Color::hex(0));
+        paint(&mut f1, &view, &g, Settings { opacity: 1.0, profile: false, gamma: 1.0, ..Settings::default() }, &mut raster, 1);
+        assert_eq!(f1.images.len(), 0);
+        assert_eq!(f1.heatmaps.len(), 1);
+        let key1 = f1.heatmaps[0].data_key;
+
+        let mut f2 = Frame::default();
+        f2.gpu_heatmaps = true;
+        f2.begin(200.0, 200.0, 1.0, Color::hex(0));
+        paint(&mut f2, &view, &g, Settings { opacity: 0.7, threshold: 0.1, upper: 0.5, gamma: 0.6, palette: Palette::Lava, profile: false, ..Settings::default() }, &mut raster, 1);
+        assert_eq!(f2.heatmaps.len(), 1);
+        assert_eq!(f2.heatmaps[0].data_key, key1, "slider/gamma/palette changes reuse the cached RG32F tile");
+        assert_ne!(f2.heatmaps[0].lut_key, f1.heatmaps[0].lut_key, "palette/opacity change refreshes the LUT");
+        assert!((f2.heatmaps[0].gamma - 0.6).abs() < 1e-6);
     }
 
     /// Every gradient's table over the backgrounds in PALETTE_BACKS, one JSON line each,

@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::STANDARD as B64;
@@ -603,6 +603,72 @@ pub struct FeedObHeatQuery {
     pub end: Option<i64>,
 }
 
+/// Compress a binary response according to `Accept-Encoding`, picking brotli
+/// (quality 4, ~7x smaller on float64 heatmaps) then gzip (fast level 3, ~4x smaller).
+/// Small payloads (< 1 KiB) are returned uncompressed.
+pub fn compress_for_accept(accept_encoding: Option<&str>, raw: &[u8]) -> (Option<&'static str>, Vec<u8>) {
+    if raw.len() < 1024 {
+        return (None, raw.to_vec());
+    }
+    let ae = accept_encoding.unwrap_or("").to_ascii_lowercase();
+    let accepts = |enc: &str| {
+        ae.split(',').any(|part| {
+            let mut it = part.trim().split(';');
+            let token = it.next().unwrap_or("").trim();
+            if token != enc {
+                return false;
+            }
+            // Reject explicit q=0
+            !it.any(|p| p.trim().strip_prefix("q=").and_then(|q| q.parse::<f32>().ok()).is_some_and(|q| q <= 0.0))
+        })
+    };
+    if accepts("br") {
+        let mut out = Vec::with_capacity(raw.len() / 5);
+        let params = brotli::enc::BrotliEncoderParams {
+            quality: 4,
+            lgwin: 20,
+            ..Default::default()
+        };
+        let mut reader = raw;
+        if brotli::BrotliCompress(&mut reader, &mut out, &params).is_ok() && out.len() < raw.len() {
+            return (Some("br"), out);
+        }
+    }
+    if accepts("gzip") {
+        let mut enc = flate2::write::GzEncoder::new(Vec::with_capacity(raw.len() / 3), flate2::Compression::new(3));
+        if enc.write_all(raw).is_ok() {
+            if let Ok(out) = enc.finish() {
+                if out.len() < raw.len() {
+                    return (Some("gzip"), out);
+                }
+            }
+        }
+    }
+    (None, raw.to_vec())
+}
+
+/// Which encoding token `compress_for_accept` will choose, for cache keying.
+fn accepted_encoding_key(accept_encoding: Option<&str>) -> &'static str {
+    let ae = accept_encoding.unwrap_or("").to_ascii_lowercase();
+    let accepts = |enc: &str| {
+        ae.split(',').any(|part| {
+            let mut it = part.trim().split(';');
+            let token = it.next().unwrap_or("").trim();
+            if token != enc {
+                return false;
+            }
+            !it.any(|p| p.trim().strip_prefix("q=").and_then(|q| q.parse::<f32>().ok()).is_some_and(|q| q <= 0.0))
+        })
+    };
+    if accepts("br") {
+        "br"
+    } else if accepts("gzip") {
+        "gzip"
+    } else {
+        "raw"
+    }
+}
+
 /// The liquidity heatmap as the chart engine takes it, with nothing to parse:
 /// little-endian float64s, the row step first, then each column as its time
 /// (ms), its count of levels, optionally its book mid (`NaN` when unknown,
@@ -707,6 +773,7 @@ impl FeedClient {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn upstream(&self) -> &UpstreamLimiter {
         &self.upstream
     }
@@ -1146,6 +1213,69 @@ impl FeedClient {
         }))
     }
 
+    /// CoinGlass Resting Liquidity Heatmap stream (`capi.coinglass.com/.../heatmap/stream`),
+    /// returned as pre-encoded and optionally compressed binary bytes cached per encoding.
+    pub async fn liquidity_heatmap_bin(
+        &self,
+        q: FeedObHeatQuery,
+        include_mids: bool,
+        accept_encoding: Option<&str>,
+    ) -> Result<(Option<&'static str>, std::sync::Arc<[u8]>), Busy> {
+        let sym = q.symbol.clone().unwrap_or_else(|| "BTCUSDT".into()).to_uppercase();
+        let iv_raw = q.interval.clone().unwrap_or_else(|| "1h".into());
+        let limit = q.limit.unwrap_or(240).clamp(2, 900);
+        let unit = q.unit.clone().unwrap_or_else(|| "coin".into()).to_lowercase();
+        let mode = q.mode.clone().unwrap_or_else(|| "single".into()).to_lowercase();
+        let end_sec = q.end.filter(|v| *v > 0).map(|v| if v > 10_000_000_000 { v / 1000 } else { v });
+        let enc_key = accepted_encoding_key(accept_encoding);
+        let page_key = format!(
+            "obhmbin|{sym}|{iv_raw}|{limit}|{unit}|{mode}|{}|m{}|{enc_key}",
+            end_sec.unwrap_or(0),
+            u8::from(include_mids)
+        );
+        let now = now_ms();
+        {
+            let g = self.pages.lock().await;
+            if let Some(c) = g.get(&page_key).filter(|c| now - c.at < c.keep) {
+                let enc = match enc_key {
+                    "br" => Some("br"),
+                    "gzip" => Some("gzip"),
+                    _ => None,
+                };
+                return Ok((enc, c.body.clone()));
+            }
+        }
+        let v = self.liquidity_heatmap(q).await?;
+        let raw = heatmap_bytes(&v, include_mids);
+        let accept_owned = accept_encoding.map(str::to_string);
+        let (enc, bytes) = tokio::task::spawn_blocking(move || compress_for_accept(accept_owned.as_deref(), &raw))
+            .await
+            .unwrap_or_else(|_| (None, Vec::new()));
+        let body: std::sync::Arc<[u8]> = bytes.into();
+        if v.get("ok").and_then(Value::as_bool) == Some(true) {
+            // Only cache compressed/raw under enc_key when it matches what `page_key` expects,
+            // or cache raw under its actual encoding key.
+            let actual_key = format!(
+                "obhmbin|{sym}|{iv_raw}|{limit}|{unit}|{mode}|{}|m{}|{}",
+                end_sec.unwrap_or(0),
+                u8::from(include_mids),
+                enc.unwrap_or("raw")
+            );
+            let keep = if end_sec.is_some() {
+                60_000
+            } else if limit > 16 {
+                20_000
+            } else {
+                CACHE_BOOK_LIVE_MS
+            };
+            let now = now_ms();
+            let mut g = self.pages.lock().await;
+            trim_pages(&mut g, now, body.len());
+            g.insert(actual_key, CachedPage { at: now, keep, body: body.clone() });
+        }
+        Ok((enc, body))
+    }
+
     /// CoinGlass Resting Liquidity Heatmap stream (`capi.coinglass.com/.../heatmap/stream`).
     pub async fn liquidity_heatmap(&self, q: FeedObHeatQuery) -> Result<Value, Busy> {
         let sym = q.symbol.unwrap_or_else(|| "BTCUSDT".into()).to_uppercase();
@@ -1155,6 +1285,12 @@ impl FeedClient {
         let mode = q.mode.unwrap_or_else(|| "single".into()).to_lowercase();
         let end_sec = q.end.filter(|v| *v > 0).map(|v| if v > 10_000_000_000 { v / 1000 } else { v });
         let key = format!("obhm|{sym}|{iv_raw}|{limit}|{unit}|{mode}|{}", end_sec.unwrap_or(0));
+        if let Some(c) = self.get_cached(&key).await {
+            return Ok(c);
+        }
+        // Single-flight deduplication: concurrent requests for the same page wait for one upstream fetch.
+        let flight = self.orderflow_flight(&key);
+        let _turn = flight.lock().await;
         if let Some(c) = self.get_cached(&key).await {
             return Ok(c);
         }
@@ -1228,7 +1364,13 @@ impl FeedClient {
             "cols": cols,
         });
         if ok {
-            let keep = if end_sec.is_none() { CACHE_BOOK_LIVE_MS } else { CACHE_SHORT_MS };
+            let keep = if end_sec.is_some() {
+                60_000
+            } else if limit > 16 {
+                20_000
+            } else {
+                CACHE_BOOK_LIVE_MS
+            };
             self.set_cached_for(key, res.clone(), keep).await;
         }
         Ok(res)

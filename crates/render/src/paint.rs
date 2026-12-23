@@ -24,8 +24,8 @@ impl Rect {
     }
 }
 
-/// A run of triangles sharing one clip rectangle, after the picture it may
-/// start with.
+/// A run of triangles sharing one clip rectangle, after the picture or GPU
+/// heatmap it may start with.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Batch {
     pub first: u32,
@@ -33,6 +33,8 @@ pub struct Batch {
     pub clip: Option<Rect>,
     /// A picture of `Frame::images` drawn before the run, under the same clip.
     pub image: Option<u32>,
+    /// A GPU-shaded heatmap of `Frame::heatmaps` drawn before the run, under the same clip.
+    pub heatmap: Option<u32>,
 }
 
 /// A picture painted pixel by pixel — a heatmap — that a surface draws as one
@@ -52,6 +54,42 @@ pub struct ImageCmd {
     pub pixels: std::rc::Rc<Vec<u32>>,
     /// The same while the pixels are: a surface keeps what it uploaded for it.
     pub key: u64,
+}
+
+/// A GPU-shaded heatmap quad: raw `(value, side)` texels (`RG32F`) shaded on the
+/// GPU through a `256 x 2` RGBA8 palette LUT with live `threshold`/`ceiling`/`gamma`
+/// uniforms, avoiding full-viewport CPU rasterization on pan, zoom, or slider drags.
+#[derive(Debug, Clone)]
+pub struct HeatmapCmd {
+    /// Where the uploaded grid/tile lands on screen, CSS pixels.
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    /// Right-edge screen-X clip (CSS px), used to cut the forming column where the live tape starts.
+    pub clip_right: f32,
+    /// Data texture dimensions in texels (`width` columns x `height` rows, top row = highest price).
+    pub width: u32,
+    pub height: u32,
+    /// Interleaved `(value, side)` float32 pairs (`width * height * 2`), `side = 0.0` bid / `1.0` ask.
+    pub cells: std::rc::Rc<Vec<f32>>,
+    /// Cache key for `cells` (independent of shading/sliders and pan/zoom within the cached tile).
+    pub data_key: u64,
+    /// `256 * 2 * 4` RGBA8 palette lookup table (row 0 = bid, row 1 = ask, alpha baked in).
+    pub lut: std::rc::Rc<Vec<u8>>,
+    /// Cache key for `lut`.
+    pub lut_key: u64,
+    /// `(floor, ceiling, faint_cut)` for bid cells (index 0) and ask cells (index 1).
+    pub bid_scale: [f32; 3],
+    pub ask_scale: [f32; 3],
+    /// Contrast power curve (`t.powf(gamma)`), 1.0 = linear.
+    pub gamma: f32,
+    /// 0 Heat, 1 Bands, 2 Blocks, 3 Walls, 4 Levels.
+    pub lens: u8,
+    /// Whether `side > 0.5` samples row 1 of `lut` and `ask_scale`.
+    pub dual: bool,
+    /// Logical grid rows across `h` for `lens == 2` (Blocks 85% bar height); 0 disables sub-row clipping.
+    pub block_rows: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,11 +151,15 @@ pub struct Frame {
     pub icons: Vec<IconCmd>,
     /// Pictures, each drawn where its batch says.
     pub images: Vec<ImageCmd>,
+    /// GPU-shaded heatmaps, each drawn where its batch says.
+    pub heatmaps: Vec<HeatmapCmd>,
     /// Soften slanted drawing lines with a one-pixel fade at their edges. For a
     /// GPU surface, where multisampling alone leaves a thin slanted line
     /// stepped and beaded; a 2D canvas smooths its own edges, and fills a
     /// triangle in one colour, so it is not asked.
     pub smooth: bool,
+    /// Emit `HeatmapCmd` for WebGL2 GPU shading instead of full-viewport CPU RGBA bitmaps.
+    pub gpu_heatmaps: bool,
 }
 
 impl Frame {
@@ -133,7 +175,8 @@ impl Frame {
         self.texts.clear();
         self.icons.clear();
         self.images.clear();
-        self.batches.push(Batch { first: 0, count: 0, clip: None, image: None });
+        self.heatmaps.clear();
+        self.batches.push(Batch { first: 0, count: 0, clip: None, image: None, heatmap: None });
     }
 
     /// A picture, over what is drawn so far and under what comes after, in the clip in force.
@@ -146,11 +189,29 @@ impl Frame {
         self.images.push(image);
         let first = self.vertex_count() as u32;
         let last = self.batches.last_mut().expect("begin() pushes a batch");
-        if last.count == 0 && last.image.is_none() {
+        if last.count == 0 && last.image.is_none() && last.heatmap.is_none() {
             last.image = Some(index);
         } else {
             let clip = last.clip;
-            self.batches.push(Batch { first, count: 0, clip, image: Some(index) });
+            self.batches.push(Batch { first, count: 0, clip, image: Some(index), heatmap: None });
+        }
+    }
+
+    /// A GPU-shaded heatmap, over what is drawn so far and under what comes after, in the clip in force.
+    pub fn heatmap(&mut self, cmd: HeatmapCmd) {
+        let need = cmd.width as usize * cmd.height as usize * 2;
+        if cmd.width == 0 || cmd.height == 0 || cmd.cells.len() < need || cmd.lut.len() < 256 * 2 * 4 || cmd.w <= 0.0 || cmd.h <= 0.0 {
+            return;
+        }
+        let index = self.heatmaps.len() as u32;
+        self.heatmaps.push(cmd);
+        let first = self.vertex_count() as u32;
+        let last = self.batches.last_mut().expect("begin() pushes a batch");
+        if last.count == 0 && last.image.is_none() && last.heatmap.is_none() {
+            last.heatmap = Some(index);
+        } else {
+            let clip = last.clip;
+            self.batches.push(Batch { first, count: 0, clip, image: None, heatmap: Some(index) });
         }
     }
 
@@ -164,10 +225,10 @@ impl Frame {
         if last.clip == clip {
             return;
         }
-        if last.count == 0 && last.image.is_none() {
+        if last.count == 0 && last.image.is_none() && last.heatmap.is_none() {
             last.clip = clip;
         } else {
-            self.batches.push(Batch { first, count: 0, clip, image: None });
+            self.batches.push(Batch { first, count: 0, clip, image: None, heatmap: None });
         }
     }
 

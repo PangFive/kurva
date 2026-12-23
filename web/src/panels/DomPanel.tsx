@@ -32,6 +32,7 @@ import { tradeOn } from '../trade/present';
 import { setWallPickReq, wallFeedFor, type WallFeedState } from '../app/ui';
 import type { ChartStatus } from '../engine/protocol';
 import { BOOK_SOURCE } from '../lib/book-depth-stream';
+import { PanelHeadEnd, PanelHeadStart } from '../workspace/panel-chrome';
 
 const ROW = 16;
 const HEAD = 18;
@@ -721,10 +722,14 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
 
   return (
     <div class="panelcol flowpanel dom">
-      <div class="dom-tabs">
-        <button type="button" classList={{ active: domTab() === 'book' }} onClick={() => { setDomTab('book'); queueMicrotask(() => view.redraw()); }}>Book</button>
-        <button type="button" classList={{ active: domTab() === 'walls' }} onClick={() => setDomTab('walls')}>Walls</button>
-        <button type="button" classList={{ active: domTab() === 'events' }} onClick={() => setDomTab('events')}>Wall events</button>
+      <div class="dom-head">
+        <PanelHeadStart panelId={id} />
+        <div class="dom-tabs">
+          <button type="button" classList={{ active: domTab() === 'book' }} onClick={() => { setDomTab('book'); queueMicrotask(() => view.redraw()); }}>Book</button>
+          <button type="button" classList={{ active: domTab() === 'walls' }} onClick={() => setDomTab('walls')}>Walls</button>
+          <button type="button" classList={{ active: domTab() === 'events' }} onClick={() => setDomTab('events')}>Wall events</button>
+        </div>
+        <PanelHeadEnd panelId={id} />
       </div>
       <Show when={domTab() === 'walls'}>
         <div class="dom-walls-wrap">

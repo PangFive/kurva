@@ -25,6 +25,7 @@ import { toast } from '../lib/toasts';
 import type { SignalsPanelState } from '../workspace/model';
 import { patchPanel, targetChart } from '../workspace/store';
 import { tl, tlf } from '../lib/i18n';
+import { PanelHeadEnd, PanelHeadStart } from '../workspace/panel-chrome';
 
 /** How often the list is asked for again; the scan itself runs every four hours. */
 const POLL_MS = 60_000;
@@ -194,6 +195,7 @@ export function SignalsPanel(props: { panel: SignalsPanelState }) {
   return (
     <div class="panelcol sig" ref={root}>
       <div class="toolbar">
+        <PanelHeadStart panelId={props.panel.id} />
         <span class="caps" style={{ padding: '0 4px' }}>
           {tl('Signal')}
         </span>
@@ -222,10 +224,11 @@ export function SignalsPanel(props: { panel: SignalsPanelState }) {
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => setTelegramMenu((v) => !v)}
           >
-            <Icon name="alarm" size={12} />
+            <Icon name="bell" size={13} />
             <span>{tl('Telegram')}</span>
           </button>
         </Show>
+        <PanelHeadEnd panelId={props.panel.id} />
       </div>
       <Show when={telegramMenu()}>
         <div class="menu sig-tg" onPointerDown={(e) => e.stopPropagation()}>

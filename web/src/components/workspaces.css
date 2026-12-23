@@ -1,13 +1,129 @@
 /* Workspaces along the top bar, the menu under +, and the templates dialog. */
-.wst-tab { display: inline-flex; align-items: center; gap: 2px; padding: 0 4px 0 0; }
-.wst-name { padding: 0 6px 0 10px; height: 100%; color: inherit; font: inherit; white-space: nowrap; }
-.wst-x { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 4px; color: var(--dim); opacity: 0; }
-.wst-tab:hover .wst-x, .wst-tab.on .wst-x { opacity: 1; }
-.wst-x:hover { color: var(--text); background: var(--surface-3); }
-.wst-at { position: relative; display: inline-flex; }
-.mx-ws-add.on { color: var(--text); background: var(--surface-3); }
 
-.wst-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 60; display: flex; flex-direction: column; width: 280px; padding: 6px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 12px 36px #000b; }
+/* Layout button: no box, a grey glyph and a small chevron; a soft surface only on hover. */
+.topbar .layout-at button.mx-top-pill {
+  height: calc(var(--bar-top) - 14px);
+  min-width: 0;
+  gap: 3px;
+  margin: 6px 2px 6px 0;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+}
+.topbar .layout-at button.mx-top-pill > svg:last-child { width: 9px; height: 9px; opacity: .8; }
+.topbar .layout-at button.mx-top-pill:hover,
+.topbar .layout-at button.mx-top-pill.on {
+  color: var(--text);
+  background: var(--surface-2);
+  box-shadow: none;
+}
+
+/* One line colour for the open tab's outline and the top bar's baseline: clearly but subtly lighter
+ * than both the bar and the tab fill, so it reads as one unbroken line. */
+.topbar { --ws-line: color-mix(in oklab, var(--border) 82%, var(--text) 18%); }
+/* Higher specificity than the bar's own border in styles.css (loaded after this file). */
+.topbar.topbar { border-bottom-color: var(--ws-line); }
+
+/* The strip of tabs. It scrolls sideways on its own; ‹ › show only when it overflows. */
+.topbar .mx-ws-tabs {
+  display: inline-flex;
+  align-items: stretch;
+  align-self: flex-end;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 600px;
+  /* Radius of the open tab's top corners and feet (see workspace/tab-shape.css). */
+  --foot: 10px;
+  height: calc(var(--bar-top) - 6px);
+  /* Reaches over the top bar's bottom border so the open tab joins what is below. */
+  margin-bottom: -1px;
+  gap: 0;
+  /* Room for the feet of the first and last tab, so they are never cut off. */
+  padding: 0 var(--foot);
+  scroll-padding-inline: var(--foot);
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+  scrollbar-width: none;
+}
+.topbar .mx-ws-tabs::-webkit-scrollbar { display: none; }
+/* Scrollable strip: the tab cut off at an end fades out, so it never reads as covered by ‹ ›. */
+.topbar .mx-ws-tabs.fade-r { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent); }
+.topbar .mx-ws-tabs.fade-l { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 14px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 14px), transparent); }
+.topbar .mx-ws-tabs.fade-l.fade-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 14px, #000 calc(100% - 14px), transparent); mask-image: linear-gradient(to right, transparent, #000 14px, #000 calc(100% - 14px), transparent); }
+
+/* One tab. Inactive: bare text. Open: a browser-style tab with concave feet that run into the bar's
+ * baseline (shape in workspace/tab-shape.css), the colour of the gap right under the bar. */
+.topbar .mx-ws-tab.wst-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  min-width: 180px;
+  max-width: 240px;
+  height: 100%;
+  gap: 4px;
+  padding: 0 10px 0 0;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: var(--foot) var(--foot) 0 0;
+  background: transparent;
+  box-shadow: none;
+  font-family: var(--font-ui);
+  font-size: .8rem;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+  transition: color .12s;
+}
+.topbar .mx-ws-tab.wst-tab:hover { color: var(--text); background: transparent; }
+.topbar .mx-ws-tab.wst-tab.on {
+  --tab-fill: var(--border);
+  --tab-line: var(--ws-line);
+  z-index: 2;
+  color: var(--text);
+  font-weight: 500;
+  /* The line sits over the bar, like the baseline, not over the tab's fill. */
+  background: var(--tab-fill) padding-box;
+  border-color: var(--tab-line);
+  box-shadow: none;
+}
+/* Thin dividers between neighbouring inactive tabs. */
+.topbar .mx-ws-tab.wst-tab:not(.on) + .mx-ws-tab.wst-tab:not(.on)::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 50%;
+  width: 1px;
+  height: 14px;
+  transform: translateY(-50%);
+  background: var(--lg-line);
+  pointer-events: none;
+}
+
+.wst-tab { display: inline-flex; align-items: center; gap: 2px; padding: 0 4px 0 0; }
+.wst-name { display: inline-flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 0 2px 0 14px; height: 100%; color: inherit; font: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
+.wst-name > svg { flex: none; color: var(--muted); }
+.wst-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.5; padding-block: 3px; margin-block: -3px; }
+.wst-x { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; height: 16px; border-radius: 4px; color: var(--dim); opacity: 0; transition: opacity .12s; }
+.wst-tab:hover .wst-x, .wst-tab:focus-within .wst-x { opacity: 1; }
+@media (hover: none) { .wst-tab.on .wst-x { opacity: 1; } }
+/* On touch the hidden × of an inactive tab must not swallow the tap meant for the tab. */
+@media (hover: none) { .topbar .mx-ws-tab.wst-tab:not(.on) .wst-x { pointer-events: none; } }
+.wst-x:hover { color: var(--text); background: var(--surface-3); }
+.topbar .wst-div { flex: none; width: 1px; height: 14px; margin: 0 2px 0 -1px; background: var(--lg-line); }
+.wst-at { position: relative; display: inline-flex; }
+.topbar .mx-ws-add.wst-scroll { width: 22px; height: calc(var(--bar-top) - 14px); border: 0; background: transparent; color: var(--muted); font-size: .95rem; line-height: 1; }
+.topbar .mx-ws-add.wst-scroll:hover { color: var(--text); background: var(--surface-2); }
+.topbar .wst-at .mx-ws-add { width: 26px; height: 26px; border: 0; border-radius: var(--radius-sm); background: transparent; box-shadow: none; color: var(--muted); }
+.topbar .wst-at .mx-ws-add:hover { color: var(--text); background: transparent; }
+.topbar .wst-at .mx-ws-add.on { color: var(--text); background: transparent; }
+
+.wst-menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 60; display: flex; flex-direction: column; width: 280px; padding: 6px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 12px 36px #000b; }
 .wst-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 8px; border-radius: 6px; color: var(--text); font-size: .78rem; text-align: left; }
 .wst-item:hover, .wst-item:focus-visible { background: var(--surface-2); outline: none; }
 .wst-item > svg { flex: none; color: var(--dim); }

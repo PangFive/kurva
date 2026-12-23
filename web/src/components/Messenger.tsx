@@ -232,7 +232,7 @@ export function Messenger(props: { onClose(): void }) {
           {online() || '·'} {tl('online')}
         </span>
         <button class="x" aria-label={tl('Close Muara messenger')} data-tip="Close · Esc" onClick={() => props.onClose()}>
-          ✕
+          <Icon name="close" size={14} />
         </button>
       </header>
       {/* Said always: the bait a link cannot carry is talk, and talk is answered here. */}

@@ -20,6 +20,7 @@ import { followLiquidations } from '../lib/liquidation-feed';
 import { serverTicker } from '../lib/liquidation-venues';
 import { coinOf, oiVenues, OpenInterestFeed } from './open-interest';
 import { StudyFeeds } from './feeds';
+import { readBookTape, writeBookTape } from './book-tape-store';
 import { filterIdxStudies, isIdxMarket } from './idx-guard';
 import { FrvpFeed } from '../lib/frvp-feed';
 import { StreamHub, type KlineMsg, type SocketState, type StreamListener, type StreamMsg } from './streams';
@@ -376,6 +377,10 @@ class Slot {
     () => (this.freed ? null : this.engine),
     () => {
       this.metaDirty = true;
+      // If history arrival changed wall_symbol and cleared the live tape, re-hydrate from IndexedDB.
+      if (!this.freed && this.market && this.tapeHasStored && this.tapeHydratedMarket === this.market && this.engine.export_book_tape().byteLength === 0) {
+        this.hydrateBookTape(this.market, this.gen, true);
+      }
       // The heatmap's source label follows the columns that arrive.
       if (!this.freed && this.status.market === this.market) this.setStatus({});
     },
@@ -405,6 +410,11 @@ class Slot {
   private lastVisibleFromMs: number | undefined;
   private depthOff: (() => void) | null = null;
   private depthKey = '';
+  /** Last persisted live book tape generation, and debounce timer for IndexedDB writes. */
+  private tapeSavedGen = 0;
+  private tapeHydratedMarket = '';
+  private tapeHasStored = false;
+  private tapeSaveTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     readonly id: string,
@@ -759,7 +769,10 @@ class Slot {
 
   destroy(): void {
     // A formula run already asked for — a timer, the module still loading — finds the engine gone and does nothing.
+    this.flushBookTape();
     this.freed = true;
+    clearTimeout(this.tapeSaveTimer);
+    this.tapeSaveTimer = undefined;
     clearTimeout(this.formulaTimer);
     this.gpuListening.abort();
     clearInterval(this.demo);
@@ -873,16 +886,76 @@ class Slot {
     this.series = null;
   }
 
+  /** Hydrate the right-edge live book tape from IndexedDB for this market. */
+  private hydrateBookTape(market: string, gen: number, force = false): void {
+    if (!market || isIdxMarket(market) || ratioLegs(market) || this.replayAt !== null) return;
+    if (!force && this.tapeHydratedMarket === market) return;
+    this.tapeHydratedMarket = market;
+    void readBookTape(market).then((bytes) => {
+      if (this.freed || gen !== this.gen || this.market !== market) return;
+      if (!bytes || bytes.byteLength === 0) {
+        this.tapeHasStored = false;
+        return;
+      }
+      this.tapeHasStored = true;
+      if (this.engine.import_book_tape(bytes)) {
+        this.tapeSavedGen = this.engine.book_tape_generation();
+      }
+    });
+  }
+
+  /** Persist the live book tape to IndexedDB on a throttled cadence when new columns arrive. */
+  private scheduleBookTapeSave(): void {
+    if (this.freed || !this.market || isIdxMarket(this.market) || ratioLegs(this.market) || this.replayAt !== null) return;
+    const g = this.engine.book_tape_generation();
+    if (g === this.tapeSavedGen || this.tapeSaveTimer !== undefined) return;
+    this.tapeSaveTimer = setTimeout(() => {
+      this.tapeSaveTimer = undefined;
+      this.flushBookTape();
+    }, 6_000);
+  }
+
+  private flushBookTape(): void {
+    clearTimeout(this.tapeSaveTimer);
+    this.tapeSaveTimer = undefined;
+    if (this.freed || !this.market || isIdxMarket(this.market) || ratioLegs(this.market) || this.replayAt !== null) return;
+    const g = this.engine.book_tape_generation();
+    if (g === this.tapeSavedGen) return;
+    const bytes = this.engine.export_book_tape();
+    this.tapeSavedGen = g;
+    if (bytes.byteLength > 0) {
+      this.tapeHasStored = true;
+      void writeBookTape(this.market, bytes);
+    }
+  }
+
+  onLiveBook(hasLevels: boolean): void {
+    if (!hasLevels) {
+      this.tapeHydratedMarket = '';
+      return;
+    }
+    if (this.tapeHydratedMarket !== this.market) this.hydrateBookTape(this.market, this.gen);
+    this.scheduleBookTapeSave();
+  }
+
   async load(market: string, timeframe: string, bars = CHART_BARS): Promise<void> {
     if (market === this.market && timeframe === this.timeframe && bars === this.bars && !this.status.error) return;
+    if (market !== this.market) this.flushBookTape();
     this.detach();
     const gen = this.gen;
     this.reached = 0;
     const sameTape = market === this.market && timeframe === this.timeframe;
     // The pinned book belongs to the market it was set on; a timeframe or bar-count change keeps it.
-    if (market !== this.market) this.engine.pin_book(0);
+    if (market !== this.market) {
+      this.engine.pin_book(0);
+      this.engine.set_live_book(0, 0, EMPTY);
+      this.tapeHydratedMarket = '';
+      this.tapeHasStored = false;
+      this.tapeSavedGen = this.engine.book_tape_generation();
+    }
     this.market = market;
     this.timeframe = timeframe;
+    this.hydrateBookTape(market, gen);
     // Re-apply studies when switching between crypto and IDX so order-flow-only studies
     // become inert on IDX and are restored when returning to a crypto market.
     this.engine.set_studies(isIdxMarket(market) ? filterIdxStudies(this.studies) : this.studies);
@@ -2049,6 +2122,7 @@ function handle(msg: ToWorker): void {
       break;
     case 'liveBook':
       slot.engine.set_live_book(msg.tick, msg.reach, msg.flat);
+      slot.onLiveBook(msg.flat.length > 0);
       break;
     case 'bubbleBins':
       slot.tape.flush();

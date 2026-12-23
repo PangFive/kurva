@@ -9,7 +9,7 @@
 import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js';
 import { studyCatalog } from '../engine/client';
 import type { StudyMeta, StudyParam } from '../engine/protocol';
-import { currentDefault, entries, LAYER_DEFS, NOTES, otherOwners, paramOrder, paramUi, savedDefault, startingStyles, startingValues, studyId, studyNumbers, studyPlots, toHex, withDefault, type NumberInput, type ParamUi, type StudyDefault, type StylePlot } from '../lib/study-schema';
+import { currentDefault, defaultId, entries, LAYER_DEFS, NOTES, otherOwners, paramOrder, paramUi, savedDefault, startingStyles, startingValues, studyId, studyNumbers, studyPlots, toHex, withDefault, type NumberInput, type ParamUi, type StudyDefault, type StylePlot } from '../lib/study-schema';
 import { toast } from '../lib/toasts';
 import { dropOwner, numberOf, plotStyle, replaceStudy, splitList, withNumber, withPlot } from '../lib/study-style';
 import { CHART_THEME } from '../lib/theme';
@@ -114,7 +114,8 @@ export function StudySettings(props: { panel: ChartPanelState; slotId?: string; 
     setProblem(null);
     const d = def();
     const start = own ? null : saved();
-    const id = d && d.params.length > 0 ? studyId(d, startingValues(d, start)) : current();
+    // No saved default: the study's own defaults, written as the engine names it.
+    const id = d && d.params.length > 0 ? (start ? studyId(d, startingValues(d, start)) : defaultId(d)) : current();
     const taken = id !== current() && splitList(props.panel.studies).includes(id);
     let next = dropOwner(props.panel.studyStyles, current());
     for (const other of otherOwners(kind)) next = dropOwner(next, other);

@@ -10,13 +10,25 @@ import { api, ApiError } from '../lib/api';
 import { withoutHeatmapAmounts } from '../lib/heatmap-amounts';
 import { identity } from '../lib/owner';
 import { readJson, readPref, writePref } from '../lib/prefs';
-import { defaultWorkspace, panelTimeframe, tabsOf, validate, type ChartPanelState, type LinkColor, type Panel, type SyncState, type WorkspaceDoc } from './model';
+import { DEFAULT_TIMEFRAME, defaultWorkspace, isBuiltinLink, isHexLinkColor, LINK_NAME_MAX, LINK_PALETTE, MAX_CUSTOM_LINKS, panelTimeframe, tabsOf, uid, validate, type ChartPanelState, type LinkColor, type Panel, type SyncState, type WorkspaceDoc } from './model';
+import { DEFAULT_MARKET } from '../lib/markets';
 import { TIMEFRAMES } from '../lib/timeframes';
 
 const LOCAL_KEY = 'workspace';
+/** Prefixed key actually written to localStorage by lib/prefs. */
+const LOCAL_STORAGE_KEY = `muara:${LOCAL_KEY}`;
 /** Whose the local copy is, written beside it. */
 const LOCAL_OWNER_KEY = 'workspace-owner';
 const SERVER_ID = 'default';
+
+/** Standalone `?widget=<panelId>` windows only display a panel and must never overwrite the workspace. */
+let widgetMode = typeof location !== 'undefined' && new URLSearchParams(location.search).has('widget');
+
+export function setWidgetMode(on: boolean): void {
+  widgetMode = on;
+}
+
+export const isWidgetMode = (): boolean => widgetMode;
 
 /**
  * Whether the copy in this browser is this browser's own to open with. Taking
@@ -91,7 +103,7 @@ export function targetChart(): ChartPanelState | null {
   return charts.find((p) => tabsOf(doc.root, p.id)?.active === p.id) ?? charts[0] ?? null;
 }
 
-export const marketOf = (p: Panel): string => (p.link ? doc.links[p.link].market : p.market);
+export const marketOf = (p: Panel): string => (p.link && doc.links[p.link] ? doc.links[p.link]!.market : p.market);
 export const timeframeOf = (p: Panel): string => panelTimeframe(doc.links, p);
 
 // ---------------------------------------------------------------- changes
@@ -102,11 +114,13 @@ let serverTimer: ReturnType<typeof setTimeout> | undefined;
 
 function saveLocal(): void {
   clearTimeout(localTimer);
+  if (widgetMode) return;
   writePref(LOCAL_KEY, JSON.stringify(unwrap(doc)));
   writePref(LOCAL_OWNER_KEY, identity());
 }
 
 function touched(): void {
+  if (widgetMode) return;
   setDoc('savedAt', Date.now());
   clearTimeout(localTimer);
   localTimer = setTimeout(saveLocal, 300);
@@ -119,8 +133,9 @@ function touched(): void {
  *  change; this only brings that forward, for a reader who reached for Ctrl+S. */
 export function saveNow(): void {
   clearTimeout(localTimer);
-  saveLocal();
   clearTimeout(serverTimer);
+  if (widgetMode) return;
+  saveLocal();
   void saveServer();
 }
 
@@ -223,11 +238,12 @@ export function toggleFavoriteTimeframe(timeframe: string): void {
 export function setPanelLink(id: string, color: LinkColor | null): void {
   const p = doc.panels[id];
   if (!p) return;
+  if (color !== null && !doc.links[color]) return;
   const held = color ?? p.link;
   movingMarkets(() => {
-    if (held) {
-      setDoc('panels', id, 'market', doc.links[held].market);
-      if (p.type !== 'chart') setDoc('panels', id, 'timeframe', doc.links[held].timeframe);
+    if (held && doc.links[held]) {
+      setDoc('panels', id, 'market', doc.links[held]!.market);
+      if (p.type !== 'chart') setDoc('panels', id, 'timeframe', doc.links[held]!.timeframe);
     }
     setDoc('panels', id, 'link', color);
   });
@@ -235,12 +251,62 @@ export function setPanelLink(id: string, color: LinkColor | null): void {
 }
 
 export function setLinkMarket(color: LinkColor, market: string): void {
-  if (doc.links[color].market === market) return;
+  if (!doc.links[color] || doc.links[color]!.market === market) return;
   movingMarkets(() => {
     setDoc('links', color, 'market', market);
     if (doc.sync.symbol) stepCharts('market', market);
   });
   touched();
+}
+
+/** Create a new custom link group and return its id (null if the custom limit is reached). */
+export function addLinkGroup(opts: { name: string; color: string; market?: string; timeframe?: string }): LinkColor | null {
+  const customCount = Object.keys(doc.links).filter((k) => !isBuiltinLink(k)).length;
+  if (customCount >= MAX_CUSTOM_LINKS) return null;
+  let id = uid('link');
+  while (doc.links[id]) id = uid('link');
+  const trimmed = opts.name.trim().slice(0, LINK_NAME_MAX);
+  const color = isHexLinkColor(opts.color) ? opts.color.toLowerCase() : LINK_PALETTE[0]!.hex;
+  setDoc('links', id, {
+    market: opts.market ?? DEFAULT_MARKET,
+    timeframe: opts.timeframe ?? DEFAULT_TIMEFRAME,
+    name: trimmed || `Link ${Object.keys(doc.links).length + 1}`,
+    color,
+  });
+  touched();
+  return id;
+}
+
+/** Rename and/or recolour any link group (built-in or custom). */
+export function updateLinkGroup(id: LinkColor, patch: { name?: string; color?: string }): void {
+  if (!doc.links[id]) return;
+  batch(() => {
+    if (patch.name !== undefined) {
+      const trimmed = patch.name.trim().slice(0, LINK_NAME_MAX);
+      if (trimmed) setDoc('links', id, 'name', trimmed);
+      else if (isBuiltinLink(id)) setDoc('links', id, 'name', undefined);
+    }
+    if (patch.color !== undefined && isHexLinkColor(patch.color)) {
+      setDoc('links', id, 'color', patch.color.toLowerCase());
+    }
+  });
+  touched();
+}
+
+/** Delete a custom link group, unlinking any panels attached to it (they keep its market). */
+export function removeLinkGroup(id: LinkColor): void {
+  if (isBuiltinLink(id) || !doc.links[id]) return;
+  const held = doc.links[id]!;
+  update((draft) => {
+    for (const p of Object.values(draft.panels)) {
+      if (p.link === id) {
+        p.market = held.market;
+        if (p.type !== 'chart') p.timeframe = held.timeframe;
+        p.link = null;
+      }
+    }
+    delete draft.links[id];
+  });
 }
 
 /** A sync switch: Symbol or Interval turned on brings every chart to the one in use's ticker or timeframe at once. */
@@ -275,6 +341,7 @@ function adopt(server: WorkspaceDoc): void {
 }
 
 async function saveServer(): Promise<void> {
+  if (widgetMode) return;
   if (saving) {
     saveAgain = true;
     return;
@@ -309,6 +376,7 @@ async function saveServer(): Promise<void> {
 }
 
 export async function syncWithServer(): Promise<void> {
+  if (widgetMode) return;
   try {
     const res = await api.workspace(SERVER_ID);
     serverVersion = res.version;
@@ -327,3 +395,8 @@ export async function syncWithServer(): Promise<void> {
 }
 
 addEventListener('pagehide', saveLocal);
+addEventListener('storage', (e) => {
+  if (!widgetMode || (e as StorageEvent).key !== LOCAL_STORAGE_KEY) return;
+  const next = validate(readJson(LOCAL_KEY));
+  if (next) setDoc(reconcile(next));
+});

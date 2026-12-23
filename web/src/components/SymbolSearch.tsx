@@ -227,7 +227,7 @@ export function SymbolSearch(props: {
             </For>
           </div>
           <button class="x isd-x" aria-label={tl('Close')} onClick={() => props.onClose()}>
-            ✕
+            <Icon name="close" size={14} />
           </button>
         </header>
         <nav class="ss-groups">

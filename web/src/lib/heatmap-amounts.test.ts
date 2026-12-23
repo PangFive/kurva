@@ -60,22 +60,22 @@ const locked = ({ id, count, amounts }: (typeof HEATMAPS)[number]): number[] => 
   return Array.from({ length: count }, (_, i) => (amounts.includes(i) ? 5000000 : (given[i] ?? 0)));
 };
 
-Deno.test('saving a default stores the amounts as 0, the other inputs as set', () => {
+Deno.test('saving a default keeps locked amounts and other inputs verbatim', () => {
   for (const heat of HEATMAPS) {
     const params = locked(heat);
     const all = withDefault({}, heat.kind, { params, styles: {} });
-    assertEquals(all[heat.kind], { params: params.map((v, i) => (heat.amounts.includes(i) ? 0 : v)), styles: {} });
+    assertEquals(all[heat.kind], { params, styles: {} });
     assertEquals(params, locked(heat), 'what was given is not changed');
   }
 });
 
-Deno.test('a default saved earlier with amounts starts a new heatmap without them', () => {
+Deno.test('a default saved with amounts starts a new heatmap with those exact amounts', () => {
   for (const heat of HEATMAPS) {
     const stored = { [heat.kind]: { params: locked(heat), styles: {} } };
     const def = open(heat.kind, heat.count);
     const start = startingValues(def, savedDefault(stored, heat.kind));
-    assertEquals(heat.amounts.map((i) => start[i]), [0, 0]);
-    assertEquals(studyId(def, start), heat.id);
+    assertEquals(heat.amounts.map((i) => start[i]), [5000000, 5000000]);
+    assertEquals(studyId(def, start), `${heat.kind}:${start.join(':')}`);
   }
 });
 

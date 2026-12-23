@@ -8,6 +8,7 @@
  */
 import { createEffect, createMemo, createResource, createSignal, For, type JSXElement, lazy, onMount, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
+import { Icon } from '../lib/icons';
 import { formatClock, formatDateTime } from '../lib/timezone';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
@@ -20,6 +21,7 @@ import { AlgoList } from '../trade/AlgoForm';
 import { AccountPicker, useAccount, venueMarket } from './TradePanel';
 import { setPanelMarket, targetChart } from '../workspace/store';
 import { pickPrice } from '../app/ui';
+import { PanelHeadEnd, PanelHeadStart } from '../workspace/panel-chrome';
 
 /** A coin in a row: a click shows it on the chart last used, as the account's own exchange lists it. */
 function Coin(props: { a: AccountRef; coin: string; children?: JSXElement; /** A position's side: a bar before the coin, green long, red short. */ long?: boolean }) {
@@ -74,6 +76,7 @@ export default function PositionsPanel(props: { panel: PositionsPanelState }) {
   return (
     <div class="panelcol tradepanel">
       <div class="toolbar">
+        <PanelHeadStart panelId={props.panel.id} />
         <For each={TABS}>
           {(t) => (
             <button class="tb" classList={{ on: tab() === t.id }} onClick={() => pickTab(t.id)}>
@@ -124,6 +127,7 @@ export default function PositionsPanel(props: { panel: PositionsPanelState }) {
             </button>
           </Show>
         </Show>
+        <PanelHeadEnd panelId={props.panel.id} />
       </div>
       <Show when={trade.ready()} fallback={<p class="empty">Opening the accounts…</p>}>
         <Show when={trade.accounts().length} fallback={<p class="empty">Add an account in a Trade panel (its Accounts button) to see its positions here.</p>}>
@@ -282,8 +286,8 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
             >
               Set
             </button>
-            <button class="tb" onClick={() => setEditing(false)}>
-              ✕
+            <button class="tb" aria-label="Cancel" onClick={() => setEditing(false)}>
+              <Icon name="close" size={12} />
             </button>
           </span>
         </Show>

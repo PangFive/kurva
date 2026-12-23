@@ -2,7 +2,7 @@
 export function Brand() {
   return (
     <div class="brand">
-      <img src="/muara-logo.png" width="24" height="24" alt="Muara" />
+      <img src="/muara-logo.png?v=6" width="24" height="24" alt="Muara" />
       <span class="brand-name" aria-hidden="true">
         <b>Muara</b>
       </span>

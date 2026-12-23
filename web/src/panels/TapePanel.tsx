@@ -17,6 +17,7 @@ import { doc, marketOf, patchPanel } from '../workspace/store';
 import { MarketButton } from './common';
 import { compact, MIN_USD, minLabel, palette, stepDecimals, useCanvas, type Palette } from './flow-canvas';
 import { tl } from '../lib/i18n';
+import { PanelHeadEnd, PanelHeadStart } from '../workspace/panel-chrome';
 
 const ROW = 16;
 const HEAD = 18;
@@ -167,6 +168,7 @@ export function TapePanel(props: { panel: TapePanelState }) {
   return (
     <div class="panelcol flowpanel">
       <div class="toolbar">
+        <PanelHeadStart panelId={props.panel.id} />
         <MarketButton panelId={id} market={market()} />
         <span class="spacer" />
         <Show when={STATE_LABEL[state()]}>{(label) => <span class={`conn ${state()}`}>{label()}</span>}</Show>
@@ -185,6 +187,7 @@ export function TapePanel(props: { panel: TapePanelState }) {
         <button class="tb" data-tip="Sizes in dollars or in coins" onClick={() => patchPanel(id, { unit: props.panel.unit === 'usd' ? 'coins' : 'usd' })}>
           {props.panel.unit === 'usd' ? tl('USD') : tl('Coins')}
         </button>
+        <PanelHeadEnd panelId={props.panel.id} />
       </div>
       <div class="flowcanvas" ref={host} onPointerEnter={() => setPaused(true)} onPointerLeave={() => setPaused(false)}>
         <canvas ref={canvas} />

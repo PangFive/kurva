@@ -123,6 +123,130 @@ impl Tape {
         self.step
     }
 
+    /// Monotonic counter bumped whenever columns change.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Serializes the tape's columns into a compact binary blob for IndexedDB persistence.
+    pub fn export_bytes(&self) -> Vec<u8> {
+        if self.columns.is_empty() || !(self.step > 0.0 && self.step.is_finite()) {
+            return Vec::new();
+        }
+        let total_levels: usize = self.columns.iter().map(|c| c.levels.len()).sum();
+        let mut out = Vec::with_capacity(25 + self.columns.len() * 28 + total_levels * 16);
+        out.extend_from_slice(b"MTAP");
+        out.push(1);
+        out.extend_from_slice(&self.step.to_le_bytes());
+        out.extend_from_slice(&self.price.to_le_bytes());
+        out.extend_from_slice(&(self.columns.len() as u32).to_le_bytes());
+        for col in &self.columns {
+            out.extend_from_slice(&col.time.to_le_bytes());
+            out.extend_from_slice(&col.mid.to_le_bytes());
+            out.extend_from_slice(&col.origin.to_le_bytes());
+            out.extend_from_slice(&(col.levels.len() as u32).to_le_bytes());
+            for l in &col.levels {
+                out.extend_from_slice(&l.row.to_le_bytes());
+                out.extend_from_slice(&l.coins.to_le_bytes());
+                out.extend_from_slice(&l.usd.to_le_bytes());
+            }
+        }
+        out
+    }
+
+    /// Hydrates columns from a previously exported binary blob, merging with any
+    /// live columns already sampled. Returns whether the tape changed.
+    pub fn import_bytes(&mut self, bytes: &[u8]) -> bool {
+        if bytes.len() < 25 || &bytes[0..4] != b"MTAP" || bytes[4] != 1 {
+            return false;
+        }
+        let mut pos = 5usize;
+        let read_f64 = |pos: &mut usize| -> Option<f64> {
+            let s = bytes.get(*pos..*pos + 8)?;
+            *pos += 8;
+            Some(f64::from_le_bytes(s.try_into().ok()?))
+        };
+        let read_i64 = |pos: &mut usize| -> Option<i64> {
+            let s = bytes.get(*pos..*pos + 8)?;
+            *pos += 8;
+            Some(i64::from_le_bytes(s.try_into().ok()?))
+        };
+        let read_u32 = |pos: &mut usize| -> Option<u32> {
+            let s = bytes.get(*pos..*pos + 4)?;
+            *pos += 4;
+            Some(u32::from_le_bytes(s.try_into().ok()?))
+        };
+        let read_f32 = |pos: &mut usize| -> Option<f32> {
+            let s = bytes.get(*pos..*pos + 4)?;
+            *pos += 4;
+            Some(f32::from_le_bytes(s.try_into().ok()?))
+        };
+        let (Some(step), Some(price), Some(col_count)) = (read_f64(&mut pos), read_f64(&mut pos), read_u32(&mut pos)) else {
+            return false;
+        };
+        if !(step > 0.0 && step.is_finite() && price > 0.0 && price.is_finite()) || col_count == 0 || col_count as usize > CAP * 2 {
+            return false;
+        }
+        if !self.columns.is_empty() && (!same_step(step, self.step) || !near(price, self.price)) {
+            return false;
+        }
+        let mut incoming: Vec<Column> = Vec::with_capacity((col_count as usize).min(CAP));
+        for _ in 0..col_count {
+            let (Some(time), Some(mid), Some(origin), Some(level_count)) = (read_i64(&mut pos), read_f64(&mut pos), read_f64(&mut pos), read_u32(&mut pos)) else {
+                return false;
+            };
+            if time <= 0 || !mid.is_finite() || !origin.is_finite() || level_count as usize > ROWS_CAP {
+                return false;
+            }
+            let mut levels = Vec::with_capacity(level_count as usize);
+            for _ in 0..level_count {
+                let (Some(row), Some(coins), Some(usd)) = (read_i64(&mut pos), read_f32(&mut pos), read_f32(&mut pos)) else {
+                    return false;
+                };
+                if coins.is_finite() && coins > 0.0 && usd.is_finite() && usd > 0.0 {
+                    levels.push(Level { row, coins, usd });
+                }
+            }
+            if !levels.is_empty() {
+                incoming.push(Column { time, mid, origin, levels });
+            }
+        }
+        if incoming.is_empty() {
+            return false;
+        }
+        // Merge existing live columns (prefer live over stored on identical timestamp).
+        let mut merged: Vec<Column> = incoming;
+        let before = self.columns.len();
+        for existing in self.columns.drain(..) {
+            merged.push(existing);
+        }
+        merged.sort_by_key(|c| c.time);
+        let mut dedup: VecDeque<Column> = VecDeque::with_capacity(merged.len().min(CAP));
+        for col in merged {
+            if let Some(last) = dedup.back_mut() {
+                if last.time == col.time {
+                    *last = col;
+                    continue;
+                }
+            }
+            dedup.push_back(col);
+        }
+        let newest_time = dedup.back().map_or(0, |c| c.time);
+        while dedup.len() > CAP || dedup.front().is_some_and(|c| c.time <= newest_time - CAP as i64 * PERIOD_MS) {
+            dedup.pop_front();
+        }
+        self.step = step;
+        if !(self.price > 0.0) {
+            self.price = price;
+        }
+        let changed = dedup.len() != before || before == 0;
+        self.columns = dedup;
+        if changed {
+            self.generation += 1;
+        }
+        changed
+    }
+
     /// Each column's time, oldest first.
     pub fn times(&self) -> impl Iterator<Item = i64> + '_ {
         self.columns.iter().map(|c| c.time)
@@ -390,7 +514,7 @@ pub(crate) fn paint(f: &mut Frame, view: &View<'_>, grid: &Grid, s: &Settings, l
     (lent.bases[0].to_bits(), lent.bases[1].to_bits(), history_turn.to_bits()).hash(&mut hash);
     ((view.y)(origin).to_bits(), (view.y)(origin + step * 100.0).to_bits(), step.to_bits(), origin.to_bits()).hash(&mut hash);
     (view.bar_spacing.to_bits(), plot.x.to_bits(), plot.y.to_bits(), plot.w.to_bits(), plot.h.to_bits()).hash(&mut hash);
-    (s.palette as u8, s.opacity.to_bits(), s.threshold.to_bits(), s.upper.to_bits(), s.threshold_abs.to_bits(), s.upper_abs.to_bits()).hash(&mut hash);
+    (s.palette as u8, s.opacity.to_bits(), s.threshold.to_bits(), s.upper.to_bits(), s.threshold_abs.to_bits(), s.upper_abs.to_bits(), s.gamma.to_bits()).hash(&mut hash);
     (s.lens, s.book_side as u8, s.figures, s.figures_usd, view.sides.is_some()).hash(&mut hash);
     (view.background.r, view.background.g, view.background.b).hash(&mut hash);
     let key = hash.finish();
@@ -906,6 +1030,30 @@ mod tests {
     fn sample(c: &mut Chart, at: i64, price: f64) {
         c.set_wall_clock(at);
         c.set_live_book(0.01, 0.01, vec![(price - 0.5, 5.0), (price + 0.5, 5.0)]);
+    }
+
+    #[test]
+    fn tape_export_and_import_round_trip_and_merge() {
+        let g = history();
+        let t1 = tape(&g, &[(BAR, &[(100.0, 25.0), (110.0, 40.0)]), (BAR + 3_000, &[(110.0, 80.0)])]);
+        let bytes = t1.export_bytes();
+        assert!(!bytes.is_empty());
+
+        let mut t2 = Tape::default();
+        assert!(t2.import_bytes(&bytes));
+        assert_eq!(t2.len(), 2);
+        assert_eq!(t2.step(), t1.step());
+        let times: Vec<i64> = t2.times().collect();
+        assert_eq!(times, vec![T + BAR, T + BAR + 3_000]);
+
+        // Merging a newer live sample keeps both hydrated and live columns in chronological order.
+        let mut t3 = tape(&g, &[(BAR + 6_000, &[(100.0, 99.0)])]);
+        assert!(t3.import_bytes(&bytes));
+        let merged_times: Vec<i64> = t3.times().collect();
+        assert_eq!(merged_times, vec![T + BAR, T + BAR + 3_000, T + BAR + 6_000]);
+
+        // Invalid/corrupt payloads are ignored safely.
+        assert!(!t3.import_bytes(b"corrupt"));
     }
 
     #[test]

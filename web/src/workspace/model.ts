@@ -63,9 +63,59 @@ export function tpoFits(period: string, timeframe: string): boolean {
   const split = TPO_SPLITS.find((t) => t.value === period);
   return split ? (split.session ? tfMs(timeframe) <= 3_600_000 : tfLonger(period, timeframe)) : false;
 }
-export type LinkColor = 'green' | 'blue' | 'red' | 'yellow';
+export const LINK_COLORS = ['green', 'blue', 'red', 'yellow'] as const;
+export type BuiltinLinkColor = (typeof LINK_COLORS)[number];
+/** Built-in colour ids (`green`, `blue`, `red`, `yellow`) plus any user-created link group ids. */
+export type LinkColor = string;
 
-export const LINK_COLORS: readonly LinkColor[] = ['green', 'blue', 'red', 'yellow'];
+/** Muara's signature matte-electric palette for link groups. */
+export const LINK_PALETTE: readonly { hex: string; name: string }[] = [
+  { hex: '#00d98b', name: 'Emerald' },
+  { hex: '#0077ff', name: 'Blue' },
+  { hex: '#00c3ff', name: 'Cyan' },
+  { hex: '#fe7235', name: 'Orange' },
+  { hex: '#fea735', name: 'Amber' },
+  { hex: '#fe5c47', name: 'Coral' },
+  { hex: '#b388ff', name: 'Violet' },
+  { hex: '#fcf5ef', name: 'Cream' },
+];
+
+export const DEFAULT_LINK_COLORS: Record<BuiltinLinkColor, string> = {
+  green: '#00d98b',
+  blue: '#0077ff',
+  red: '#fe5c47',
+  yellow: '#fea735',
+};
+
+export const DEFAULT_LINK_LABELS: Record<BuiltinLinkColor, string> = {
+  green: 'Green',
+  blue: 'Blue',
+  red: 'Red',
+  yellow: 'Yellow',
+};
+
+export const LINK_NAME_MAX = 32;
+export const MAX_CUSTOM_LINKS = 16;
+
+export const isBuiltinLink = (id: string): id is BuiltinLinkColor => (LINK_COLORS as readonly string[]).includes(id);
+export const isHexLinkColor = (v: unknown): v is string => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v);
+export const isValidLinkId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 32 && /^[a-z0-9_-]+$/i.test(v);
+
+/** Resolved CSS colour for a link group (custom hex override, or the built-in `--link-*` token). */
+export function linkColorOf(links: Record<string, LinkState>, id: LinkColor): string {
+  const custom = links[id]?.color;
+  if (isHexLinkColor(custom)) return custom;
+  if (isBuiltinLink(id)) return `var(--link-${id})`;
+  return LINK_PALETTE[0]!.hex;
+}
+
+/** Display label for a link group (user-edited name, or the built-in default). */
+export function linkLabelOf(links: Record<string, LinkState>, id: LinkColor): string {
+  const custom = links[id]?.name?.trim();
+  if (custom) return custom;
+  if (isBuiltinLink(id)) return DEFAULT_LINK_LABELS[id];
+  return id;
+}
 export const PANEL_TYPES: readonly PanelType[] = ['chart', 'watchlist', 'tpo', 'values', 'footprint', 'dom', 'tape', 'gex', 'trade', 'positions', 'liquidations', 'flow', 'signals', 'alerts', 'econ'];
 export const PANEL_TITLE: Record<PanelType, string> = { chart: 'Chart', watchlist: 'Watchlist', tpo: 'TPO', values: 'Values', liquidations: 'Liquidations', flow: 'Flow', signals: 'Signal', alerts: 'Alerts', dom: 'DOM', tape: 'Tape', gex: 'GEX Levels', econ: 'US Economic Calendar', trade: 'Trade · Testnet', positions: 'Positions · Testnet', footprint: 'Footprint signals' };
 
@@ -276,6 +326,10 @@ export type LayoutNode = SplitNode | TabsNode;
 export interface LinkState {
   market: string;
   timeframe: string;
+  /** Optional custom name shown in the link picker. */
+  name?: string;
+  /** Optional `#rrggbb` colour override (always set on user-created groups). */
+  color?: string;
 }
 
 /** What every chart keeps in step, whatever its link — TradingView's sync in layout. */
@@ -434,18 +488,31 @@ export function defaultWorkspace(): WorkspaceDoc {
  * switch alone putting every chart on one; a panel that reads a chart follows
  * the timeframe last set in its group.
  */
-export const panelTimeframe = (links: Record<LinkColor, LinkState>, p: Panel): string => (p.link && p.type !== 'chart' ? links[p.link].timeframe : p.timeframe);
+export const panelTimeframe = (links: Record<LinkColor, LinkState>, p: Panel): string => (p.link && p.type !== 'chart' && links[p.link] ? links[p.link]!.timeframe : p.timeframe);
 
 // ---------------------------------------------------------------- reading stored documents
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown, fallback: string): string => (typeof v === 'string' ? v : fallback);
-const isLink = (v: unknown): v is LinkColor => LINK_COLORS.includes(v as LinkColor);
 
-function readPanel(id: string, raw: unknown): Panel | null {
+function readLinkEntry(raw: unknown, fallbackColor?: string): LinkState {
+  const out: LinkState = {
+    market: isObj(raw) && isChartMarket(raw.market) ? raw.market : DEFAULT_MARKET,
+    timeframe: isObj(raw) && isTimeframe(raw.timeframe) ? raw.timeframe : DEFAULT_TIMEFRAME,
+  };
+  if (isObj(raw) && typeof raw.name === 'string') {
+    const trimmed = raw.name.trim().slice(0, LINK_NAME_MAX);
+    if (trimmed) out.name = trimmed;
+  }
+  if (isObj(raw) && isHexLinkColor(raw.color)) out.color = raw.color.toLowerCase();
+  else if (fallbackColor) out.color = fallbackColor;
+  return out;
+}
+
+function readPanel(id: string, raw: unknown, validLinks: Record<LinkColor, LinkState>): Panel | null {
   if (!isObj(raw) || !PANEL_TYPES.includes(raw.type as PanelType)) return null;
   const p = newPanel(raw.type as PanelType, {
-    link: isLink(raw.link) ? raw.link : null,
+    link: typeof raw.link === 'string' && Object.prototype.hasOwnProperty.call(validLinks, raw.link) ? raw.link : null,
     market: isChartMarket(raw.market) ? raw.market : DEFAULT_MARKET,
     timeframe: isTimeframe(raw.timeframe) ? raw.timeframe : DEFAULT_TIMEFRAME,
   });
@@ -558,25 +625,31 @@ function readNode(raw: unknown, panels: Record<string, Panel>, placed: Set<strin
 /** A stored document made safe to render, or null when it cannot be. */
 export function validate(raw: unknown): WorkspaceDoc | null {
   if (!isObj(raw) || raw.v !== 1 || !isObj(raw.panels)) return null;
+  const links: Record<LinkColor, LinkState> = {};
+  for (const c of LINK_COLORS) {
+    links[c] = readLinkEntry(isObj(raw.links) ? raw.links[c] : null);
+  }
+  if (isObj(raw.links)) {
+    let customCount = 0;
+    for (const [k, v] of Object.entries(raw.links)) {
+      if (isBuiltinLink(k) || !isValidLinkId(k)) continue;
+      if (customCount >= MAX_CUSTOM_LINKS) break;
+      const fallbackHex = LINK_PALETTE[(LINK_COLORS.length + customCount) % LINK_PALETTE.length]!.hex;
+      links[k] = readLinkEntry(v, fallbackHex);
+      customCount++;
+    }
+  }
   const panels: Record<string, Panel> = {};
   for (const [id, p] of Object.entries(raw.panels)) {
-    const panel = readPanel(id, p);
+    const panel = readPanel(id, p, links);
     if (panel) panels[id] = panel;
   }
   const placed = new Set<string>();
   const root = readNode(raw.root, panels, placed);
   if (!root) return null;
   for (const id of Object.keys(panels)) if (!placed.has(id)) delete panels[id];
-  const links = {} as Record<LinkColor, LinkState>;
-  for (const c of LINK_COLORS) {
-    const l = isObj(raw.links) ? raw.links[c] : null;
-    links[c] = {
-      market: isObj(l) && isChartMarket(l.market) ? l.market : DEFAULT_MARKET,
-      timeframe: isObj(l) && isTimeframe(l.timeframe) ? l.timeframe : DEFAULT_TIMEFRAME,
-    };
-  }
   // A linked chart showed its group's timeframe then: it stays on it, as its own from here on.
-  if (raw.ownTimeframes !== true) for (const p of Object.values(panels)) if (p.type === 'chart' && p.link) p.timeframe = links[p.link].timeframe;
+  if (raw.ownTimeframes !== true) for (const p of Object.values(panels)) if (p.type === 'chart' && p.link && links[p.link]) p.timeframe = links[p.link]!.timeframe;
   const theme: Record<string, string> = {};
   if (isObj(raw.theme)) for (const [k, v] of Object.entries(raw.theme)) if (typeof v === 'string' && v.length <= 40) theme[k] = v;
   const savedAt = Number(raw.savedAt);
@@ -722,6 +795,21 @@ export function movePanel(doc: WorkspaceDoc, panelId: string, targetId: string, 
   if (!root) return;
   doc.root = root;
   insert(doc, panelId, targetId, zone, at);
+}
+
+/** Exchange a panel with the target group's active panel; sizes stay untouched. */
+export function swapPanels(doc: WorkspaceDoc, panelId: string, targetTabsId: string): void {
+  const source = tabsOf(doc.root, panelId);
+  const target = findNode(doc.root, targetTabsId);
+  if (!source || target?.kind !== 'tabs' || source === target) return;
+  const otherId = target.active;
+  const from = source.panels.indexOf(panelId);
+  const to = target.panels.indexOf(otherId);
+  if (from === -1 || to === -1) return;
+  source.panels[from] = otherId;
+  target.panels[to] = panelId;
+  source.active = otherId;
+  target.active = panelId;
 }
 
 export function activate(doc: WorkspaceDoc, tabsId: string, panelId: string): void {

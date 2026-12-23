@@ -1,0 +1,48 @@
+/* Coloured tinted squircle icon tiles scoped to the top bar and chart toolbar.
+ * Leaves the left drawing rail, right utility rail, drawing sheet, menus, and dialogs grey. */
+
+:is(header.topbar, .chartcol > .toolbar) button > .gtile {
+  color: var(--gt);
+  background: color-mix(in srgb, var(--gt) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gt) 30%, transparent);
+}
+
+:is(header.topbar, .chartcol > .toolbar) button:not(.on):not(.cur):not(.active):not(.in) > .gtile[data-tone="cream"] {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+:is(header.topbar, .chartcol > .toolbar) button > .gtile > .ic {
+  --ic-duo: 0.36;
+}
+
+:is(header.topbar, .chartcol > .toolbar) button:hover:not(:disabled):not(.cur):not(.on):not(.active):not(.in) > .gtile {
+  color: var(--gt);
+  background: color-mix(in srgb, var(--gt) 26%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gt) 38%, transparent);
+}
+
+:is(header.topbar, .chartcol > .toolbar) button:hover:not(:disabled):not(.cur):not(.on):not(.active):not(.in) > .gtile[data-tone="cream"] {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 18%, transparent);
+}
+
+:is(header.topbar, .chartcol > .toolbar) button:active:not(:disabled):not(.cur):not(.on):not(.active):not(.in) > .gtile {
+  background: color-mix(in srgb, var(--gt) 32%, transparent);
+}
+
+:is(header.topbar, .chartcol > .toolbar) button:active:not(:disabled):not(.cur):not(.on):not(.active):not(.in) > .gtile[data-tone="cream"] {
+  background: color-mix(in srgb, var(--text) 22%, transparent);
+}
+
+:is(header.topbar, .chartcol > .toolbar) button:is(.on, .cur, .active, .in) > .gtile {
+  background: linear-gradient(145deg, var(--gt-hi), var(--gt));
+  color: var(--gt-ink);
+  box-shadow: none;
+}
+
+/* Drop the derivatives strip at fold3 (before fold4 hides .tb-word) so
+ * "Candles", "Indicators N", and "Backtest" stay visible on normal charts. */
+.chartcol > .toolbar.fold3 .mx-deriv-strip {
+  display: none;
+}

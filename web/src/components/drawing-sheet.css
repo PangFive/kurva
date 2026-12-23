@@ -7,17 +7,23 @@
 .dsheet .ds-body { flex: 1 1 auto; min-height: 0; padding: 0 12px 8px; overflow-y: auto; overscroll-behavior: contain; }
 .dsheet h3 { margin: 14px 2px 8px; font-size: .625rem; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
 .dsheet .ds-note { margin: 0 2px 8px; font-size: .75rem; }
-.dsheet .ds-pan { display: flex; align-items: center; gap: 8px; width: 100%; height: 40px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); font-size: .8125rem; color: var(--text); }
-.dsheet .ds-pan.on { border-color: var(--primary); color: var(--primary); }
+.dsheet .ds-pan { display: flex; align-items: center; gap: 10px; width: 100%; height: 44px; padding: 0 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); font-size: .8125rem; font-weight: 600; color: var(--text); }
+.dsheet .ds-pan > .gtile { width: 26px; height: 26px; border-radius: 8px; }
+.dsheet .ds-pan.on { border-color: color-mix(in oklab, var(--primary) 55%, var(--border)); background: color-mix(in oklab, var(--primary) 10%, var(--surface-2)); color: var(--text); }
 .dsheet .ds-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.dsheet .ds-tile { position: relative; border: 1px solid transparent; border-radius: 10px; background: var(--surface-2); }
-.dsheet .ds-tile.on { border-color: var(--primary); background: color-mix(in oklab, var(--primary) 12%, var(--surface-2)); }
-.dsheet .ds-pick { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 78px; padding: 12px 6px 10px; color: var(--text); }
-.dsheet .ds-tile.on .ds-pick { color: var(--primary); }
+.dsheet .ds-tile { position: relative; border: 1px solid transparent; border-radius: 14px; background: var(--surface-2); transition: background .14s, border-color .14s; }
+.dsheet .ds-tile.on { border-color: color-mix(in oklab, var(--primary) 55%, var(--border)); background: color-mix(in oklab, var(--primary) 10%, var(--surface-2)); }
+.dsheet .ds-pick { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 88px; padding: 12px 6px 10px; color: var(--text); }
+.dsheet .ds-pick > .gtile { width: 40px; height: 40px; border-radius: 13px; background: transparent; color: var(--muted); box-shadow: none; }
+.dsheet .ds-tile.on .ds-pick { color: var(--text); font-weight: 600; }
+.dsheet .ds-tile.on .ds-pick > .gtile { background: var(--gt); color: var(--gt-ink); box-shadow: none; }
+.dsheet .ds-tile:not(.on) .ds-pick:hover:not(:disabled) > .gtile { color: var(--text); background: color-mix(in oklab, var(--text) 7%, transparent); }
+.dsheet .ds-tile:not(.on) .ds-pick:active:not(:disabled) > .gtile { background: color-mix(in oklab, var(--text) 12%, transparent); }
 .dsheet .ds-pick:disabled { opacity: 0.4; }
-.dsheet .ds-pick span { display: -webkit-box; max-width: 100%; overflow: hidden; font-size: .6875rem; line-height: 1.25; text-align: center; -webkit-line-clamp: 2; -webkit-box-orient: vertical; text-box: normal; }
+.dsheet .ds-pick:disabled > .gtile { opacity: 1; }
+.dsheet .ds-pick > span:not(.gtile) { display: -webkit-box; max-width: 100%; overflow: hidden; font-size: .6875rem; line-height: 1.25; text-align: center; -webkit-line-clamp: 2; -webkit-box-orient: vertical; text-box: normal; }
 .dsheet .ds-star { position: absolute; top: 2px; right: 2px; display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; color: var(--dim); }
-.dsheet .ds-star.on { color: #f5b301; }
+.dsheet .ds-star.on { color: #fea735; }
 .dsheet .ds-actions { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); flex: none; border-top: 1px solid var(--border); }
 .dsheet .ds-actions button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 56px; padding: 6px 2px; color: var(--muted); font-size: .625rem; }
 .dsheet .ds-actions button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

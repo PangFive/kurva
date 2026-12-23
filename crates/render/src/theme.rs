@@ -59,14 +59,8 @@ impl Default for Theme {
             label_background: Color::hex(0x24242a),
             countdown_background: Color::hex(0x24242a),
             countdown_text: Color::hex(0xededf0),
-            study_palette: [
-                Color::hex(0x6b9bff),
-                Color::hex(0xff9800),
-                Color::hex(0xb39ddb),
-                Color::hex(0x22b07d),
-                Color::hex(0xfdd835),
-                Color::hex(0xe5484d),
-            ],
+            // The indicator lines' colours, in order: the same list the studies name theirs from.
+            study_palette: std::array::from_fn(|i| Color::parse(muara_core::studies::LINE_PALETTE[i]).unwrap_or(Color::hex(0xff9800))),
             drawing: Color::hex(0x6b9bff),
             drawing_selected: Color::hex(0x93b6ff),
             alert: Color::hex(0xd9a33a),

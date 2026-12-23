@@ -198,7 +198,7 @@ export function FormulaEditor(props: { id?: string; seed?: { name: string; sourc
           </span>
           <span class="spacer" />
           <button class="x isd-x" aria-label={tl('Close')} onClick={close}>
-            ✕
+            <Icon name="close" size={14} />
           </button>
         </header>
         <div class="fx-body">

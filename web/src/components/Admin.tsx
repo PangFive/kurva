@@ -10,6 +10,7 @@ import { admin, type AdminStatus, KIND_CHOICES, type Kind, type PairConfig, pair
 import { errorText } from '../lib/api';
 import { confirmDialog } from '../lib/dialog';
 import { ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
+import { Icon } from '../lib/icons';
 import { tl, tlf } from '../lib/i18n';
 import { symbolOf, venueLabel } from '../lib/markets';
 import { formatDateTime } from '../lib/timezone';
@@ -222,7 +223,7 @@ function Dashboard(props: { onLocked(): void }) {
                 )}
               </Show>
               <button type="button" class="dim" aria-label={tl('Stop recording this pair')} data-tip={tl('Take it out of the config. Its files stay until the janitor next passes.')} onClick={() => removePair(i())}>
-                ✕
+                <Icon name="close" size={12} />
               </button>
             </div>
             <div class="set-row">

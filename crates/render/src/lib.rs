@@ -34,5 +34,5 @@ pub mod walls;
 pub use chart::{Chart, Cursor, Event, Legend, Magnet, StudyMeta};
 pub use color::Color;
 pub use drawings::{Anchor, Dash, DrawingKind, DrawingShape, DrawingStyle, Level};
-pub use paint::{Align, Baseline, Batch, Frame, IconCmd, ImageCmd, Rect, TextCmd};
+pub use paint::{Align, Baseline, Batch, Frame, HeatmapCmd, IconCmd, ImageCmd, Rect, TextCmd};
 pub use theme::Theme;

@@ -401,6 +401,13 @@ pub const FORMULA_COLORS: [(&str, &str, &str); 12] = [
     ("gray", "#787b86", "#787b8626"),
 ];
 
+/// The colours an indicator's lines start with, in order. A lone line takes the first
+/// (the orange CVD is read in); a study of several takes the next for each, a band's
+/// upper and lower sharing one. The chart's theme starts its indicator slots from the
+/// same list (`muara_render::theme::Theme`), so a line left without a colour of its own
+/// follows it, and a user's own pick for a slot moves every line that uses it.
+pub const LINE_PALETTE: [&str; 6] = ["#ff9800", "#29b6f6", "#b388ff", "#26a69a", "#f06292", "#ffeb3b"];
+
 pub static STUDIES: [StudyDefinition; 78] = [
     StudyDefinition { kind: StudyKind::Ema, short: "EMA", group: Group::Price, params: &[p("length", 50, 2, 1000)] },
     StudyDefinition { kind: StudyKind::Sma, short: "SMA", group: Group::Price, params: &[p("length", 50, 2, 1000)] },
@@ -492,8 +499,8 @@ pub static STUDIES: [StudyDefinition; 78] = [
     StudyDefinition { kind: StudyKind::MarginRate, short: "Borrow Yearly Interest Rate", group: Group::Feed(49), params: &[] },
     StudyDefinition { kind: StudyKind::GrayscaleOi, short: "Grayscale Holdings", group: Group::Feed(50), params: &[] },
     // `palette` 0..11 (Aurora..Ink); `opacity` and `threshold` in percent; `profile` right edge; `model` 1..3.
-    StudyDefinition { kind: StudyKind::LiqHeat, short: "Liquidation Heatmap", group: Group::Price, params: &[p("palette", 1, 0, 16), p("opacity", 85, 10, 100), StudyParam { name: "threshold", default: 0.0, min: 0.0, max: 90.0, step: 0.01 }, p("profile", 1, 0, 1), p("model", 1, 1, 3), StudyParam { name: "ceiling", default: 70.0, min: 1.0, max: 100.0, step: 0.01 }, p("lens", 0, 0, 4), p("show", 0, 0, 2), p("keyLevels", 0, 0, 1), p("screenRange", 0, 0, 1), p("cellValues", 1, 0, 1), p("magnifier", 1, 0, 1), p("magnifierSize", 1, 0, 3), p("values", 0, 0, 1), amount("thresholdAmount"), amount("ceilingAmount")] },
-    StudyDefinition { kind: StudyKind::BookHeat, short: "Liquidity Heatmap", group: Group::Price, params: &[p("palette", 0, 0, 18), p("opacity", 100, 10, 100), StudyParam { name: "threshold", default: 0.0, min: 0.0, max: 90.0, step: 0.01 }, p("profile", 1, 0, 1), p("walls", 1, 0, 1), p("wallRange", 3, 1, 10), StudyParam { name: "ceiling", default: 20.0, min: 1.0, max: 100.0, step: 0.01 }, p("show", 0, 0, 2), p("exchanges", 0, 0, 1), p("unit", 0, 0, 1), p("screenRange", 0, 0, 1), p("style3d", 0, 0, 1), p("cellValues", 1, 0, 1), p("magnifier", 1, 0, 1), p("magnifierSize", 1, 0, 3), p("values", 0, 0, 1), p("profileSource", 0, 0, 2), p("profileGrid", 0, 0, 10_000), amount("thresholdAmount"), amount("ceilingAmount"), p("bookSide", 0, 0, 3), p("depthCurve", 1, 0, 1), p("liveTape", 1, 0, 1), p("extendRight", 0, 0, 1)] },
+    StudyDefinition { kind: StudyKind::LiqHeat, short: "Liquidation Heatmap", group: Group::Price, params: &[p("palette", 1, 0, 16), p("opacity", 85, 10, 100), StudyParam { name: "threshold", default: 0.0, min: 0.0, max: 90.0, step: 0.01 }, p("profile", 1, 0, 1), p("model", 1, 1, 3), StudyParam { name: "ceiling", default: 70.0, min: 1.0, max: 100.0, step: 0.01 }, p("lens", 0, 0, 4), p("show", 0, 0, 2), p("keyLevels", 0, 0, 1), p("screenRange", 0, 0, 1), p("cellValues", 1, 0, 1), p("magnifier", 1, 0, 1), p("magnifierSize", 1, 0, 3), p("values", 0, 0, 1), amount("thresholdAmount"), amount("ceilingAmount"), StudyParam { name: "gamma", default: 1.0, min: 0.25, max: 4.0, step: 0.05 }] },
+    StudyDefinition { kind: StudyKind::BookHeat, short: "Liquidity Heatmap", group: Group::Price, params: &[p("palette", 0, 0, 18), p("opacity", 100, 10, 100), StudyParam { name: "threshold", default: 0.0, min: 0.0, max: 90.0, step: 0.01 }, p("profile", 1, 0, 1), p("walls", 1, 0, 1), p("wallRange", 3, 1, 10), StudyParam { name: "ceiling", default: 20.0, min: 1.0, max: 100.0, step: 0.01 }, p("show", 0, 0, 2), p("exchanges", 0, 0, 1), p("unit", 0, 0, 1), p("screenRange", 0, 0, 1), p("style3d", 0, 0, 1), p("cellValues", 1, 0, 1), p("magnifier", 1, 0, 1), p("magnifierSize", 1, 0, 3), p("values", 0, 0, 1), p("profileSource", 0, 0, 2), p("profileGrid", 0, 0, 10_000), amount("thresholdAmount"), amount("ceilingAmount"), p("bookSide", 0, 0, 3), p("depthCurve", 0, 0, 1), p("liveTape", 1, 0, 1), p("extendRight", 0, 0, 1), StudyParam { name: "gamma", default: 1.0, min: 0.25, max: 4.0, step: 0.05 }] },
     // `source` 0 Derive and Deribit, 1 Derive, 2 Deribit; how many call and put walls.
     StudyDefinition { kind: StudyKind::Gex, short: "GEX Levels", group: Group::Price, params: &[p("source", 3, 0, 7), p("calls", 2, 1, 5), p("puts", 3, 1, 5), p("show", 7, 0, 7), p("label", 0, 0, 1), p("width", 1, 1, 4), p("asset", 0, 0, 12), p("maxDist", 0, 0, 100)] },
     StudyDefinition { kind: StudyKind::SessionTpo, short: "Session TPO", group: Group::Price, params: &[p("period", 0, 0, 2), p("sessions", 10, 1, 60), p("rowTicks", 0, 0, 1_000_000), p("rowsTarget", 100, 20, 400), p("valueArea", 70, 30, 95), p("block", 0, 0, 6), p("blockColour", 0, 0, 1), p("lines", 1, 0, 1), p("reach", 0, 0, 2), p("side", 2, 0, 2), p("source", 0, 0, 1), p("sideWidth", 18, 3, 80), p("sideLines", 1, 0, 1), p("sideReach", 0, 0, 1), p("labels", 1, 0, 1), p("gap", 1, 0, 1), p("opacity", 100, 10, 100), p("tooltip", 1, 0, 1)] },
@@ -1009,12 +1016,12 @@ pub fn compute_study_with(spec: &StudySpec, candles: &[Candle], inputs: &StudyIn
         StudyKind::Sma => study.lines.push(StudyLine::line("sma", label, indicators::sma(&close, param(0)))),
         StudyKind::Bb => {
             let b = indicators::bollinger(&close, param(0), param(1) as f64);
-            study.lines = vec![StudyLine::line("upper", "Upper", b.upper), StudyLine::line("basis", "Basis", b.basis), StudyLine::line("lower", "Lower", b.lower)];
+            study.lines = vec![StudyLine::inked("upper", "Upper", b.upper, LINE_PALETTE[1]), StudyLine::inked("basis", "Basis", b.basis, LINE_PALETTE[0]), StudyLine::inked("lower", "Lower", b.lower, LINE_PALETTE[1])];
             study.fills = vec![StudyFill::between("upper", "lower", "fill", BAND_FILL)];
         }
         StudyKind::Keltner => {
             let (basis, atr, k) = (indicators::ema(&close, param(0)), indicators::atr(candles, param(2)), spec.number(1));
-            study.lines = vec![StudyLine::inked("upper", "Upper", mixed(&basis, &atr, 1.0, k), "#2962ff"), StudyLine::inked("basis", "Basis", basis.clone(), "#2962ff"), StudyLine::inked("lower", "Lower", mixed(&basis, &atr, 1.0, -k), "#2962ff")];
+            study.lines = vec![StudyLine::inked("upper", "Upper", mixed(&basis, &atr, 1.0, k), LINE_PALETTE[1]), StudyLine::inked("basis", "Basis", basis.clone(), LINE_PALETTE[0]), StudyLine::inked("lower", "Lower", mixed(&basis, &atr, 1.0, -k), LINE_PALETTE[1])];
             study.fills = vec![StudyFill::between("upper", "lower", "fill", BAND_FILL)];
         }
         StudyKind::Ichimoku => (study.lines, study.fills) = ichimoku(candles, &close, [param(0), param(1), param(2)], param(3)),
@@ -1038,8 +1045,8 @@ pub fn compute_study_with(spec: &StudySpec, candles: &[Candle], inputs: &StudyIn
             // Histogram first so the lines are drawn over the bars.
             study.lines = vec![
                 StudyLine { kind: LineType::Histogram, ..StudyLine::line("histogram", "Histogram", m.histogram) },
-                StudyLine::line("macd", "MACD", m.macd),
-                StudyLine::line("signal", "Signal", m.signal),
+                StudyLine::inked("macd", "MACD", m.macd, LINE_PALETTE[0]),
+                StudyLine::inked("signal", "Signal", m.signal, LINE_PALETTE[1]),
             ];
         }
         // Its marks are minutes the server measured, not anything the candles
@@ -1075,7 +1082,8 @@ pub fn compute_study_with(spec: &StudySpec, candles: &[Candle], inputs: &StudyIn
             let line = param(2) == 1;
             let pick = |k: usize| -> Series { bars.iter().map(|b| b.map(|b| b[k])).collect() };
             let hidden = |key: &'static str, label: &'static str, values: Series| StudyLine { style: LineStyle::None, badge: false, ..StudyLine::line(key, label, values) };
-            let close = StudyLine { style: if line { LineStyle::Solid } else { LineStyle::None }, color: Some(OI_COLOR), width: 1.5, ..StudyLine::line("close", if usd { "OI $" } else { "OI" }, pick(3)) };
+            // Drawn as candles, the closes are the fourth line and carry the colour the first would.
+            let close = StudyLine { style: if line { LineStyle::Solid } else { LineStyle::None }, color: (!line).then_some(LINE_PALETTE[0]), width: 1.5, ..StudyLine::line("close", if usd { "OI $" } else { "OI" }, pick(3)) };
             study.lines = if line { vec![close] } else { vec![hidden("open", "O", pick(0)), hidden("high", "H", pick(1)), hidden("low", "L", pick(2)), close] };
             if !line {
                 study.candles = bars;
@@ -1085,11 +1093,9 @@ pub fn compute_study_with(spec: &StudySpec, candles: &[Candle], inputs: &StudyIn
     study
 }
 
-const OI_COLOR: &str = "#f0b90b";
 /// The feed studies' up and down, the order book's emerald and burnt orange.
 const FEED_UP: u32 = 0x00c805d9;
 const FEED_DOWN: u32 = 0xfa5000d9;
-const FEED_LINE: &str = "#e9b949";
 
 /// A feed folded into the bars: each bar the samples that start inside it,
 /// summed where `sum` (a flow), else the last of them, carried on where none
@@ -1181,11 +1187,11 @@ fn feed_series(kind: StudyKind, candles: &[Candle], inputs: &StudyInputs<'_>) ->
         }
         StudyKind::Taker => vec![histogram("net", "Taker buy - sell", primary)],
         StudyKind::Premium => vec![histogram("premium", "Premium", primary)],
-        StudyKind::LongShort => vec![StudyLine { width: 1.5, ..StudyLine::inked("ratio", "L/S Ratio", primary, FEED_LINE) }],
-        StudyKind::FearGreed => vec![StudyLine { width: 1.5, ..StudyLine::inked("index", "Fear & Greed", primary, FEED_LINE) }],
-        StudyKind::FutSpot => vec![StudyLine { width: 1.5, ..StudyLine::inked("ratio", "Futures/Spot", primary, FEED_LINE) }],
-        StudyKind::FutCvd => vec![StudyLine { width: 1.5, ..StudyLine::inked("cvd", "Futures CVD", primary, "#00c805") }],
-        StudyKind::SpotCvd => vec![StudyLine { width: 1.5, ..StudyLine::inked("cvd", "Spot CVD", primary, FEED_LINE) }],
+        StudyKind::LongShort => vec![StudyLine { width: 1.5, ..StudyLine::line("ratio", "L/S Ratio", primary) }],
+        StudyKind::FearGreed => vec![StudyLine { width: 1.5, ..StudyLine::line("index", "Fear & Greed", primary) }],
+        StudyKind::FutSpot => vec![StudyLine { width: 1.5, ..StudyLine::line("ratio", "Futures/Spot", primary) }],
+        StudyKind::FutCvd => vec![StudyLine { width: 1.5, ..StudyLine::line("cvd", "Futures CVD", primary) }],
+        StudyKind::SpotCvd => vec![StudyLine { width: 1.5, ..StudyLine::line("cvd", "Spot CVD", primary) }],
         StudyKind::ObDepth | StudyKind::AggSpotDepth | StudyKind::AggFutDepth => vec![
             StudyLine { width: 1.5, ..StudyLine::inked("bid", "Bid", primary, "#00c805") },
             StudyLine { width: 1.5, ..StudyLine::inked("ask", "Ask", secondary, "#fa5000") },
@@ -1199,7 +1205,7 @@ fn feed_series(kind: StudyKind, candles: &[Candle], inputs: &StudyInputs<'_>) ->
         | StudyKind::AggFutDepthDelta => vec![histogram("net", "Delta", primary)],
         StudyKind::AggFutVol | StudyKind::AggSpotVol => vec![histogram("total", "Volume", primary)],
         StudyKind::ObDepthRatio | StudyKind::AggSpotDepthRatio | StudyKind::AggFutDepthRatio => {
-            vec![StudyLine { width: 1.5, ..StudyLine::inked("ratio", "Ratio", primary, FEED_LINE) }]
+            vec![StudyLine { width: 1.5, ..StudyLine::line("ratio", "Ratio", primary) }]
         }
         StudyKind::Whale1 | StudyKind::Whale2 | StudyKind::Whale3 | StudyKind::Whale4 | StudyKind::OiDelta => {
             vec![histogram("whale", "Value", primary)]
@@ -1208,7 +1214,7 @@ fn feed_series(kind: StudyKind, candles: &[Candle], inputs: &StudyInputs<'_>) ->
         | StudyKind::OiMc | StudyKind::LsAcc | StudyKind::LsTopPos | StudyKind::LsTopAcc
         | StudyKind::NetLong | StudyKind::NetShort | StudyKind::IndexPrice | StudyKind::Basis
         | StudyKind::MarketCap | StudyKind::PremiumIdx | StudyKind::MarginRate | StudyKind::GrayscaleOi => {
-            vec![StudyLine { width: 1.5, ..StudyLine::inked("val", "Value", primary, FEED_LINE) }]
+            vec![StudyLine { width: 1.5, ..StudyLine::line("val", "Value", primary) }]
         }
         _ => Vec::new(),
     };
@@ -1250,11 +1256,11 @@ fn ichimoku(candles: &[Candle], close: &Series, lengths: [usize; 3], shift: usiz
     let unbadged = |line: StudyLine| StudyLine { badge: false, ..line };
     (
         vec![
-            StudyLine::inked("conversion", "Conversion", conversion.clone(), "#2962ff"),
-            StudyLine::inked("base", "Base", base.clone(), "#b71c1c"),
-            unbadged(StudyLine::inked("lagging", "Lagging", behind, "#43a047")),
-            unbadged(StudyLine::inked("leadA", "Lead A", ahead(&span_a), "#a5d6a7")),
-            unbadged(StudyLine::inked("leadB", "Lead B", ahead(&span_b), "#ef9a9a")),
+            StudyLine::inked("conversion", "Conversion", conversion.clone(), LINE_PALETTE[0]),
+            StudyLine::inked("base", "Base", base.clone(), LINE_PALETTE[1]),
+            unbadged(StudyLine::inked("lagging", "Lagging", behind, LINE_PALETTE[2])),
+            unbadged(StudyLine::inked("leadA", "Lead A", ahead(&span_a), LINE_PALETTE[3])),
+            unbadged(StudyLine::inked("leadB", "Lead B", ahead(&span_b), LINE_PALETTE[4])),
         ],
         vec![StudyFill { upper: "leadA", lower: "leadB", key: "cloudUp", color: "#43a04733", crossed_key: "cloudDown", crossed_color: "#f4433633", rgba: 0 }],
     )
@@ -1391,8 +1397,6 @@ pub fn cvd_bars(candles: &[Candle], anchor: Option<usize>) -> (Vec<Option<[f64; 
     (bars, known)
 }
 
-const CVD_COLOR: &str = "#2962ff";
-const CVD_EMA_COLOR: &str = "#ff9800";
 
 /// Cumulative volume delta, as a line or as candles of each bar's move, with an
 /// EMA of it where asked. Bars with no taker buys hold nothing ([`cvd_bars`]),
@@ -1416,12 +1420,12 @@ fn cvd(candles: &[Candle], spec: &StudySpec) -> (Vec<StudyLine>, Vec<Option<[f64
     };
     let mut lines = if as_candles {
         let hidden = |key: &'static str, label: &'static str, values: Series| StudyLine { style: LineStyle::None, badge: false, ..StudyLine::line(key, label, values) };
-        vec![hidden("open", "O", pick(0)), hidden("high", "H", pick(1)), hidden("low", "L", pick(2)), StudyLine { style: LineStyle::None, color: Some(CVD_COLOR), ..StudyLine::line("cvd", "CVD", close.clone()) }]
+        vec![hidden("open", "O", pick(0)), hidden("high", "H", pick(1)), hidden("low", "L", pick(2)), StudyLine { style: LineStyle::None, color: Some(LINE_PALETTE[0]), ..StudyLine::line("cvd", "CVD", close.clone()) }]
     } else {
-        vec![StudyLine { width: 1.5, ..StudyLine::inked("cvd", "CVD", close.clone(), CVD_COLOR) }]
+        vec![StudyLine { width: 1.5, ..StudyLine::line("cvd", "CVD", close.clone()) }]
     };
     if smooth > 0 {
-        lines.push(StudyLine { color: Some(CVD_EMA_COLOR), ..StudyLine::line("ema", format!("EMA {smooth}"), indicators::ema(&close, smooth)) });
+        lines.push(StudyLine { color: Some(LINE_PALETTE[1]), ..StudyLine::line("ema", format!("EMA {smooth}"), indicators::ema(&close, smooth)) });
     }
     (lines, if as_candles { bars } else { Vec::new() }, stats)
 }
@@ -1926,7 +1930,7 @@ fn swing_map(candles: &[Candle], left: usize, right: usize) -> (Vec<StudyLine>, 
         ("Avg drop", avg(&dn_pct).map_or_else(na, |v| fixed(v, 2) + "%")),
         ("Avg drop time", avg(&dn_dur).map_or_else(na, format_duration)),
     ];
-    let line = StudyLine { color: Some("#8ab4f8"), width: 2.0, ..StudyLine::line("zigzag", "Swings", zigzag) };
+    let line = StudyLine { width: 2.0, ..StudyLine::line("zigzag", "Swings", zigzag) };
     (vec![line], markers, stats)
 }
 
@@ -2409,6 +2413,34 @@ mod tests {
     }
 
     #[test]
+    fn a_lone_line_starts_in_the_first_palette_colour_and_a_band_pairs_its_edges() {
+        let t0 = parse_iso("2026-08-03").unwrap();
+        let bars: Vec<Candle> = (0..80).map(|i| Candle { open_time: t0 + i * HOUR, open: 100.0, high: 102.0 + (i % 5) as f64, low: 98.0, close: 100.0 + (i % 7) as f64, volume: 10.0, quote_volume: None, taker_buy: Some(5.0) }).collect();
+        let colors = |spec: &str| -> Vec<(&'static str, Option<&'static str>)> { compute_study(&parse_studies(spec, 12)[0], &bars).lines.iter().map(|l| (l.key, l.color)).collect() };
+        // No colour of its own: the chart gives the first indicator slot, whatever the study's place.
+        assert_eq!(colors("ema:20"), [("ema", None)]);
+        assert_eq!(colors("rsi:14"), [("rsi", None)]);
+        assert_eq!(colors("cvd:0:0:0"), [("cvd", None)]);
+        // CVD with its average: the line first, the average the next colour.
+        assert_eq!(colors("cvd:0:0:10"), [("cvd", None), ("ema", Some(LINE_PALETTE[1]))]);
+        // A band: the middle the first colour, the upper and lower one other.
+        assert_eq!(colors("bb:20:2"), [("upper", Some(LINE_PALETTE[1])), ("basis", Some(LINE_PALETTE[0])), ("lower", Some(LINE_PALETTE[1]))]);
+        let kc = colors("keltner:20:2:10");
+        assert_eq!((kc[0].1, kc[1].1, kc[2].1), (Some(LINE_PALETTE[1]), Some(LINE_PALETTE[0]), Some(LINE_PALETTE[1])));
+        // MACD: the histogram has no line colour; MACD takes the first, the signal the next.
+        assert_eq!(colors("macd:12:26:9"), [("histogram", None), ("macd", Some(LINE_PALETTE[0])), ("signal", Some(LINE_PALETTE[1]))]);
+        assert_eq!(colors("stochrsi:14:14:3:3"), [("k", None), ("d", None)]);
+        // The VWAP's own line stays blue.
+        assert_eq!(colors("vwap:0:0:0:0")[0], ("vwap", Some("#2962ff")));
+        // Its bands keep their own blues, one step darker each, not the palette's other hues.
+        let bands = colors("vwap:0:1:2:3");
+        assert_eq!(bands.iter().find(|l| l.0 == "upper1").map(|l| l.1), Some(Some("#6b7fb8")));
+        assert_eq!(bands.iter().find(|l| l.0 == "lower1").map(|l| l.1), Some(Some("#6b7fb8")));
+        assert_eq!(bands.iter().find(|l| l.0 == "upper2").map(|l| l.1), Some(Some("#5a6da3")));
+        assert_eq!(bands.iter().find(|l| l.0 == "lower3").map(|l| l.1), Some(Some("#4a5c8f")));
+    }
+
+    #[test]
     fn volume_delta_reads_the_exchanges_buyers_and_says_when_it_cannot() {
         let t0 = parse_iso("2026-08-03").unwrap();
         let bar = |i: i64, close: f64, volume: f64, taker_buy: Option<f64>| Candle { open_time: t0 + i * HOUR, open: 100.0, high: 110.0, low: 90.0, close, volume, quote_volume: None, taker_buy };
@@ -2641,12 +2673,37 @@ mod feed_tests {
 
     #[test]
     fn the_book_heatmap_s_side_and_depth_inputs_are_written_only_where_set() {
+        // An id that leaves the depth curve out reads it as off: both sides, the live tape on, not extended, gamma 1.0.
         let old = "bookheat:0:100:7:1:1:3:21:0:0:0:0:0:1:1:1:0";
         let spec = &parse_studies(old, 1)[0];
-        assert_eq!(&spec.params[20..], &[0.0, 1.0, 1.0, 0.0], "both sides, the depth curve and the live tape on, not extended");
+        assert_eq!(&spec.params[20..], &[0.0, 0.0, 1.0, 0.0, 1.0]);
         assert_eq!(spec.id(), old);
-        let set = "bookheat:0:100:0:1:1:3:20:0:0:0:0:0:1:1:1:0:0:0:0:0:2:0";
+        // A bare id is the same heatmap, written with its sixteen always-written inputs.
+        let bare = &parse_studies("bookheat", 1)[0];
+        assert_eq!(&bare.params[20..], &[0.0, 0.0, 1.0, 0.0, 1.0]);
+        assert_eq!(bare.id().split(':').count(), 1 + 16, "{}", bare.id());
+        assert_eq!(parse_studies(&bare.id(), 1)[0], *bare);
+        // An explicit 0 at input 21 is the default, so the id is written without it, and reads the same.
+        let zero = "bookheat:0:100:0:1:1:3:20:0:0:0:0:0:1:1:1:0:0:0:0:0:0:0";
+        let off = &parse_studies(zero, 1)[0];
+        assert_eq!(off.params[21], 0.0);
+        assert_eq!(off.id(), "bookheat:0:100:0:1:1:3:20:0:0:0:0:0:1:1:1:0");
+        assert_eq!(parse_studies(&off.id(), 1)[0], *off);
+        // Switched on, it is written as 1 and survives the round trip.
+        let on_id = "bookheat:0:100:0:1:1:3:20:0:0:0:0:0:1:1:1:0:0:0:0:0:0:1";
+        let on = &parse_studies(on_id, 1)[0];
+        assert_eq!(on.params[21], 1.0);
+        assert_eq!(on.id(), on_id);
+        assert_eq!(parse_studies(&on.id(), 1)[0], *on);
+        // It stays on beside later inputs that are set.
+        let set = "bookheat:0:100:0:1:1:3:20:0:0:0:0:0:1:1:1:0:0:0:0:0:2:1";
         assert_eq!(parse_studies(set, 1)[0].id(), set);
+        let with_gamma = "bookheat:0:100:0:1:1:3:20:0:0:0:0:0:1:1:1:0:0:0:0:0:0:1:1:0:1.6";
+        assert_eq!(parse_studies(with_gamma, 1)[0].id(), with_gamma);
+        // Off with a later input set: its 0 is written, so the id keeps the later input.
+        let off_gamma = "bookheat:0:100:0:1:1:3:20:0:0:0:0:0:1:1:1:0:0:0:0:0:0:0:1:0:1.6";
+        assert_eq!(parse_studies(off_gamma, 1)[0].params[21], 0.0);
+        assert_eq!(parse_studies(off_gamma, 1)[0].id(), off_gamma);
     }
 
     #[test]

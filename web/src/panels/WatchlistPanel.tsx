@@ -31,6 +31,7 @@ import type { SymbolCard } from '../engine/protocol';
 import { tfLabel } from '../lib/timeframes';
 import { coinLogoOf, coinSparkOf, ensureMarketLogos, exchangeLogoOf, Logo, MarketList, readIconMode, Spark, SymbolIcon } from './MarketList';
 import './symbol-card.css';
+import { PanelHeadEnd, PanelHeadStart } from '../workspace/panel-chrome';
 
 interface Row {
   last: number;
@@ -225,7 +226,7 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
   onCleanup(() => clearTimeout(hoverTimer));
 
   const current = (): string | null => {
-    if (props.panel.link) return doc.links[props.panel.link].market;
+    if (props.panel.link && doc.links[props.panel.link]) return doc.links[props.panel.link]!.market;
     const chart = targetChart();
     return chart ? marketOf(chart) : null;
   };
@@ -248,9 +249,17 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
   const [wlWidth, setWlWidth] = createSignal(320);
   onMount(() => {
     ensureMarketLogos();
-    const ro = new ResizeObserver(([e]) => setWlWidth(Math.round(e!.contentRect.width)));
+    let frame = 0;
+    let nextW = wlWidth();
+    const ro = new ResizeObserver(([e]) => {
+      nextW = Math.round(e!.contentRect.width);
+      if (frame === 0) frame = requestAnimationFrame(() => { frame = 0; setWlWidth(nextW); });
+    });
     ro.observe(panelRoot);
-    onCleanup(() => ro.disconnect());
+    onCleanup(() => {
+      if (frame !== 0) cancelAnimationFrame(frame);
+      ro.disconnect();
+    });
   });
   const wlSize = () => (wlWidth() < 250 ? 'xs' : wlWidth() < 340 ? 'nar' : wlWidth() < 400 ? 'mid' : undefined);
   const wlIconSize = () => (wlSize() === 'xs' ? 20 : wlSize() === 'nar' ? 26 : 30);
@@ -293,7 +302,7 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
   // hours, its returns from a week to a year, and its technical rating on the
   // timeframe of the chart it follows (crates/core/src/rating.rs).
   const cardTimeframe = () => {
-    if (props.panel.link) return doc.links[props.panel.link].timeframe;
+    if (props.panel.link && doc.links[props.panel.link]) return doc.links[props.panel.link]!.timeframe;
     const chart = targetChart();
     return chart ? timeframeOf(chart) : '1h';
   };
@@ -556,6 +565,7 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
   return (
     <div class="panelcol wl" ref={panelRoot}>
       <div class="wl-top">
+        <PanelHeadStart panelId={id} />
         <div class="wl-tabs">
           <button type="button" class="wl-tab" classList={{ active: tab() === 'market' }} onClick={() => setTab('market')}>
             {tl('Market')}
@@ -582,6 +592,7 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
         <button class="iconbtn" data-tip="Add a market" onClick={() => addSymbol(items().length)}>
           <Icon name="plus" size={13} />
         </button>
+        <PanelHeadEnd panelId={id} />
       </div>
       <Show
         when={tab() === 'watchlist'}

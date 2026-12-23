@@ -3,7 +3,6 @@
  * Keyboard shortcuts go to the focused panel.
  */
 import { Brand } from '../components/Brand';
-import { drawFavs, FavBar, favsOnChart } from '../panels/DrawingRail';
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { lazy } from '../lib/lazy';
 import type { Command } from '../components/CommandPalette';
@@ -12,7 +11,7 @@ import { lastPrice, onEngineFailure, send } from '../engine/client';
 import { api } from '../lib/api';
 import { deviceZone, formatClock, LOCAL_ZONE, offsetMinutes, timeZone, zoneLabel } from '../lib/timezone';
 import { useDismiss } from '../lib/dismiss';
-import { Icon } from '../lib/icons';
+import { Icon, IconTile } from '../lib/icons';
 import { tabTitle } from '../lib/tab-title';
 import { CHART_THEME, FONT_BOLD, FONT_PX, SCHEME, TEXT_SCALE, UI_THEME } from '../lib/theme';
 import { stepTimeframe, TIMEFRAMES } from '../lib/timeframes';
@@ -30,10 +29,11 @@ import { watchAnnouncements } from '../lib/announcement';
 import { AnnouncementBar } from '../components/AnnouncementBar';
 import { online, tellPresence } from '../lib/presence';
 import { Layout, panelTitle } from '../workspace/Layout';
+import { WidgetPage } from '../workspace/WidgetPage';
 import { ChartPanel } from '../panels/ChartPanel';
 
 import { WorkspaceTabs } from '../components/Workspaces';
-import { addPanel, LINK_COLORS, newPanel, PANEL_TITLE, PANEL_TYPES, removePanel, tabsOf, TPO_SPLITS, type ChartPanelState, type DropZone, type LayoutNode, type Panel, type PanelType, type WatchlistPanelState } from '../workspace/model';
+import { addPanel, linkLabelOf, newPanel, PANEL_TITLE, PANEL_TYPES, removePanel, tabsOf, TPO_SPLITS, type ChartPanelState, type DropZone, type LayoutNode, type Panel, type PanelType, type WatchlistPanelState } from '../workspace/model';
 import {
   detached,
   doc,
@@ -56,6 +56,7 @@ import {
 } from '../workspace/store';
 import { CAPTURE_KEY, chartControllers, closeOverlay, covered, cycleMagnet, isTypingTarget, journalOpen, MAGNET_KEY, mobile, mobileMenu, openAdmin, overlay, panelSteps, setJournalOpen, setOverlay, setTrainingOpen, TOOL_KEYS, TRAINING_CHART, trainingOpen } from './ui';
 import { tl, tlf } from '../lib/i18n';
+import '../components/bar-tiles.css';
 
 // Dialogs opened now and then load when first opened: nobody needs them to see a chart.
 const SymbolSearch = lazy(() => import('../components/SymbolSearch').then((m) => ({ default: m.SymbolSearch })));
@@ -119,7 +120,7 @@ function commands(): Command[] {
   for (const type of PANEL_TYPES) for (const [zone, where] of zones) list.push({ group: 'New panel', label: `${tl(PANEL_TITLE[type])} — ${tl(where)}`, run: () => addNear(type, zone) });
   if (focus) {
     list.push({ group: 'Link', label: 'Unlink this panel', run: () => setPanelLink(focus.id, null) });
-    for (const color of LINK_COLORS) list.push({ group: 'Link', label: `Link this panel to ${color}`, run: () => setPanelLink(focus.id, color) });
+    for (const id of Object.keys(doc.links)) list.push({ group: 'Link', label: `Link this panel to ${linkLabelOf(doc.links, id)}`, run: () => setPanelLink(focus.id, id) });
     list.push({ group: 'Panel', label: `Close ${panelTitle(focus)}`, run: () => update((d) => removePanel(d, focus.id)) });
   }
   list.push(
@@ -153,7 +154,7 @@ function stepWatchlist(panel: Panel, step: number): boolean {
   if (!list || list.markets.length === 0) return false;
   // What the list drives: its link, the panel asked from, or the last chart.
   const target = panel.type === 'watchlist' ? targetChart() : panel;
-  const current = list.link ? doc.links[list.link].market : target ? marketOf(target) : null;
+  const current = list.link && doc.links[list.link] ? doc.links[list.link]!.market : target ? marketOf(target) : null;
   // Markets as shown: not section headers, nor what a folded section hides.
   const rows = visible(list.markets, list.collapsed).map((i) => list.markets[i]!).filter((m) => !isSection(m));
   if (rows.length === 0) return false;
@@ -298,6 +299,9 @@ function applyTheme(): void {
       else document.documentElement.style.removeProperty(t.css);
     });
   }
+  createEffect(() => {
+    document.documentElement.dataset.scheme = doc.theme[SCHEME.name] || 'dark';
+  });
 }
 
 function Health() {
@@ -361,9 +365,9 @@ function LayoutIcon() {
     return out;
   };
   return (
-    <svg viewBox="0 0 20 14" width="20" height="14" aria-hidden="true">
+    <svg class="ic" viewBox="0 0 20 14" width="20" height="14" aria-hidden="true">
       <For each={cells()}>
-        {([x, y, w, h, chart]) => <rect x={1 + x * 18} y={1 + y * 12} width={w * 18} height={h * 12} fill={chart ? 'currentColor' : 'none'} fill-opacity="0.3" stroke="currentColor" stroke-width="1" />}
+        {([x, y, w, h, chart]) => <rect x={1 + x * 18} y={1 + y * 12} width={w * 18} height={h * 12} rx="2" fill={chart ? 'currentColor' : 'none'} fill-opacity="0.24" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />}
       </For>
     </svg>
   );
@@ -419,35 +423,35 @@ function RightRail() {
   return (
     <aside class="mx-right-rail" aria-label="Panels">
       <button class="mx-rr-btn" classList={{ on: isActiveType('watchlist') }} data-tip="Watchlist & symbol details" onClick={() => focusOrOpen('watchlist')}>
-        <Icon name="list" size={16} />
+        <IconTile name="list" size={14} />
       </button>
       <button class="mx-rr-btn" classList={{ on: isActiveType('dom') }} data-tip="Order book (DOM)" onClick={() => focusOrOpen('dom')}>
-        <Icon name="levels" size={16} />
+        <IconTile name="book" size={14} />
       </button>
       <button class="mx-rr-btn" classList={{ on: isActiveType('liquidations') }} data-tip="Trades & liquidations" onClick={() => focusOrOpen('liquidations')}>
-        <Icon name="alarm" size={16} />
+        <IconTile name="bolt" size={14} />
       </button>
       <button class="mx-rr-btn" classList={{ on: isActiveType('values') }} data-tip="Market values & momentum" onClick={() => focusOrOpen('values')}>
-        <Icon name="indicators" size={16} />
+        <IconTile name="pulse" size={14} />
       </button>
       <button class="mx-rr-btn" classList={{ on: isActiveType('flow') }} data-tip="Net order flow" onClick={() => focusOrOpen('flow')}>
-        <Icon name="vprofile" size={16} />
+        <IconTile name="swap" size={14} />
       </button>
       <button class="mx-rr-btn" classList={{ on: isActiveType('gex') }} data-tip="Options GEX Key Levels" onClick={() => focusOrOpen('gex')}>
-        <Icon name="gamma" size={16} />
+        <IconTile name="gamma" size={14} />
       </button>
       <span class="spacer" />
       <button class="mx-rr-btn" data-tip="Layouts & split grids" onClick={() => setOverlay({ kind: 'palette' })}>
-        <Icon name="layout" size={15} />
+        <IconTile name="layout" size={14} />
       </button>
       <button class="mx-rr-btn" data-tip="Chart & UI settings" onClick={() => setOverlay({ kind: 'settings' })}>
-        <Icon name="settings" size={16} />
+        <IconTile name="settings" size={14} />
       </button>
       <button class="mx-rr-btn" data-tip="Admin: recorder, pairs and retention" onClick={openAdmin}>
-        <Icon name="disk" size={15} />
+        <IconTile name="database" size={14} />
       </button>
       <button class="mx-rr-btn" data-tip="Keyboard shortcuts (?)" onClick={() => setOverlay({ kind: 'help' })}>
-        <Icon name="command" size={15} />
+        <IconTile name="keyboard" size={14} />
       </button>
     </aside>
   );
@@ -567,6 +571,11 @@ function onContextMenu(e: MouseEvent): void {
 const IS_CRAWLER = /bot\b|crawler|spider|slurp|facebookexternalhit|bingpreview|embedly|preview/i.test(navigator.userAgent);
 
 export function App() {
+  const widgetId = new URLSearchParams(location.search).get('widget');
+  if (widgetId) {
+    applyTheme();
+    return <WidgetPage panelId={widgetId} />;
+  }
   const [engineError, setEngineError] = createSignal<string | null>(null);
   /** The top bar's two layout menus: the saved and recommended layouts, and the charts on screen. */
   const [topMenu, setTopMenu] = createSignal<'layouts' | 'grid' | null>(null);
@@ -615,8 +624,10 @@ export function App() {
     // the rest of that update, and a phone has no console to read it in.
     const told = new Set<string>();
     addEventListener('error', (e) => {
-      // Another site's script says only "Script error.", or names its own address.
-      if ((e.filename && !e.filename.startsWith(location.origin)) || /^Script error/.test(e.message) || told.has(e.message)) return;
+      // Another site's script says only "Script error.", or names its own address. A ResizeObserver that
+      // could not deliver everything within one frame says so as an error too; nothing failed and nothing
+      // is lost (the next frame delivers it), so it is never shown.
+      if ((e.filename && !e.filename.startsWith(location.origin)) || /^Script error|^ResizeObserver loop/.test(e.message) || told.has(e.message)) return;
       told.add(e.message);
       toast({ tone: 'warn', title: 'Something went wrong', body: e.message }, 20_000);
     });
@@ -651,13 +662,13 @@ export function App() {
         <WorkspaceTabs />
         <span class="spacer" />
         <button class="item" data-tip="Commands (/ or Ctrl K)" onClick={() => setOverlay({ kind: 'palette' })}>
-          <Icon name="command" size={12} /> <span>{tl('Commands')}</span> <kbd>/</kbd>
+          <IconTile name="command" size={12} compact /> <span>{tl('Commands')}</span> <kbd>/</kbd>
         </button>
         <button class="item" classList={{ on: journalOpen() }} data-tip="Trading journal: every long and short position you draw" onClick={() => (setTrainingOpen(false), setJournalOpen(!journalOpen()))}>
-          <Icon name="pencil" size={12} /> <span>{tl('Journal')}</span>
+          <IconTile name="journal" size={12} compact /> <span>{tl('Journal')}</span>
         </button>
         <button class="item" classList={{ on: trainingOpen() }} data-tip="Paper trading at live prices" onClick={() => (setJournalOpen(false), setTrainingOpen(!trainingOpen()))}>
-          <Icon name="indicators" size={12} /> <span>{tl('Training')}</span>
+          <IconTile name="target" size={12} compact /> <span>{tl('Training')}</span>
         </button>
         <span class="layout-at end">
           <button class="item icon" classList={{ on: topMenu() === 'grid' }} data-tip="Charts on screen, and what they keep in step" aria-label={tl('Charts on screen')} onPointerDown={(e) => e.stopPropagation()} onClick={() => toggle('grid')}>
@@ -669,20 +680,20 @@ export function App() {
         </span>
         <Health />
         <button class="item icon alerts-btn" data-tip="Price alerts" onClick={showAlertsPanel}>
-          <Icon name="alarm" size={13} />
+          <IconTile name="bell" size={12} compact />
           <Show when={unread() > 0}>
             <span class="al-badge">{unread()}</span>
           </Show>
         </button>
         <Clock />
         <button class="item icon" data-tip="Settings and colours" onClick={() => setOverlay({ kind: 'settings' })}>
-          <Icon name="settings" size={16} />
+          <IconTile name="settings" size={12} compact />
         </button>
         <button class="item icon" data-tip="Admin: recorder, pairs and retention" onClick={openAdmin}>
-          <Icon name="disk" size={16} />
+          <IconTile name="database" size={12} compact />
         </button>
         <button class="item icon" data-tip="Keyboard shortcuts (?)" onClick={() => setOverlay({ kind: 'help' })}>
-          <span>?</span>
+          <IconTile name="help" size={12} compact />
         </button>
       </header>
       <main style={{ display: 'flex', 'flex-direction': 'column', 'min-height': '0', overflow: 'hidden', position: 'relative' }}>
@@ -707,10 +718,6 @@ export function App() {
         </Show>
       </main>
       <StatusBar />
-      {/* A phone has its starred tools in the chart's bottom bar instead. */}
-      <Show when={!mobile() && favsOnChart() && drawFavs().length > 0}>
-        <FavBar />
-      </Show>
       <Overlays />
       {/* Keyed: opened again on another formula, it starts over on that one. */}
       <Show when={editing()} keyed>

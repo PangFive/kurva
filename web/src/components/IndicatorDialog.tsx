@@ -9,6 +9,7 @@
 import { For, Show, type JSX, onCleanup, onMount } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { tl } from '../lib/i18n';
+import { Icon } from '../lib/icons';
 import { SHOW_INTERVALS } from '../lib/study-visibility';
 import './indicator-dialog.css';
 
@@ -66,7 +67,7 @@ export function IndicatorDialog(props: {
             <header>
               <span class="isd-heading">{tl(heading())}</span>
               <button class="isd-x" aria-label={tl('Close')} onClick={() => props.onDone()}>
-                ✕
+                <Icon name="close" size={14} />
               </button>
             </header>
             <div class="isd-body">{props.children}</div>

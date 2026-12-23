@@ -8,8 +8,8 @@
 import { For, Show } from 'solid-js';
 import { armedTool, cycleMagnet, magnet, setArmedTool, setLayersOpen, type ChartController } from '../app/ui';
 import { tl, tlf } from '../lib/i18n';
-import { Icon } from '../lib/icons';
-import { drawFavs, favsOnChart, GROUPS, showFavsOnChart, toggleDrawFav, toolName, TOOLS } from '../panels/DrawingRail';
+import { Icon, IconTile } from '../lib/icons';
+import { drawFavs, favsOnChart, GROUPS, showFavsOnChart, toggleDrawFav, toneOfDrawKind, toolName, TOOLS } from '../panels/DrawingRail';
 import './drawing-sheet.css';
 
 
@@ -28,7 +28,7 @@ export function DrawingSheet(props: { target: () => ChartController | undefined;
     return (
       <div class="ds-tile" classList={{ on: armedTool() === kind }}>
         <button class="ds-pick" disabled={offline() !== null} onClick={() => pick(kind)}>
-          <Icon name={t.icon} size={24} />
+          <IconTile name={t.icon} tone={toneOfDrawKind(kind)} size={20} />
           <span>{tl(toolName(kind))}</span>
         </button>
         <button class="ds-star" classList={{ on: fav() }} aria-pressed={fav()} aria-label={tlf('Favourite: {0}', tl(toolName(kind)))} onClick={() => toggleDrawFav(kind)}>
@@ -51,7 +51,7 @@ export function DrawingSheet(props: { target: () => ChartController | undefined;
         <div class="ds-body">
           <Show when={offline()}>{(why) => <p class="ds-note warn">{tlf('Drawings are saved on the Muara server, which is not reachable ({0}).', why())}</p>}</Show>
           <button class="ds-pan" classList={{ on: armedTool() === '' }} onClick={() => pick('')}>
-            <Icon name="pointer" size={16} />
+            <IconTile name="pointer" tone="blue" size={14} />
             {tl('Select and pan')}
           </button>
           <Show when={drawFavs().length > 0}>

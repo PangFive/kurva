@@ -3,22 +3,29 @@
  * by dragging a tab onto another group's centre or edge — or onto a tab
  * strip, between its tabs, which reorders them.
  */
-import { createEffect, createSignal, For, Match, on, onCleanup, Show, Switch, type JSX } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch } from 'solid-js';
 import { lazy } from '../lib/lazy';
-import { chartControllers, controllersChanged, covered, dragging, mobile, mobileMenu, mobileView, setDragging, setJournalOpen, setMobile, setMobileMenu, setMobileView, setOverlay, setSharedRail, setTrainingOpen } from '../app/ui';
+import { chartControllers, controllersChanged, covered, dragging, mobile, mobileMenu, mobileView, setJournalOpen, setMobile, setMobileMenu, setMobileView, setOverlay, setSharedRail, setTrainingOpen } from '../app/ui';
 import { DrawingRail } from '../panels/DrawingRail';
 import { useDismiss } from '../lib/dismiss';
 import { unread } from '../lib/alerts';
-import { Icon, type IconName } from '../lib/icons';
+import { Icon, IconTile, type IconName } from '../lib/icons';
 import { Brand } from '../components/Brand';
 import { symbolOf } from '../lib/markets';
 import { tfLabel } from '../lib/timeframes';
 import { ChartPanel } from '../panels/ChartPanel';
-import { activate, addPanel, bareChart, LINK_COLORS, movePanel, newPanel, PANEL_TITLE, PANEL_TYPES, removePanel, setSizes, tabsOf, type DropZone, type LayoutNode, type Panel, type PanelType, type SplitNode, type TabsNode } from './model';
-import { doc, focusedPanelId, focusPanel, marketOf, maximized, setMaximized, setPanelLink, targetChart, timeframeOf, update } from './store';
+import { activate, addPanel, bareChart, findNode, movePanel, newPanel, PANEL_TITLE, PANEL_TYPES, removePanel, setSizes, swapPanels, tabsOf, type DropZone, type LayoutNode, type Panel, type PanelType, type SplitNode, type TabsNode, type WorkspaceDoc } from './model';
+import { doc, focusedPanelId, focusPanel, marketOf, maximized, saveNow, setMaximized, targetChart, timeframeOf, toggleMaximized, update } from './store';
+import { dragTarget, registerDragRoot, startPanelDrag, type DragTarget, type DragUnit } from './drag';
+import { activePanelIds, clearPanelCache, panelNode, schedulePrunePanelCache } from './panel-cache';
 import { activeWorkspace, switchWorkspace, workspaceTabs } from './workspaces';
 import { tl, tlf } from '../lib/i18n';
 import { WorkspaceMenu } from '../components/Workspaces';
+import { AnchoredMenu, PanelTypeItems } from './GroupTools';
+import { PanelHeadEnd, PanelHeadStart, panelHeadRow, registerPanelChrome } from './panel-chrome';
+import { LinkPicker } from './LinkPicker';
+import './panel-chrome.css';
+import './phone-layout.css';
 
 const LayoutsMenu = lazy(() => import('../components/LayoutsMenu').then((m) => ({ default: m.LayoutsMenu })));
 
@@ -44,18 +51,18 @@ const PANEL_ICON: Record<PanelType, IconName> = {
   chart: 'candles',
   tpo: 'tpo',
   watchlist: 'list',
-  values: 'indicators',
+  values: 'pulse',
   footprint: 'footprint',
-  dom: 'levels',
-  tape: 'realTime',
+  dom: 'book',
+  tape: 'tape',
   gex: 'gamma',
-  trade: 'long',
+  trade: 'wallet',
   positions: 'layers',
-  liquidations: 'alarm',
-  flow: 'vprofile',
-  signals: 'forecast',
-  alerts: 'alarm',
-  econ: 'daterange',
+  liquidations: 'bolt',
+  flow: 'swap',
+  signals: 'signal',
+  alerts: 'bell',
+  econ: 'calendar',
 };
 
 export function panelTitle(p: Panel): string {
@@ -76,7 +83,7 @@ export function panelTitle(p: Panel): string {
 /** Phones and narrow windows: one chart and a menu, not splits. A phone on its
  *  side is wider than that but short, and touch: still one chart, not twenty
  *  too small to read. The same query is in styles.css. */
-const MOBILE_QUERY = '(max-width: 760px), (max-height: 500px) and (pointer: coarse)';
+export const MOBILE_QUERY = '(max-width: 760px), (max-height: 500px) and (pointer: coarse)';
 
 function useMedia(query: string): () => boolean {
   const media = matchMedia(query);
@@ -93,6 +100,7 @@ const shownCharts = (node: LayoutNode): number =>
 
 export function Layout() {
   const narrow = useMedia(MOBILE_QUERY);
+  setMobile(narrow());
   createEffect(() => setMobile(narrow()));
   onCleanup(() => setMobile(false));
   createEffect(() => {
@@ -108,6 +116,14 @@ export function Layout() {
     const m = maximized();
     if (m !== null && (narrow() || doc.root.kind !== 'split' || !tabsOf(doc.root, m))) setMaximized(null);
   });
+  // Keep active split-tree panels alive across moves/swaps; dispose inactive or removed ones once updates settle.
+  const treeShown = () => !narrow() || (mobileView() === 'layout' && Object.keys(doc.panels).length > 1);
+  createEffect(() => {
+    if (!treeShown()) return;
+    activePanelIds(doc.root);
+    Object.keys(doc.panels).length;
+    schedulePrunePanelCache();
+  });
   return (
     <div class="workspace" classList={{ mobile: narrow(), covered: covered(), 'has-max': maximized() !== null }}>
       <Show when={shared()}>
@@ -116,8 +132,9 @@ export function Layout() {
       <Show
         when={narrow()}
         fallback={
-          <div class="wsroot">
-            <NodeView node={doc.root} />
+          <div class="wsroot" ref={(el) => { registerDragRoot(el); onCleanup(() => registerDragRoot(null)); }}>
+            <CachedLayoutTree />
+            <DragOverlay />
           </div>
         }
       >
@@ -253,8 +270,9 @@ function MobileShell() {
         }
       >
         <div class="mlayout-shell">
-          <div class="wsroot mlayout-root">
-            <NodeView node={doc.root} />
+          <div class="wsroot mlayout-root" ref={(el) => { registerDragRoot(el); onCleanup(() => registerDragRoot(null)); }}>
+            <CachedLayoutTree />
+            <DragOverlay />
           </div>
           <div class="mlayout-bar">
             <button class="iconbtn burger" aria-label={tl('Menu')} onClick={() => setMobileMenu(true)}>
@@ -272,9 +290,7 @@ function MobileShell() {
               title={tl('Open selected chart full screen')}
               onClick={() => setMobileView('single')}
             >
-              <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M14 10l6-6M15 4h5v5M10 14l-6 6M4 15v5h5" />
-              </svg>
+              <Icon name="expand" size={15} />
             </button>
           </div>
         </div>
@@ -285,7 +301,7 @@ function MobileShell() {
           <section class="msheet">
             <header class="mhead">
               <span class="mhead-tab">
-                <Icon name={PANEL_ICON[panel().type]} size={14} />
+                <IconTile name={PANEL_ICON[panel().type]} size={13} />
                 <span class="mhead-title">{panelTitle(panel())}</span>
               </span>
               <span class="spacer" />
@@ -304,7 +320,7 @@ function MobileShell() {
         <section class="msheet">
           <header class="mhead">
             <span class="mhead-tab">
-              <Icon name="plus" size={14} />
+              <IconTile name="plus" size={13} />
               <span class="mhead-title">{tl('New workspace')}</span>
             </span>
             <span class="spacer" />
@@ -328,7 +344,7 @@ function MobileShell() {
         <section class="msheet">
           <header class="mhead">
             <span class="mhead-tab">
-              <Icon name="layout" size={14} />
+              <IconTile name="layout" size={13} />
               <span class="mhead-title">{tl('Layouts')}</span>
             </span>
             <span class="spacer" />
@@ -365,17 +381,17 @@ function MobileShell() {
             <For each={workspaceTabs()}>
               {(tab) => (
                 <button classList={{ cur: tab.id === activeWorkspace() }} onClick={() => selectWorkspace(tab.id)}>
-                  <Icon name="layers" size={16} />
+                  <IconTile name="layers" size={15} />
                   <span class="grow">{tab.name}</span>
                 </button>
               )}
             </For>
             <button classList={{ cur: newWsOpen() }} onClick={openNewWorkspace}>
-              <Icon name="plus" size={16} />
+              <IconTile name="plus" size={15} />
               <span class="grow">{tl('New workspace')}</span>
             </button>
             <button classList={{ cur: layoutsOpen() }} onClick={openLayouts}>
-              <Icon name="layout" size={16} />
+              <IconTile name="layout" size={15} />
               <span class="grow">{tl('Layouts')}</span>
             </button>
             <Show when={charts().length > 1}>
@@ -394,7 +410,7 @@ function MobileShell() {
                       setMobileView('single');
                     }}
                   >
-                    <Icon name={c.type === 'chart' && c.tpo ? 'tpo' : 'candles'} size={16} />
+                    <IconTile name={c.type === 'chart' && c.tpo ? 'tpo' : 'candles'} size={15} />
                     <span class="grow">{panelTitle(c)}</span>
                   </button>
                 )}
@@ -407,7 +423,7 @@ function MobileShell() {
             <For each={PANEL_TYPES.filter((t) => t !== 'chart' && t !== 'tpo')}>
               {(type) => (
                 <button classList={{ cur: open()?.type === type }} onClick={() => show(type)}>
-                  <Icon name={PANEL_ICON[type]} size={16} />
+                  <IconTile name={PANEL_ICON[type]} size={15} />
                   <span class="grow">{tl(PANEL_TITLE[type])}</span>
                   <Show when={type === 'alerts' && unread() > 0}>
                     <span class="al-badge">{unread()}</span>
@@ -425,7 +441,7 @@ function MobileShell() {
                 setMobileMenu(false);
               }}
             >
-              <Icon name="pencil" size={16} />
+              <IconTile name="journal" size={15} />
               <span class="grow">{tl('Journal')}</span>
             </button>
             <button
@@ -437,19 +453,19 @@ function MobileShell() {
                 setMobileMenu(false);
               }}
             >
-              <Icon name="indicators" size={16} />
+              <IconTile name="target" size={15} />
               <span class="grow">{tl('Training')}</span>
             </button>
             <button onClick={overlay('palette')}>
-              <Icon name="layout" size={15} />
+              <IconTile name="command" size={15} />
               <span class="grow">{tl('Commands')}</span>
             </button>
             <button onClick={overlay('settings')}>
-              <Icon name="settings" size={16} />
+              <IconTile name="settings" size={15} />
               <span class="grow">{tl('Settings')}</span>
             </button>
             <button onClick={overlay('help')}>
-              <Icon name="command" size={15} />
+              <IconTile name="keyboard" size={15} />
               <span class="grow">{tl('Shortcuts')}</span>
             </button>
           </div>
@@ -457,6 +473,11 @@ function MobileShell() {
       </Show>
     </>
   );
+}
+
+function CachedLayoutTree() {
+  onCleanup(clearPanelCache);
+  return <NodeView node={doc.root} />;
 }
 
 function NodeView(props: { node: LayoutNode }) {
@@ -475,48 +496,144 @@ function SplitView(props: { node: SplitNode }) {
   const [active, setActive] = createSignal(-1);
   const sizes = () => live() ?? props.node.sizes;
 
-  const startDrag = (index: number, e: PointerEvent) => {
-    if (mobile()) return;
-    e.preventDefault();
-    const gutter = e.currentTarget as HTMLElement;
-    gutter.setPointerCapture(e.pointerId);
+  const resetPair = (index: number) => {
+    const next = [...props.node.sizes];
+    const half = (next[index]! + next[index + 1]!) / 2;
+    next[index] = half;
+    next[index + 1] = half;
+    update((d) => setSizes(d, props.node.id, next));
+  };
+
+  const nudgePair = (index: number, dir: -1 | 1, big: boolean) => {
     const row = props.node.dir === 'row';
     const rect = el.getBoundingClientRect();
-    const total = row ? rect.width : rect.height;
+    const total = Math.max(1, row ? rect.width : rect.height);
+    const initial = [...props.node.sizes];
+    const pair = initial[index]! + initial[index + 1]!;
+    const min = Math.min(pair / 2, MIN_CELL / total);
+    const step = (big ? 0.08 : 0.025) * dir;
+    const a = Math.max(min, Math.min(pair - min, initial[index]! + step));
+    const next = [...initial];
+    next[index] = a;
+    next[index + 1] = pair - a;
+    update((d) => setSizes(d, props.node.id, next));
+  };
+
+  const startDrag = (index: number, e: PointerEvent) => {
+    if (e.pointerType !== 'touch' && e.button !== 0) return;
+    if (e.cancelable) e.preventDefault();
+    const gutter = e.currentTarget as HTMLElement;
+    const pointerId = e.pointerId;
+    try {
+      gutter.setPointerCapture(pointerId);
+    } catch {
+      // Fall back to window listeners if capture is rejected.
+    }
+    const row = props.node.dir === 'row';
+    const rect = el.getBoundingClientRect();
+    const total = Math.max(1, row ? rect.width : rect.height);
     const start = row ? e.clientX : e.clientY;
     const initial = [...props.node.sizes];
     const pair = initial[index]! + initial[index + 1]!;
     const min = Math.min(pair / 2, MIN_CELL / total);
+    let latestPos = start;
+    let rafId = 0;
+    let finished = false;
     setActive(index);
-    const move = (ev: PointerEvent) => {
-      const delta = ((row ? ev.clientX : ev.clientY) - start) / total;
+
+    const computeNext = (pos: number): number[] => {
+      const delta = (pos - start) / total;
       const a = Math.max(min, Math.min(pair - min, initial[index]! + delta));
       const next = [...initial];
       next[index] = a;
       next[index + 1] = pair - a;
-      setLive(next);
+      return next;
     };
-    const end = () => {
+
+    const flush = () => {
+      rafId = 0;
+      if (finished) return;
+      setLive(computeNext(latestPos));
+    };
+
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      if (ev.cancelable) ev.preventDefault();
+      latestPos = row ? ev.clientX : ev.clientY;
+      if (rafId === 0) rafId = requestAnimationFrame(flush);
+    };
+
+    const onTouchMove = (ev: TouchEvent) => {
+      if (ev.cancelable) ev.preventDefault();
+    };
+
+    const end = (ev?: Event) => {
+      if (finished) return;
+      if (ev instanceof PointerEvent && ev.pointerId !== pointerId) return;
+      finished = true;
+      if (rafId !== 0) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
       gutter.removeEventListener('pointermove', move);
       gutter.removeEventListener('pointerup', end);
       gutter.removeEventListener('pointercancel', end);
-      const final = live();
+      gutter.removeEventListener('lostpointercapture', end);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+      window.removeEventListener('touchmove', onTouchMove);
+      try {
+        if (gutter.hasPointerCapture(pointerId)) gutter.releasePointerCapture(pointerId);
+      } catch {
+        // Already released.
+      }
+      const moved = Math.abs(latestPos - start) > 0.5;
+      const final = moved ? computeNext(latestPos) : live();
       setLive(null);
       setActive(-1);
       if (final) update((d) => setSizes(d, props.node.id, final));
     };
+
     gutter.addEventListener('pointermove', move);
     gutter.addEventListener('pointerup', end);
     gutter.addEventListener('pointercancel', end);
+    gutter.addEventListener('lostpointercapture', end);
+    window.addEventListener('pointermove', move, { passive: false });
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+    if (e.pointerType === 'touch') window.addEventListener('touchmove', onTouchMove, { passive: false });
   };
 
   return (
-    <div ref={el} class={`split ${props.node.dir}`}>
+    <div ref={el} class={`split ${props.node.dir}`} classList={{ resizing: active() !== -1 }}>
       <For each={props.node.children}>
         {(child, i) => (
           <>
             <Show when={i() > 0}>
-              <div class="gutter" classList={{ active: active() === i() - 1 }} onPointerDown={(e) => startDrag(i() - 1, e)} />
+              <div
+                class="gutter"
+                classList={{ active: active() === i() - 1 }}
+                role="separator"
+                aria-orientation={props.node.dir === 'row' ? 'vertical' : 'horizontal'}
+                aria-label={tl('Resize panels')}
+                tabIndex={mobile() ? undefined : 0}
+                onPointerDown={(e) => startDrag(i() - 1, e)}
+                onDblClick={() => resetPair(i() - 1)}
+                onKeyDown={(e) => {
+                  const row = props.node.dir === 'row';
+                  if (row && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+                    e.preventDefault();
+                    nudgePair(i() - 1, e.key === 'ArrowLeft' ? -1 : 1, e.shiftKey);
+                  } else if (!row && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+                    e.preventDefault();
+                    nudgePair(i() - 1, e.key === 'ArrowUp' ? -1 : 1, e.shiftKey);
+                  } else if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    resetPair(i() - 1);
+                  }
+                }}
+              />
             </Show>
             <div class="cell" style={{ flex: `${sizes()[i()] ?? 1} 1 0` }}>
               <NodeView node={child} />
@@ -528,42 +645,205 @@ function SplitView(props: { node: SplitNode }) {
   );
 }
 
-const HINT: Record<DropZone, JSX.CSSProperties> = {
-  center: { inset: '0' },
-  left: { left: '0', top: '0', bottom: '0', width: '50%' },
-  right: { right: '0', top: '0', bottom: '0', width: '50%' },
-  top: { left: '0', right: '0', top: '0', height: '50%' },
-  bottom: { left: '0', right: '0', bottom: '0', height: '50%' },
-};
+/** Two groups trade what they hold; each slot keeps its own size. */
+function swapGroups(d: WorkspaceDoc, aId: string, bId: string): void {
+  const a = findNode(d.root, aId);
+  const b = findNode(d.root, bId);
+  if (a?.kind !== 'tabs' || b?.kind !== 'tabs' || a === b) return;
+  [a.panels, b.panels] = [b.panels, a.panels];
+  [a.active, b.active] = [b.active, a.active];
+}
 
-function zoneAt(e: DragEvent, el: HTMLElement): DropZone {
-  const r = el.getBoundingClientRect();
-  const x = (e.clientX - r.left) / r.width;
-  const y = (e.clientY - r.top) / r.height;
-  const edge = Math.min(x, 1 - x, y, 1 - y);
-  if (edge > 0.22) return 'center';
-  if (edge === x) return 'left';
-  if (edge === 1 - x) return 'right';
-  return edge === y ? 'top' : 'bottom';
+/**
+ * The layout change for a move that ended on `target`. The drag engine (drag.ts) has already put the
+ * lifted element back; it glides every panel that changed slot once this returns.
+ * - centre of another panel: swap (a whole group trades with the group under it; a tab trades with
+ *   the panel that group shows);
+ * - thin edge band: dock beside it;
+ * - tab strip, or a lone panel's header for a torn-out tab: join its tabs.
+ */
+function commitDrop(unit: DragUnit, panelId: string, tabsId: string, target: DragTarget): void {
+  if (target.kind === 'slot') {
+    update((d) => movePanel(d, panelId, target.tabsId, 'center', target.at));
+  } else if (target.zone === 'center') {
+    if (unit === 'group') update((d) => swapGroups(d, tabsId, target.tabsId));
+    else update((d) => swapPanels(d, panelId, target.tabsId));
+  } else {
+    update((d) => movePanel(d, panelId, target.tabsId, target.zone));
+  }
+}
+
+/** Where a dragged panel will land: a thin line at an edge it docks beside, or the place among a strip's tabs. */
+function DragOverlay() {
+  const [lastEdge, setLastEdge] = createSignal<Extract<DragTarget, { kind: 'zone' }> | null>(null);
+  const [lastSlot, setLastSlot] = createSignal<Extract<DragTarget, { kind: 'slot' }> | null>(null);
+  const [lastBand, setLastBand] = createSignal<Extract<DragTarget, { kind: 'slot' }> | null>(null);
+  const edge = () => {
+    const t = dragTarget();
+    return t?.kind === 'zone' && !t.isSwap ? t : null;
+  };
+  const slotAt = () => {
+    const t = dragTarget();
+    return t?.kind === 'slot' && !t.band ? t : null;
+  };
+  const bandAt = () => {
+    const t = dragTarget();
+    return t?.kind === 'slot' && t.band ? t : null;
+  };
+
+  createEffect(() => {
+    if (!dragging()) {
+      setLastEdge(null);
+      setLastSlot(null);
+      setLastBand(null);
+      return;
+    }
+    const e = edge();
+    if (e) setLastEdge(e);
+    const s = slotAt();
+    if (s) setLastSlot(s);
+    const b = bandAt();
+    if (b) setLastBand(b);
+  });
+
+  return (
+    <Show when={dragging()}>
+      <div class="drag-overlay">
+        <div
+          class="dropedge"
+          classList={{ on: edge() !== null }}
+          style={
+            lastEdge()
+              ? {
+                  transform: `translate3d(${lastEdge()!.x}px, ${lastEdge()!.y}px, 0)`,
+                  width: `${lastEdge()!.width}px`,
+                  height: `${lastEdge()!.height}px`,
+                }
+              : undefined
+          }
+        />
+        <div
+          class="dropband"
+          classList={{ on: bandAt() !== null }}
+          style={
+            lastBand()
+              ? {
+                  transform: `translate3d(${lastBand()!.x}px, ${lastBand()!.y}px, 0)`,
+                  width: `${lastBand()!.width ?? 0}px`,
+                  height: `${lastBand()!.height}px`,
+                }
+              : undefined
+          }
+        >
+          <span class="dropband-label">{tl('Add as tab')}</span>
+        </div>
+        <div
+          class="tabslot"
+          classList={{ on: slotAt() !== null }}
+          style={
+            lastSlot()
+              ? {
+                  transform: `translate3d(${lastSlot()!.x}px, ${lastSlot()!.y}px, 0)`,
+                  height: `${lastSlot()!.height}px`,
+                }
+              : undefined
+          }
+        />
+      </div>
+    </Show>
+  );
 }
 
 function TabsView(props: { node: TabsNode }) {
-  const [zone, setZone] = createSignal<DropZone | null>(null);
-  /** Over the tab strip: the place among the tabs a tab let go would take, and where to mark it. */
-  const [slot, setSlot] = createSignal<{ at: number; x: number } | null>(null);
   let tabsEl!: HTMLDivElement;
-  let list!: HTMLDivElement;
-  const slotAt = (e: DragEvent) => {
-    const box = list.getBoundingClientRect();
-    const tabs = [...list.querySelectorAll<HTMLElement>(':scope > .tab')].map((t) => t.getBoundingClientRect());
-    const at = tabs.findIndex((r) => e.clientX < r.left + r.width / 2);
-    const edge = at === -1 ? (tabs.at(-1)?.right ?? box.left) : tabs[at]!.left;
-    return { at: at === -1 ? tabs.length : at, x: edge - box.left + list.scrollLeft };
-  };
+  let listEl: HTMLDivElement | undefined;
+  let bodyHost!: HTMLDivElement;
+  let moreBtn: HTMLButtonElement | undefined;
   const [adding, setAdding] = createSignal(false);
-  useDismiss(adding, () => setAdding(false));
+  const [moreOpen, setMoreOpen] = createSignal(false);
+  const [ovLeft, setOvLeft] = createSignal(false);
+  const [ovRight, setOvRight] = createSignal(false);
   const active = () => doc.panels[props.node.active];
   const focused = () => props.node.panels.includes(focusedPanelId() ?? '');
+
+  const syncOverflow = () => {
+    const el = listEl;
+    if (!el) {
+      setOvLeft(false);
+      setOvRight(false);
+      return;
+    }
+    setOvLeft(el.scrollLeft > 1);
+    setOvRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+  };
+
+  createEffect(() => {
+    const shown = props.node.panels.length > 1;
+    props.node.panels.join(',');
+    if (!shown) {
+      setOvLeft(false);
+      setOvRight(false);
+      return;
+    }
+    const el = listEl;
+    if (!el) return;
+    let frame = 0;
+    const schedule = () => {
+      if (frame === 0) frame = requestAnimationFrame(() => { frame = 0; syncOverflow(); });
+    };
+    schedule();
+    const ro = new ResizeObserver(schedule);
+    ro.observe(el);
+    onCleanup(() => {
+      if (frame !== 0) cancelAnimationFrame(frame);
+      ro.disconnect();
+    });
+  });
+
+  createEffect(() => {
+    const shown = props.node.panels.length > 1;
+    void props.node.active;
+    props.node.panels.join(',');
+    if (!shown) return;
+    const list = listEl;
+    if (!list) return;
+    let raf = 0;
+    const revealActive = () => {
+      raf = 0;
+      const el = list.querySelector<HTMLElement>('.tab.active');
+      if (!el) return;
+      const l = el.offsetLeft;
+      const r = l + el.offsetWidth;
+      if (l < list.scrollLeft + 16) list.scrollLeft = l - 16;
+      else if (r > list.scrollLeft + list.clientWidth - 16) list.scrollLeft = r - list.clientWidth + 16;
+    };
+    const schedule = () => {
+      if (raf) cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(revealActive);
+    };
+    schedule();
+    const ro = new ResizeObserver(schedule);
+    ro.observe(list);
+    onCleanup(() => {
+      if (raf) cancelAnimationFrame(raf);
+      ro.disconnect();
+    });
+  });
+
+  const onListWheel = (e: WheelEvent) => {
+    const el = listEl;
+    if (!el || el.scrollWidth <= el.clientWidth) return;
+    if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    const prev = el.scrollLeft;
+    el.scrollLeft += e.deltaY;
+    if (el.scrollLeft !== prev) e.preventDefault();
+  };
+
+  createEffect(() => {
+    const id = props.node.active;
+    if (!bodyHost || !id) return;
+    panelNode(id, PanelView, bodyHost);
+  });
 
   // In phone layout view, the first tap on an unselected panel only selects it
   // (without reaching the chart/panel underneath); taps on the selected panel act normally.
@@ -590,6 +870,11 @@ function TabsView(props: { node: TabsNode }) {
       swallowedPointers.delete(e.pointerId);
       resetClick();
       if (focused()) return;
+      const target = e.target as Element | null;
+      if (target && (target.closest('.ph-start, .ph-end, .tabstrip, .tab, .gutter') || panelHeadRow(target))) {
+        focusPanel(props.node.active);
+        return;
+      }
       swallowedPointers.add(e.pointerId);
       swallowClick = true;
       focusPanel(props.node.active);
@@ -682,16 +967,24 @@ function TabsView(props: { node: TabsNode }) {
     });
   });
 
-  const drop = (where: DropZone, at?: number) => {
-    const id = dragging();
-    setZone(null);
-    setSlot(null);
-    setDragging(null);
-    if (id) update((d) => movePanel(d, id, props.node.id, where, at));
+  const isMax = () => props.node.panels.includes(maximized() ?? '');
+
+  const popOut = () => {
+    if (mobile()) return;
+    const a = active();
+    if (!a) return;
+    // Flush local workspace before opening the pop-out so newly added panels exist in localStorage.
+    saveNow();
+    const id = a.id;
+    const url = location.pathname + '?widget=' + encodeURIComponent(id);
+    if (!window.open(url, 'muara-widget-' + id, 'popup,width=520,height=640')) {
+      location.assign(url);
+    }
   };
 
   const addHere = (type: PanelType, where: DropZone) => {
     setAdding(false);
+    setMoreOpen(false);
     // A new split is the layout changing: back to it, to see where it went.
     setMaximized(null);
     const from = active();
@@ -705,73 +998,217 @@ function TabsView(props: { node: TabsNode }) {
     focusPanel(panel.id);
   };
 
+  const isSingle = () => props.node.panels.length <= 1;
+
+  /** Moves the whole group: a lone panel's header row, or the empty part of a tab strip, is the handle. */
+  const dragGroup = (e: PointerEvent, handle: HTMLElement) => {
+    const panelId = props.node.active;
+    const tabsId = props.node.id;
+    startPanelDrag({ e, handle, unit: 'group', panelId, tabsId, commit: (target) => commitDrop('group', panelId, tabsId, target) });
+  };
+  // Heard before the panel's own handlers, so no header can swallow the press; the engine itself
+  // ignores presses on controls and starts only after the pointer has really moved (or a touch held).
+  createEffect(() => {
+    const onHeadDown = (e: PointerEvent) => {
+      if (props.node.panels.length !== 1) return;
+      const t = e.target as Element | null;
+      const row = t ? panelHeadRow(t) : null;
+      if (row) dragGroup(e, row);
+    };
+    tabsEl.addEventListener('pointerdown', onHeadDown, true);
+    onCleanup(() => tabsEl.removeEventListener('pointerdown', onHeadDown, true));
+  });
+
+  // A lone panel has no tab strip: its link chip and actions sit in its own first row.
+  const onlyId = createMemo(() => (props.node.panels.length === 1 ? props.node.panels[0] : undefined));
+  const chartHeadId = createMemo(() => {
+    const id = onlyId();
+    return id && mobile() && mobileView() === 'layout' && doc.panels[id]?.type === 'chart' ? id : undefined;
+  });
+  createEffect(() => {
+    const id = onlyId();
+    if (!id) return;
+    const off = registerPanelChrome(id, {
+      get panel() {
+        return doc.panels[id]!;
+      },
+      icons: PANEL_ICON,
+      get isMax() {
+        return isMax();
+      },
+      onAdd: addHere,
+      onToggleMax: () => toggleMaximized(id),
+      onPopOut: popOut,
+      onClose: () => update((d) => removePanel(d, id)),
+    });
+    onCleanup(off);
+  });
+  // The panel a moving card is over: its border lights up.
+  const isDropTarget = () => {
+    const t = dragTarget();
+    return t !== null && t.tabsId === props.node.id && (t.kind === 'slot' || t.isSwap);
+  };
+
   return (
-    <div ref={tabsEl} class="tabs" classList={{ focused: focused(), maximized: props.node.panels.includes(maximized() ?? '') }} onPointerDown={() => focusPanel(props.node.active)}>
-      <div
-        class="tabstrip"
-        onDragOver={(e) => {
-          if (!dragging()) return;
-          e.preventDefault();
-          setZone(null);
-          setSlot(slotAt(e));
-        }}
-        onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSlot(null);
-        }}
-        onDrop={(e) => {
-          e.preventDefault();
-          drop('center', slotAt(e).at);
-        }}
-      >
-        <div class="tablist" ref={list}>
-          <For each={props.node.panels}>{(id) => <Tab id={id} tabs={props.node} />}</For>
-          <Show when={dragging() ? slot() : null}>{(s) => <div class="tabslot" style={{ left: `${s().x - 1}px` }} />}</Show>
-        </div>
-        <div class="tabtools">
-          <button class="iconbtn" data-tip="Add a panel to this group" onPointerDown={(e) => e.stopPropagation()} onClick={() => setAdding((v) => !v)}>
-            <Icon name="plus" size={12} />
-          </button>
-          <button class="iconbtn" data-tip="Split right" onClick={() => addHere(active()?.type ?? 'chart', 'right')}>
-            <Icon name="splitRight" size={12} />
-          </button>
-          <button class="iconbtn" data-tip="Split down" onClick={() => addHere(active()?.type ?? 'chart', 'bottom')}>
-            <Icon name="splitDown" size={12} />
-          </button>
-          <Show when={adding()}>
-            <div class="menu" style={{ right: '0', top: 'var(--bar-tab)' }} onPointerDown={(e) => e.stopPropagation()}>
-              <For each={PANEL_TYPES}>
-                {(type) => (
-                  <button onClick={() => addHere(type, 'center')}>
-                    {tl(PANEL_TITLE[type])}
-                    <span class="dim">{tl('new tab')}</span>
-                  </button>
-                )}
-              </For>
-            </div>
-          </Show>
-        </div>
-      </div>
-      <div class="panelbody">
-        <Show when={active()} keyed>
-          {(panel) => <PanelView panel={panel} />}
-        </Show>
-        <Show when={dragging()}>
-          <div
-            class="dropcover"
-            onDragOver={(e) => {
-              e.preventDefault();
-              setZone(zoneAt(e, e.currentTarget));
-            }}
-            onDragLeave={() => setZone(null)}
-            onDrop={(e) => {
-              e.preventDefault();
-              drop(zoneAt(e, e.currentTarget));
-            }}
-          >
-            <Show when={zone()}>{(z) => <div class="drophint" style={HINT[z()]} />}</Show>
+    <div
+      ref={tabsEl}
+      data-tabs-id={props.node.id}
+      class="tabs"
+      classList={{
+        focused: focused(),
+        maximized: props.node.panels.includes(maximized() ?? ''),
+        single: isSingle(),
+        'drop-target': isDropTarget(),
+      }}
+      onPointerDown={() => focusPanel(props.node.active)}
+    >
+      {/* Phone layout view hides a chart's own toolbar; this slim row stands in as its header: link chip, title, ⋯, and the handle for moving the chart. */}
+      <Show when={chartHeadId()}>
+        {(id) => (
+          <div class="mlayout-chart-head">
+            <PanelHeadStart panelId={id()} />
+            <span class="mch-title">{panelTitle(doc.panels[id()]!)}</span>
+            <PanelHeadEnd panelId={id()} />
           </div>
-        </Show>
-      </div>
+        )}
+      </Show>
+      <Show when={props.node.panels.length > 1}>
+        <div
+          class="tabstrip"
+          onPointerDown={(e) => {
+            // The strip's empty part moves the whole group; a tab moves only itself (Tab).
+            if ((e.target as Element).closest('.tab')) return;
+            dragGroup(e, e.currentTarget);
+          }}
+        >
+          <div
+            class="tablist"
+            classList={{ 'overflow-left': ovLeft(), 'overflow-right': ovRight(), scrollable: ovLeft() || ovRight() }}
+            ref={(el) => { listEl = el; }}
+            onScroll={syncOverflow}
+            onWheel={onListWheel}
+          >
+            <For each={props.node.panels}>{(id) => <Tab id={id} tabs={props.node} />}</For>
+          </div>
+          <div class="tabtools">
+            <button
+              type="button"
+              class="iconbtn ts-wide-only"
+              classList={{ on: isMax() }}
+              data-tip={isMax() ? 'Restore' : 'Maximize'}
+              aria-label={tl(isMax() ? 'Restore' : 'Maximize')}
+              onClick={() => {
+                const a = active();
+                if (a) toggleMaximized(a.id);
+              }}
+            >
+              <Icon name={isMax() ? 'collapse' : 'expand'} size={12} />
+            </button>
+            <button
+              type="button"
+              class="iconbtn ts-wide-only"
+              data-tip="Pop out widget"
+              aria-label={tl('Pop out widget')}
+              onClick={popOut}
+            >
+              <Icon name="external" size={12} />
+            </button>
+            <button
+              ref={moreBtn}
+              type="button"
+              class="iconbtn"
+              classList={{ on: moreOpen() }}
+              data-tip={tl('More actions')}
+              aria-label={tl('More actions')}
+              aria-expanded={moreOpen()}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => {
+                setMoreOpen((v) => {
+                  if (v) setAdding(false);
+                  return !v;
+                });
+              }}
+            >
+              <Icon name="more" size={12} />
+            </button>
+            <AnchoredMenu
+              open={moreOpen()}
+              anchor={() => moreBtn}
+              onClose={() => {
+                setMoreOpen(false);
+                setAdding(false);
+              }}
+            >
+              <button
+                type="button"
+                class="gt-add-toggle"
+                classList={{ cur: adding() }}
+                aria-expanded={adding()}
+                onClick={() => setAdding((v) => !v)}
+              >
+                <span class="grow">{tl('Add a panel')}</span>
+                <span class="gt-chev" classList={{ open: adding() }}>
+                  <Icon name="chevron" size={11} />
+                </span>
+              </button>
+              <Show when={adding()}>
+                <div class="gt-add-list">
+                  <PanelTypeItems icons={PANEL_ICON} onPick={(type) => addHere(type, 'center')} />
+                </div>
+              </Show>
+              <hr />
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  setAdding(false);
+                  const a = active();
+                  if (a) toggleMaximized(a.id);
+                }}
+              >
+                <span class="grow">{tl(isMax() ? 'Restore' : 'Maximize')}</span>
+                <Icon name={isMax() ? 'collapse' : 'expand'} size={12} />
+              </button>
+              <Show when={!mobile()}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    setAdding(false);
+                    popOut();
+                  }}
+                >
+                  <span class="grow">{tl('Pop out widget')}</span>
+                  <Icon name="external" size={12} />
+                </button>
+              </Show>
+              <hr />
+              <button type="button" onClick={() => addHere(active()?.type ?? 'chart', 'right')}>
+                <span class="grow">{tl('Split right')}</span>
+                <Icon name="splitRight" size={12} />
+              </button>
+              <button type="button" onClick={() => addHere(active()?.type ?? 'chart', 'bottom')}>
+                <span class="grow">{tl('Split down')}</span>
+                <Icon name="splitDown" size={12} />
+              </button>
+              <hr />
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  setAdding(false);
+                  const a = active();
+                  if (a) update((d) => removePanel(d, a.id));
+                }}
+              >
+                <span class="grow">{tl('Close tab')}</span>
+                <Icon name="close" size={11} />
+              </button>
+            </AnchoredMenu>
+          </div>
+        </div>
+      </Show>
+      <div class="panelbody" ref={bodyHost} />
     </div>
   );
 }
@@ -783,16 +1220,32 @@ function Tab(props: { id: string; tabs: TabsNode }) {
       {(p) => (
         <div
           class="tab"
-          classList={{ active: props.tabs.active === props.id }}
-          draggable={true}
-          data-tip={tlf('{0} — drag onto another group, or its edge, to dock it there', panelTitle(p()))}
-          onDragStart={(e) => {
-            e.dataTransfer?.setData('text/plain', props.id);
-            if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
-            // Changing the page during dragstart cancels the drag in Chromium.
-            requestAnimationFrame(() => setDragging(props.id));
+          classList={{ active: props.tabs.active === props.id, dragging: dragging() === props.id }}
+          data-tip={tlf('{0} — drag to swap with another panel, onto a tab strip to join it, or onto an edge to place it beside', panelTitle(p()))}
+          onPointerDown={(e) => {
+            // A mouse or pen press opens the tab at once, as in a browser, so the link chip
+            // (which keeps its own click) never leaves a tab unreachable. Touch opens on tap,
+            // because a press there may be the start of a swipe along the strip.
+            if (e.pointerType !== 'touch' && e.button === 0 && props.tabs.active !== props.id && !(e.target as Element | null)?.closest('.close')) {
+              update((d) => activate(d, props.tabs.id, props.id));
+              focusPanel(props.id);
+            }
+            // One tab leaves its group; it opens first, so the panel being moved is the one on show.
+            const panelId = props.id;
+            const tabsId = props.tabs.id;
+            startPanelDrag({
+              e,
+              handle: e.currentTarget,
+              unit: 'tab',
+              panelId,
+              tabsId,
+              touch: 'tab',
+              prepare: () => {
+                if (props.tabs.active !== panelId) update((d) => activate(d, tabsId, panelId));
+              },
+              commit: (target) => commitDrop('tab', panelId, tabsId, target),
+            });
           }}
-          onDragEnd={() => setDragging(null)}
           onClick={() => {
             if (props.tabs.active !== props.id) update((d) => activate(d, props.tabs.id, props.id));
             focusPanel(props.id);
@@ -801,7 +1254,7 @@ function Tab(props: { id: string; tabs: TabsNode }) {
             if (e.button === 1) update((d) => removePanel(d, props.id));
           }}
         >
-          <LinkButton panel={p()} />
+          <LinkPicker panel={p()} />
           <span class="label">{panelTitle(p())}</span>
           <Show when={p().type === 'alerts' && unread() > 0}>
             <span class="al-badge">{unread()}</span>
@@ -822,29 +1275,7 @@ function Tab(props: { id: string; tabs: TabsNode }) {
   );
 }
 
-/** Click to cycle through the link groups: panels in one group share a market. */
-function LinkButton(props: { panel: Panel }) {
-  const next = () => {
-    const i = props.panel.link ? LINK_COLORS.indexOf(props.panel.link) : -1;
-    return LINK_COLORS[i + 1] ?? null;
-  };
-  return (
-    <button
-      class="linkbtn"
-      classList={{ linked: props.panel.link !== null }}
-      style={props.panel.link ? { color: `var(--link-${props.panel.link})` } : undefined}
-      data-tip={props.panel.link ? tlf('Linked to the {0} group — click for the next group', props.panel.link) : 'Not linked — click to join a group that shares one market'}
-      onClick={(e) => {
-        e.stopPropagation();
-        setPanelLink(props.panel.id, next());
-      }}
-    >
-      <Icon name="link" size={11} stroke={2.2} />
-    </button>
-  );
-}
-
-function PanelView(props: { panel: Panel }) {
+export function PanelView(props: { panel: Panel }) {
   const p = props.panel;
   switch (p.type) {
     case 'chart':

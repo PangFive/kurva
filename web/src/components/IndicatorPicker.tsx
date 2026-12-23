@@ -16,6 +16,7 @@ import { community, communityError, formulaDefinition, formulas, isFormulaKind, 
 import { Icon } from '../lib/icons';
 import { session } from '../lib/owner';
 import { readPref, writePref } from '../lib/prefs';
+import { BOOK_HEAT_FIRST } from '../lib/legacy-ids';
 import { anotherId, CATEGORIES, entries, instanceLabel, savedDefault, searchEntries, startingStyles, startingValues, studyId, STUDY_SOURCE_LABELS, type Entry, type StudySource } from '../lib/study-schema';
 import { BUILT_IN, builtIn } from '../lib/formula-sources';
 import { splitList, withLayer, type StudyStyles } from '../lib/study-style';
@@ -64,7 +65,7 @@ const POPULAR_TEMPLATES: readonly { id: string; name: string; desc: string; stud
   { id: 'orderflow', name: 'Order flow', desc: 'Footprint + Net Taker Flow + Aggregated CVD', studies: 'flow,futcvd,spotcvd', footprint: true },
   { id: 'liqhunt', name: 'Liquidation hunt', desc: 'Liquidation Heatmap + Liquidations History + GEX', studies: 'liqheat,liq,gex' },
   { id: 'derivs', name: 'Derivatives sentiment', desc: 'Funding Rate + Long/Short Ratio + Aggregated OI', studies: 'funding,ls,oi' },
-  { id: 'dualheat', name: 'Dual heatmaps', desc: 'Liquidation Heatmap + Liquidity Heatmap + Order Book Depth', studies: 'liqheat,bookheat,obdepthdelta' },
+  { id: 'dualheat', name: 'Dual heatmaps', desc: 'Liquidation Heatmap + Liquidity Heatmap + Order Book Depth', studies: `liqheat,${BOOK_HEAT_FIRST},obdepthdelta` },
 ];
 function s3CategoryOf(e: Entry): S3Cat {
   const id = e.id;
@@ -484,7 +485,7 @@ export function IndicatorPicker(props: { panel: ChartPanelState; onClose(): void
               <input ref={input} class="isd-search q" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} placeholder={tl('Search indicators')} aria-label={tl('Search indicators')} />
             </div>
             <button class="isd-x" aria-label={tl('Close')} onClick={() => props.onClose()}>
-              ✕
+              <Icon name="close" size={14} />
             </button>
           </header>
           <nav class="ind-tabs" role="tablist" aria-label={tl('Which indicators')}>

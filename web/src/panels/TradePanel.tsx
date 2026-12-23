@@ -33,6 +33,7 @@ import '../trade/trade.css';
 import { activate, addPanel, newPanel, tabsOf, type Panel, type TradePanelState } from '../workspace/model';
 import { doc, focusPanel, marketOf, setPanelMarket, update } from '../workspace/store';
 import { MarketButton } from './common';
+import { PanelHeadEnd, PanelHeadStart } from '../workspace/panel-chrome';
 
 /** The account a panel trades with, kept in this browser as the accounts are. */
 export function useAccount(panelId: string, onlyTrading = false) {
@@ -53,12 +54,14 @@ export default function TradePanel(props: { panel: TradePanelState }) {
   return (
     <div class="panelcol tradepanel">
       <div class="toolbar">
+        <PanelHeadStart panelId={props.panel.id} />
         {/* The account's own exchange: its search lists the markets it can trade. */}
         <MarketButton panelId={props.panel.id} market={market()} exchange={account()?.venue} />
         <span class="spacer" />
         <Show when={trade.accounts().length}>
           <AccountSwitcher value={account()} onPick={pick} />
         </Show>
+        <PanelHeadEnd panelId={props.panel.id} />
       </div>
       <Show when={trade.ready()} fallback={<p class="empty">Opening the accounts…</p>}>
         <Show

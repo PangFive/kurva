@@ -287,12 +287,13 @@ export function studyId(def: Pick<StudyDefinition, 'kind' | 'params'>, values: r
   return [def.kind, ...values.slice(0, n)].join(':');
 }
 
-export const defaultId = (def: StudyDefinition): string => studyId(def, def.params.map((p) => p.default));
+/** The id of a study as it is first added: its defaults, written as the engine names it. */
+export const defaultId = (def: StudyDefinition): string => studyId(def, startingValues(def, null));
 
 const ANOTHER_AVERAGE = [50, 200, 20, 100, 9, 21, 34, 55, 89, 144, 233];
 
 /** One more of a study already on the chart: a study's identity is its parameters, so its first takes a value not yet there. Null where there is none to pick. */
-export function anotherId(def: StudyDefinition, active: readonly string[], start = def.params.map((p) => p.default)): string | null {
+export function anotherId(def: StudyDefinition, active: readonly string[], start = startingValues(def, null)): string | null {
   // A Frost Script: its first setting that can be otherwise is — a choice's next option, a tick box the other way, a number doubled.
   if (def.kind.startsWith('fx-')) {
     for (const [i, p] of def.params.entries()) {
@@ -467,6 +468,7 @@ const PARAMS: Record<string, Record<string, ParamUi>> = {
     profileGrid: { label: 'Price grid (ticks, 0 = Auto)' },
     thresholdAmount: { label: 'Threshold amount (0 = percent)' },
     ceilingAmount: { label: 'Ceiling amount (0 = percent)' },
+    gamma: { label: 'Gamma', hint: 'Contrast curve exponent (0.25–4.0). Below 1 boosts faint levels; above 1 isolates strong walls.' },
   },
   bookheat: {
     palette: { label: 'Appearance', options: ['Aurora', 'Lava', 'Afterglow', 'Classic', 'Cool', 'Flame', 'Grayscale', 'Viridis', 'Deep Blue', 'Ocean', 'Spectrum', 'Ink', 'Heat', 'Emerald', 'Orchid', 'Polar', 'Coral', 'Circuit', 'High contrast'] },
@@ -493,6 +495,7 @@ const PARAMS: Record<string, Record<string, ParamUi>> = {
     depthCurve: { label: 'Depth curve', options: ['Off', 'On'] },
     liveTape: { label: 'Live tape', options: ['Off', 'On'], hint: '3-second book columns at the right edge' },
     extendRight: { label: 'Extend right', options: ['Off', 'On'], hint: 'Carry the newest column on to the right edge' },
+    gamma: { label: 'Gamma', hint: 'Contrast curve exponent (0.25–4.0). Below 1 boosts faint levels; above 1 isolates strong walls.' },
   },
   sessiontpo: {
     period: { label: 'Session period', options: ['Day', 'Week', 'Month'] },
@@ -580,7 +583,7 @@ const PARAMS: Record<string, Record<string, ParamUi>> = {
 const PARAM_ORDER: Record<string, readonly number[]> = {
   vwap: [7, 0, 4, 5, 6, 1, 2, 3, 8, 9],
   vpvr: [4, 5, 6, 7, 1, 2, 3, 8, 11, 10, 9],
-  bookheat: [8, 9, 0, 1, 2, 6, 18, 19, 10, 7, 20, 3, 21, 16, 17, 22, 23, 11, 15, 12, 13, 14, 4, 5],
+  bookheat: [8, 9, 0, 1, 2, 6, 18, 19, 24, 10, 7, 20, 3, 21, 16, 17, 22, 23, 11, 15, 12, 13, 14, 4, 5],
 };
 export const paramOrder = (kind: string, count: number): readonly number[] => PARAM_ORDER[kind]?.filter((i) => i < count) ?? [...Array(count).keys()];
 
@@ -730,7 +733,17 @@ export function studyPlots(id: string, lines: readonly StudyLine[]): StylePlot[]
 export interface StudyDefault {
   params: number[];
   styles: StudyStyles;
+  /** Written with a book heatmap's default (`BOOK_DEFAULT_VERSION`); one without it was saved while the depth curve was on by default. */
+  ver?: number;
 }
+
+/**
+ * The book heatmap's depth curve (input 21) is off by default. A default saved before that has a 1 there
+ * that may only be the old default, which cannot be told from a choice, so it reads as off once; a default
+ * saved from now on carries this version and its 1 is kept.
+ */
+const BOOK_DEFAULT_VERSION = 2;
+const BOOK_DEPTH_CURVE = 21;
 
 const KIND = /^[a-z][a-z0-9-]{0,60}$/;
 const ownerOf = (key: string): string => key.slice(0, key.indexOf('/'));
@@ -738,33 +751,29 @@ const ownerOf = (key: string): string => key.slice(0, key.indexOf('/'));
 /** Where each heatmap's locked amounts, `thresholdAmount` and `ceilingAmount`, sit among its inputs (muara-core's study definitions). */
 export const HEATMAP_AMOUNTS: Record<string, readonly number[]> = { bookheat: [18, 19], liqheat: [14, 15] };
 /** Which of each heatmap's inputs past its always-written ones are 1 by default, the rest 0 (muara-core's study definitions). */
-export const HEATMAP_DEFAULT_ON: Record<string, readonly number[]> = { bookheat: [21, 22], liqheat: [] };
-
-/** Inputs with the heatmap amounts at 0: they are one symbol's, so a default neither keeps nor gives them. */
-function withoutAmounts(kind: string, params: number[]): number[] {
-  const at = HEATMAP_AMOUNTS[kind];
-  return at ? params.map((v, i) => (at.includes(i) ? 0 : v)) : params;
-}
+export const HEATMAP_DEFAULT_ON: Record<string, readonly number[]> = { bookheat: [22, 24], liqheat: [16] };
 
 /** The one saved for `kind` in a workspace's `studyDefaults`, where it reads as one. */
 export function savedDefault(all: Record<string, unknown> | undefined, kind: string): StudyDefault | null {
   const raw = all?.[kind];
   if (!KIND.test(kind) || typeof raw !== 'object' || raw === null) return null;
-  const { params, styles } = raw as { params?: unknown; styles?: unknown };
+  const { params, styles, ver } = raw as { params?: unknown; styles?: unknown; ver?: unknown };
   if (!Array.isArray(params) || params.length > 64 || !params.every((v) => typeof v === 'number' && Number.isFinite(v))) return null;
-  return { params: withoutAmounts(kind, params), styles: readStyles(styles) };
+  const version = typeof ver === 'number' && Number.isFinite(ver) ? ver : undefined;
+  const older = kind === 'bookheat' && (version ?? 0) < BOOK_DEFAULT_VERSION && params[BOOK_DEPTH_CURVE] === 1;
+  return { params: older ? params.map((v, i) => (i === BOOK_DEPTH_CURVE ? 0 : v)) : params, styles: readStyles(styles), ...(version !== undefined && { ver: version }) };
 }
 
 /** The workspace's `studyDefaults` with `saved` for `kind`, or with it forgotten at null. */
 export function withDefault(all: Record<string, unknown> | undefined, kind: string, saved: StudyDefault | null): Record<string, unknown> {
   const next = { ...all };
-  if (saved) next[kind] = { ...saved, params: withoutAmounts(kind, saved.params) };
+  if (saved) next[kind] = saved;
   else delete next[kind];
   return next;
 }
 
 /** Its inputs as saved, each where the study still takes it: a script changed since has its own default for the rest. */
-export function startingValues(def: Pick<StudyDefinition, 'params'>, saved: StudyDefault | null): number[] {
+export function startingValues(def: Pick<StudyDefinition, 'params'> & { kind?: string }, saved: StudyDefault | null): number[] {
   return def.params.map((p, i) => {
     const v = saved?.params[i];
     return v !== undefined && v >= p.min && v <= p.max ? v : p.default;
@@ -790,5 +799,5 @@ export function currentDefault(kind: string, id: string, params: number[], style
     if (owner === id) own[`${kind}${key.slice(owner.length)}`] = value;
     else if (shared.includes(owner)) own[key] = value;
   }
-  return { params, styles: own };
+  return { params, styles: own, ...(kind === 'bookheat' && { ver: BOOK_DEFAULT_VERSION }) };
 }

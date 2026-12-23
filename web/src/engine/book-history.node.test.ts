@@ -307,3 +307,138 @@ test('a wide feed column arriving later replaces an earlier narrow recording', a
     },
   );
 });
+
+test('when initial feed fails while own succeeds, retry requests full limit=300 instead of 4-bar tail', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  let feedAvailable = false;
+  await withFetch(
+    (u) => {
+      if (isOwn(u)) {
+        return multiPage(
+          2,
+          [
+            [T + HOUR, [[42_500, 10], [42_750, 10]]],
+            [T + 2 * HOUR, [[42_520, 10], [42_770, 10]]],
+          ],
+          ownHeaders(false, T + 10 * HOUR),
+        );
+      }
+      if (!feedAvailable) return new Response('unavailable', { status: 503 });
+      return multiPage(10, [
+        [T + HOUR, [[21_500, 5], [64_000, 5]]],
+        [T + 2 * HOUR, [[21_500, 5], [64_000, 5]]],
+      ]);
+    },
+    async (urls) => {
+      const { held, engine } = fakeEngine();
+      const feeds = new StudyFeeds(() => engine);
+      try {
+        feeds.follow('binance-perp:BTCUSDT', '1h', 'bookheat');
+        await flush();
+        assert.equal(feeds.bookMeta().source, 'own');
+
+        feedAvailable = true;
+        urls.length = 0;
+        t.mock.timers.tick(5_000);
+        await flush();
+        const retryFeed = urls.find((u) => !isOwn(u))!;
+        assert.equal(retryFeed.searchParams.get('limit'), '300', 'retries full 300-bar page, not 4-bar tail');
+        assert.equal(held.cols.get(T + HOUR), 21_500);
+        assert.equal(held.cols.get(T + 2 * HOUR), 21_500);
+
+        // Once the full page has landed, subsequent 5s refreshes use the lightweight 4-bar tail.
+        urls.length = 0;
+        t.mock.timers.tick(5_000);
+        await flush();
+        const tailFeed = urls.find((u) => !isOwn(u))!;
+        assert.equal(tailFeed.searchParams.get('limit'), '4');
+      } finally {
+        feeds.stop();
+      }
+    },
+  );
+});
+
+test('fast own renders progressively while slow feed downloads, and 30s refresh does not abort slow feed', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  let resolveFeed!: (r: Response) => void;
+  let feedAborted = false;
+  const real = globalThis.fetch;
+  globalThis.fetch = ((input: string | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://local.test');
+    if (isOwn(url)) {
+      return Promise.resolve(
+        multiPage(2, [[T + HOUR, [[42_500, 10], [42_750, 10]]]], ownHeaders(false, T + 10 * HOUR)),
+      );
+    }
+    return new Promise<Response>((resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        feedAborted = true;
+        reject(new DOMException('aborted', 'AbortError'));
+      });
+      resolveFeed = resolve;
+    });
+  }) as typeof fetch;
+  try {
+    const { held, engine } = fakeEngine();
+    const feeds = new StudyFeeds(() => engine);
+    try {
+      feeds.follow('binance-perp:BTCUSDT', '1h', 'bookheat');
+      await flush();
+      // Own arrived immediately without waiting for slow feed.
+      assert.equal(held.cols.get(T + HOUR), 42_500);
+      assert.equal(feeds.bookMeta().source, 'own');
+
+      // 30s study refresh fires while slow feed is still downloading: must NOT abort it.
+      t.mock.timers.tick(30_000);
+      await flush();
+      assert.equal(feedAborted, false, 'slow initial feed is not aborted by 30s study refresh');
+
+      // Slow feed completes and upgrades narrow own column.
+      resolveFeed(multiPage(10, [[T + HOUR, [[21_500, 5], [64_000, 5]]]]));
+      await flush();
+      assert.equal(held.cols.get(T + HOUR), 21_500);
+      assert.equal(feeds.bookMeta().source, 'feed');
+    } finally {
+      feeds.stop();
+    }
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test('visibleFrom recorded before initial page finishes triggers older pagination automatically', async () => {
+  let resolveInitial!: (r: Response) => void;
+  const urls: URL[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = ((input: string | URL) => {
+    const url = new URL(String(input), 'http://local.test');
+    urls.push(url);
+    if (url.searchParams.has('end')) {
+      return Promise.resolve(page(10, [[T - 40 * HOUR, 900]]));
+    }
+    return new Promise<Response>((resolve) => {
+      resolveInitial = resolve;
+    });
+  }) as typeof fetch;
+  try {
+    const { held, engine } = fakeEngine();
+    const feeds = new StudyFeeds(() => engine);
+    try {
+      feeds.follow('okx-perp:BTCUSDT', '1h', 'bookheat');
+      // Viewport left edge arrives before the initial heatmap page resolves.
+      feeds.visibleFrom(T);
+      await flush();
+      assert.equal(urls.length, 1);
+
+      resolveInitial(page(10, [[T + HOUR, 1000], [T + 2 * HOUR, 1020]]));
+      await flush();
+      assert.ok(urls.some((u) => u.searchParams.has('end')), 'older page fetched automatically once initial page lands');
+      assert.equal(held.cols.get(T - 40 * HOUR), 900);
+    } finally {
+      feeds.stop();
+    }
+  } finally {
+    globalThis.fetch = real;
+  }
+});

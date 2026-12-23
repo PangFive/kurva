@@ -176,6 +176,10 @@ interface BookPages {
   oldest: number;
   interval: number;
   loading: boolean;
+  /** True while the initial/full newest page (`limit=300`) is downloading. */
+  fullLoading: boolean;
+  /** True once a full newest feed page (`limit=300`, non-tail) has landed, so refreshes may use the 4-bar tail. */
+  feedFullLoaded: boolean;
   done: boolean;
   /** Widest price span seen in the feed's columns, used to reject narrow recordings. */
   feedSpan: number;
@@ -216,6 +220,8 @@ export class StudyFeeds {
   private timer: ReturnType<typeof setInterval> | undefined;
   private bookTimer: ReturnType<typeof setInterval> | undefined;
   private ac: AbortController | null = null;
+  /** Dedicated abort controller for the active bookheat session so 30s study refreshes never abort slow heatmap loads. */
+  private bookAc: AbortController | null = null;
   private req = 0;
   private book: BookPages | null = null;
   private bookLoaded: { unit: 'usd' | 'coin'; mode: 'single' | 'agg'; source: BookSource } | null = null;
@@ -270,8 +276,14 @@ export class StudyFeeds {
     if (active.some((t) => t.kind === 'bookheat')) {
       this.bookTimer = setInterval(() => {
         const book = this.book;
-        if (!book || book.key !== sig || book.cols.size === 0 || this.bookPending) return;
-        void this.bookPage(book, undefined, undefined, book.tailUrl);
+        if (!book || book.key !== sig || book.fullLoading) return;
+        // Until the full wide feed page lands, retry the full page instead of locking onto the 4-bar tail.
+        if (!book.feedFullLoaded) {
+          void this.bookPage(book, undefined, this.bookAc?.signal, undefined);
+          return;
+        }
+        if (book.cols.size === 0 || this.bookPending) return;
+        void this.bookPage(book, undefined, this.bookAc?.signal, book.tailUrl);
       }, BOOK_REFRESH_MS);
     }
   }
@@ -284,10 +296,10 @@ export class StudyFeeds {
   visibleFrom(ms: number): void {
     this.leftEdge = ms;
     const book = this.book;
-    if (!book || book.loading || book.done || !Number.isFinite(book.oldest) || book.interval <= 0) return;
+    if (!book || book.loading || book.fullLoading || book.done || !Number.isFinite(book.oldest) || book.interval <= 0) return;
     if (ms > book.oldest + BOOK_REACH * book.interval) return;
     book.loading = true;
-    void this.bookPage(book, book.oldest - 1).finally(() => {
+    void this.bookPage(book, book.oldest - 1, this.bookAc?.signal).finally(() => {
       book.loading = false;
       // Zoomed far out at once, the edge may still be past what one page brought: the next.
       if (this.book === book && !book.done) this.visibleFrom(this.leftEdge);
@@ -300,44 +312,98 @@ export class StudyFeeds {
    * same time; the feed fills the rest.
    */
   private async bookPage(book: BookPages, end?: number, signal?: AbortSignal, overrideUrl?: string): Promise<void> {
+    const isFullNewest = end === undefined && overrideUrl === undefined;
+    if (isFullNewest) {
+      if (book.fullLoading) return;
+      book.fullLoading = true;
+    }
     let delivered = false;
     try {
       const at = end === undefined ? '' : `&end=${Math.floor(end)}`;
       const feedUrl = overrideUrl ?? `${book.url}${at}`;
       const own = book.own ? readBook(`${overrideUrl ? book.own.tailUrl : book.own.url}${at}`, signal) : null;
-      // The newest page asks both at once; an older one asks the feed only when the recording does not wholly cover it with comparable price depth.
-      const feed =
-        !own || end === undefined
+      const applyOwn = (mine: BookRead | null) => {
+        if (this.book !== book) return;
+        if (mine && !mine.values) book.own = undefined;
+        if (!mine?.values) return;
+        book.ownInterval = mine.interval;
+        book.ownOpen = mine.open;
+        this.mergeBook(book, mine.values, true);
+      };
+      const applyFeed = (theirs: BookRead | null) => {
+        if (this.book !== book || !theirs?.values) return;
+        const theirsSpan = pageMaxSpan(theirs.values);
+        if (theirsSpan > book.feedSpan) book.feedSpan = theirsSpan;
+        this.mergeBook(book, theirs.values, false);
+        if (isFullNewest && theirs.values.length > 1) {
+          book.feedFullLoaded = true;
+        }
+      };
+
+      const before = book.oldest;
+      let mine: BookRead | null = null;
+      let theirs: BookRead | null = null;
+
+      if (end === undefined) {
+        // Newest page (full or tail): ask both concurrently, and deliver whichever lands first
+        // progressively so fast local recordings are never blocked behind a slower feed download.
+        const feed = readBook(feedUrl, signal);
+        const onPart = () => {
+          if (this.book !== book || book.cols.size === 0) return;
+          this.pushBook(book);
+          delivered = true;
+        };
+        const jobs: Promise<void>[] = [
+          feed.then((res) => {
+            theirs = res;
+            applyFeed(res);
+            if (res?.values) onPart();
+          }),
+        ];
+        if (own) {
+          jobs.push(
+            own.then((res) => {
+              mine = res;
+              applyOwn(res);
+              if (res?.values) onPart();
+            }),
+          );
+        }
+        await Promise.all(jobs);
+      } else {
+        // Older page: ask the feed only when the recording does not wholly cover it with comparable price depth.
+        const feed = !own
           ? readBook(feedUrl, signal)
           : own.then((o) =>
               o?.full && !(book.feedSpan > 0 && pageMaxSpan(o.values) < book.feedSpan * OWN_MIN_FEED_SPAN_RATIO)
                 ? null
                 : readBook(feedUrl, signal),
             );
-      const [mine, theirs] = await Promise.all([own, feed]);
-      if (this.book !== book) return;
-      // No recording of this market: not asked again on this chart.
-      if (mine && !mine.values) book.own = undefined;
-      if (mine?.values) {
-        book.ownInterval = mine.interval;
-        book.ownOpen = mine.open;
+        [mine, theirs] = await Promise.all([own, feed]);
+        if (this.book !== book) return;
+        if (mine && !mine.values) book.own = undefined;
+        if (mine?.values) {
+          book.ownInterval = mine.interval;
+          book.ownOpen = mine.open;
+        }
+        if (!mine?.values && !theirs?.values) return;
+        applyFeed(theirs);
+        applyOwn(mine);
+        // An older page with nothing older in it: no more is held. A feed that failed says nothing of that.
+        if ((theirs?.values || mine?.full) && !(book.oldest < before)) book.done = true;
+        this.pushBook(book);
+        delivered = book.cols.size > 0;
       }
-      if (!mine?.values && !theirs?.values) return;
-      const theirsSpan = pageMaxSpan(theirs?.values);
-      if (theirsSpan > book.feedSpan) book.feedSpan = theirsSpan;
-      const before = book.oldest;
-      if (theirs?.values) this.mergeBook(book, theirs.values, false);
-      if (mine?.values) this.mergeBook(book, mine.values, true);
-      // An older page with nothing older in it: no more is held. A feed that failed says nothing of that.
-      if (end !== undefined && (theirs?.values || mine?.full) && !(book.oldest < before)) book.done = true;
-      this.pushBook(book);
-      delivered = book.cols.size > 0;
     } catch {
       // A refresh will come.
     } finally {
+      if (isFullNewest) book.fullLoading = false;
       if (!delivered && this.book === book && book.cols.size === 0 && this.bookPending) {
         this.bookPending = false;
         this.onData?.();
+      }
+      if (end === undefined && this.book === book && book.cols.size > 0 && !book.loading && !book.done && Number.isFinite(this.leftEdge)) {
+        this.visibleFrom(this.leftEdge);
       }
     }
   }
@@ -380,6 +446,7 @@ export class StudyFeeds {
       else book.mids.delete(t);
       if (t < book.oldest) book.oldest = t;
     }
+    if (!own && book.ownTimes.size === 0 && step > 0) book.step = step;
   }
 
   /** Everything held, oldest first, to the engine. */
@@ -425,6 +492,8 @@ export class StudyFeeds {
     this.bookTimer = undefined;
     this.ac?.abort();
     this.ac = null;
+    this.bookAc?.abort();
+    this.bookAc = null;
   }
 
   private async fetchAll(
@@ -498,16 +567,23 @@ export class StudyFeeds {
         const tailUrl = `/api/feeds/liquidity-heatmap?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(timeframe)}&limit=${BOOK_TAIL_LIMIT}&unit=${unit}&mode=${mode}&format=bin&mids=1`;
         const fresh = !this.book || this.book.key !== sig || this.book.url !== url;
         if (fresh) {
+          this.bookAc?.abort();
+          this.bookAc = new AbortController();
           // The recording is one venue's book, so never the aggregated heatmap's.
           const recorded = (limit: number) =>
             `/api/book-history?market=${encodeURIComponent(market)}&interval=${encodeURIComponent(timeframe)}&limit=${limit}&unit=${unit}&mids=1`;
           const own = mode === 'single' && RECORDABLE_VENUES.has(parseMarket(market)?.venue ?? '')
             ? { url: recorded(BOOK_PAGE), tailUrl: recorded(BOOK_TAIL_LIMIT) }
             : undefined;
-          this.book = { key: sig, sym, url, tailUrl, unit, mode, step: 0, cols: new Map(), mids: new Map(), oldest: Infinity, interval: 0, loading: false, done: false, feedSpan: 0, own, ownTimes: new Set(), ownInterval: 0, ownOpen: 0 };
+          this.book = { key: sig, sym, url, tailUrl, unit, mode, step: 0, cols: new Map(), mids: new Map(), oldest: Infinity, interval: 0, loading: false, fullLoading: false, feedFullLoaded: false, done: false, feedSpan: 0, own, ownTimes: new Set(), ownInterval: 0, ownOpen: 0 };
           this.bookPending = true;
         }
-        jobs.push(this.bookPage(this.book!, undefined, ac.signal, fresh || this.book!.cols.size === 0 ? undefined : tailUrl));
+        const curBook = this.book!;
+        // Never abort an in-flight full heatmap fetch on 30s study refreshes; retry full page until it lands.
+        if (!curBook.fullLoading) {
+          const wantFull = fresh || !curBook.feedFullLoaded || curBook.cols.size === 0;
+          jobs.push(this.bookPage(curBook, undefined, this.bookAc?.signal, wantFull ? undefined : tailUrl));
+        }
       } else if (s.kind === 'gex') {
         const srcCode = Math.round(s.params[0] ?? 3);
         const activeSrcs = activeGexSources(decodeGexSource(srcCode));
