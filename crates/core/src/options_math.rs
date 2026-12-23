@@ -628,8 +628,10 @@ pub fn sensitivity_ceiling(abs_values: &[f32], sensitivity: f32) -> f32 {
     let s = sensitivity.clamp(0.0, 100.0);
     // Reference quantile bounds: low = 0.995 (s=0), normal = 0.98 (s≈15.79), high = 0.90 (s=100).
     let q = (0.995 - (s as f64 / 100.0) * 0.095).clamp(0.90, 0.995);
-    let idx = ((vals.len() as f64 - 1.0) * q).round() as usize;
-    let base = vals[idx.min(vals.len() - 1)];
+    let idx = ((vals.len() as f64 * q).ceil() as usize)
+        .saturating_sub(1)
+        .min(vals.len() - 1);
+    let base = vals[idx];
     if s < 15.79 {
         // Subtle end smoothly widens slightly above p99.5 toward 1.25 * max.
         let t = ((15.79 - s) / 15.79).clamp(0.0, 1.0);
@@ -822,11 +824,11 @@ impl OptionsPalette {
         let mut out = vec![0u8; 256 * 2 * 4];
         for i in 0..256usize {
             let u = i as f32 / 255.0;
-            // Gentle alpha fade near zero so background candles stay crisp.
-            let alpha_curve = if u < 0.04 {
-                u / 0.04 * 0.25
+            // Steep alpha fade near zero so weak dust strikes stay invisible and strong walls pop cleanly.
+            let alpha_curve = if u < 0.05 {
+                0.0
             } else {
-                0.25 + 0.75 * ((u - 0.04) / 0.96).powf(0.65)
+                ((u - 0.05) / 0.95).powf(0.85)
             };
             let a = (alpha_curve * op * 255.0).round().clamp(0.0, 255.0) as u8;
 

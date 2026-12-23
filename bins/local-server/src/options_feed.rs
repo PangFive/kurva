@@ -244,7 +244,8 @@ fn parse_f64_field(v: &Value) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// Infer modal strike step near spot so columns align cleanly onto a grid.
+/// Infer finest strike step so near-spot half-step strikes (e.g. BTC $500 strikes
+/// beside $1000 outer strikes) never round onto neighboring rows.
 pub fn infer_strike_step(cols: &[(i64, Vec<(f64, f64)>)], spot: f64) -> f64 {
     let mut strikes: Vec<f64> = Vec::new();
     for (_, lvls) in cols {
@@ -258,39 +259,29 @@ pub fn infer_strike_step(cols: &[(i64, Vec<(f64, f64)>)], spot: f64) -> f64 {
     strikes.dedup_by(|a, b| (*a - *b).abs() <= 1e-9 * a.abs().max(1.0));
     if strikes.len() < 2 {
         return if spot > 10_000.0 {
-            1000.0
+            500.0
         } else if spot > 1_000.0 {
-            50.0
+            10.0
         } else if spot > 20.0 {
             1.0
         } else {
             0.05
         };
     }
-    let near: Vec<f64> = if spot > 0.0 {
-        let filtered: Vec<f64> = strikes
-            .iter()
-            .copied()
-            .filter(|k| (*k - spot).abs() <= spot * 0.25)
-            .collect();
-        if filtered.len() >= 2 { filtered } else { strikes }
-    } else {
-        strikes
-    };
-    let mut counts: BTreeMap<i64, (f64, usize)> = BTreeMap::new();
-    for w in near.windows(2) {
-        let d = w[1] - w[0];
-        if d > 1e-9 {
-            let key = (d * 1_000_000.0).round() as i64;
-            let e = counts.entry(key).or_insert((d, 0));
-            e.1 += 1;
-        }
+    let lo = strikes[0];
+    let hi = strikes[strikes.len() - 1];
+    let min_gap = strikes
+        .windows(2)
+        .map(|w| w[1] - w[0])
+        .filter(|d| *d > 1e-6)
+        .min_by(|a, b| a.total_cmp(b))
+        .unwrap_or(1.0);
+    // Keep row count comfortably within GPU texture limits (max 2048 rows).
+    let mut step = min_gap;
+    while step > 0.0 && ((hi - lo) / step).ceil() > 2048.0 {
+        step *= 2.0;
     }
-    counts
-        .into_values()
-        .max_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.total_cmp(&b.0)))
-        .map(|(d, _)| d)
-        .unwrap_or(1.0)
+    step
 }
 
 /// Pack heatmap columns into little-endian f64 bytes:

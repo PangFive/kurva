@@ -50,13 +50,16 @@ void main() { color = texture(u_image, v_uv); }";
 const HEATMAP_VERTEX: &str = "#version 300 es
 uniform vec2 u_size;
 uniform vec4 u_rect;
+uniform float u_block_rows;
 out vec2 v_uv;
 out float v_screen_x;
+out float v_row_px;
 void main() {
   vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
   v_uv = corner;
   vec2 pos = u_rect.xy + corner * u_rect.zw;
   v_screen_x = pos.x;
+  v_row_px = u_block_rows > 0.0 ? (u_rect.w / u_block_rows) : 0.0;
   vec2 clip = pos / u_size * 2.0 - 1.0;
   gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
 }";
@@ -74,6 +77,7 @@ uniform float u_clip_right;
 uniform float u_block_rows;
 in vec2 v_uv;
 in float v_screen_x;
+in float v_row_px;
 out vec4 color;
 void main() {
   if (v_screen_x >= u_clip_right) discard;
@@ -86,22 +90,25 @@ void main() {
   if (v < sc.x || v <= sc.z) discard;
   float denom = max(sc.y - sc.x, 1e-30);
   float t = clamp((v - sc.x) / denom, 0.0, 1.0);
-  if (t > 0.0 && abs(u_gamma - 1.0) > 0.0001) {
-    t = pow(t, u_gamma);
-  }
-  if (u_lens == 5 && u_block_rows > 0.0) {
+  if (u_lens == 5 && u_block_rows > 0.0 && v_row_px > 0.0) {
     float row_y = fract(v_uv.y * u_block_rows);
-    float dy = abs(row_y - 0.5) * 2.0;
-    float half_h = mix(0.22, 1.0, pow(t, 1.5));
-    float rim = dy / max(half_h, 0.05);
+    float dy_px = abs(row_y - 0.5) * v_row_px;
+    float max_half = min(v_row_px * 0.5, 16.0);
+    float min_half = max(0.75, max_half * 0.08);
+    float half_h = mix(min_half, max_half, pow(t, 1.5));
+    float rim = dy_px / max(half_h, 0.5);
     if (rim >= 1.0) discard;
-    float feather = 1.0 - smoothstep(0.35, 1.0, rim);
-    float core_u = mix(t, t * 0.45, pow(rim, 1.5));
+    float feather = 1.0 - smoothstep(0.28, 1.0, rim);
+    float tc = t * t;
+    float core_u = mix(tc, tc * 0.35, pow(rim, 1.5));
     float lut_u = (clamp(core_u, 0.0, 1.0) * 255.0 + 0.5) / 256.0;
     float lut_v = is_ask ? 0.75 : 0.25;
     vec4 c = texture(u_lut, vec2(lut_u, lut_v));
     color = vec4(c.rgb, c.a * feather);
     return;
+  }
+  if (t > 0.0 && abs(u_gamma - 1.0) > 0.0001) {
+    t = pow(t, u_gamma);
   }
   float shaded = t;
   if (u_lens == 1) {

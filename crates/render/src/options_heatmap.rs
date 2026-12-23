@@ -417,7 +417,7 @@ pub fn paint_surface(
         lut_key: raster.lut_key,
         bid_scale: [0.0, ceiling, 0.0],
         ask_scale: [0.0, ceiling, 0.0],
-        gamma: 1.0,
+        gamma: 2.0,
         lens,
         dual: signed,
         block_rows,
@@ -575,8 +575,8 @@ pub fn paint_overlays(
             let below = s.metric.format_value(summary.below_net);
             let label = format!("Options {}  Above {}  Below {}", s.metric.label(), above, below);
             let fs = (view.font - 1.0).max(9.5);
-            let lx = plot.x + 8.0;
-            let ly = plot.bottom() - 16.0;
+            let lx = plot.x + 54.0;
+            let ly = plot.bottom() - 18.0;
             f.text(lx, ly, label, TEXT_MUTED, Align::Left, Baseline::Middle, fs, Some(PILL_BG), Some(plot));
         }
     }
