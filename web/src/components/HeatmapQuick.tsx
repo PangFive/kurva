@@ -241,6 +241,7 @@ export function HeatmapQuick(props: {
         onClick={toggleOpen}
       >
         <IconTile name="flame" size={12} compact />
+        <span class="tb-word">{tl('Heatmap')}</span>
       </button>
       <Show when={open()}>
         <Portal>

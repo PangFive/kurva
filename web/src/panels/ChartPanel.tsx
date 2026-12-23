@@ -2634,6 +2634,9 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           </Show>
         </button>
         <Show when={!props.training}>
+          <HeatmapQuick panel={props.panel} legendIds={() => studies().map((s) => s.id)} onToggleLayer={toggleLayer} />
+        </Show>
+        <Show when={!props.training}>
           <button
             class="tb replay-btn"
             classList={{ on: replayOpen() }}
@@ -2648,17 +2651,6 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
             <IconTile name="flask" size={12} compact />
             <span class="tb-word">{tl('Backtest')}</span>
           </button>
-        </Show>
-        <button
-          class="tb"
-          data-tip="Save a 4K PNG of this chart (also copied when allowed) · alt K — hold shift to skip the copy"
-          aria-label={tl('Copy a picture of this chart')}
-          onClick={(e) => capture(e.shiftKey)}
-        >
-          <IconTile name="camera" size={12} compact />
-        </button>
-        <Show when={!props.training}>
-          <HeatmapQuick panel={props.panel} legendIds={() => studies().map((s) => s.id)} onToggleLayer={toggleLayer} />
         </Show>
         <Show when={!props.training && !mobile() && derivs()}>
           {(m) => (
@@ -2688,6 +2680,14 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           )}
         </Show>
         <span class="spacer" />
+        <button
+          class="tb"
+          data-tip="Save a 4K PNG of this chart (also copied when allowed) · alt K — hold shift to skip the copy"
+          aria-label={tl('Copy a picture of this chart')}
+          onClick={(e) => capture(e.shiftKey)}
+        >
+          <IconTile name="camera" size={12} compact />
+        </button>
         <LiveBadge market={market()} live={status().live} relayed={status().relayed} latency={status().latency} historyRelayed={status().historyRelayed} price={price()} replay={replaying()} />
         <PanelHeadEnd panelId={id} />
       </div>
