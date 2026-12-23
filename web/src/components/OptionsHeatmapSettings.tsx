@@ -2,8 +2,10 @@
  * Options Heatmap settings body: shared by the quick Heatmap popover (`Options` tab)
  * and the full StudySettings dialog. Purely writes study parameters into the Rust engine.
  */
-import { For, Show } from 'solid-js';
+import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
+import { Portal } from 'solid-js/web';
 import type { StudyParam } from '../engine/protocol';
+import { Icon } from '../lib/icons';
 import { tl } from '../lib/i18n';
 
 const METRICS = [
@@ -79,6 +81,55 @@ export function OptionsHeatmapSettings(props: {
     props.onSet(10, next);
   };
 
+  const [palOpen, setPalOpen] = createSignal(false);
+  const [palPos, setPalPos] = createSignal<{ left: number; top: number; width: number; maxH: number }>({ left: 0, top: 0, width: 240, maxH: 320 });
+  let palBtnEl: HTMLButtonElement | undefined;
+  let palMenuEl: HTMLDivElement | undefined;
+  const activePalette = () => PALETTES.find((p) => p.idx === palette()) ?? PALETTES[10]!;
+
+  const placePal = () => {
+    if (!palBtnEl) return;
+    const r = palBtnEl.getBoundingClientRect();
+    const w = Math.max(220, r.width);
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+    const below = window.innerHeight - r.bottom - 12;
+    const above = r.top - 12;
+    const estH = 330;
+    if (below >= Math.min(estH, 200) || below >= above) {
+      setPalPos({ left, top: r.bottom + 4, width: w, maxH: Math.max(120, Math.min(340, below)) });
+    } else {
+      const maxH = Math.max(120, Math.min(340, above));
+      setPalPos({ left, top: r.top - 4 - maxH, width: w, maxH });
+    }
+  };
+
+  createEffect(() => {
+    if (!palOpen()) return;
+    placePal();
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node | null;
+      if (t && (palBtnEl?.contains(t) || palMenuEl?.contains(t))) return;
+      setPalOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setPalOpen(false);
+      }
+    };
+    const onScrollOrResize = () => placePal();
+    window.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', onScrollOrResize);
+    window.addEventListener('scroll', onScrollOrResize, true);
+    onCleanup(() => {
+      window.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', onScrollOrResize);
+      window.removeEventListener('scroll', onScrollOrResize, true);
+    });
+  });
+
   return (
     <div class="opt-hm">
       <div class="opt-sec">
@@ -144,21 +195,55 @@ export function OptionsHeatmapSettings(props: {
       </div>
 
       <div class="opt-sec">
-        <div class="opt-label">{tl('APPEARANCE')}</div>
-        <div class="opt-swatches">
-          <For each={PALETTES}>
-            {(p) => (
-              <button
-                type="button"
-                class="opt-swatch"
-                classList={{ on: palette() === p.idx }}
-                onClick={() => props.onSet(3, p.idx)}
-              >
-                <span class="opt-swatch-bar" style={{ background: p.grad }} />
-                <span class="opt-swatch-name">{p.label}</span>
-              </button>
-            )}
-          </For>
+        <div class="opt-row-head">
+          <span class="opt-label">{tl('APPEARANCE')}</span>
+          <div class="hm-pal-box opt-pal-box">
+            <button
+              ref={palBtnEl}
+              type="button"
+              class="hm-pal-wrap opt-pal-wrap"
+              aria-label={tl('Appearance')}
+              aria-expanded={palOpen()}
+              onClick={() => {
+                if (!palOpen()) placePal();
+                setPalOpen((v) => !v);
+              }}
+            >
+              <span class="opt-pal-bar" style={{ background: activePalette().grad }} />
+              <span class="hm-pal-name">{activePalette().label}</span>
+              <span class="hm-pal-chev"><Icon name={palOpen() ? 'up' : 'down'} size={13} /></span>
+            </button>
+            <Show when={palOpen()}>
+              <Portal>
+                <div
+                  ref={palMenuEl}
+                  class="hm-pal-menu hm-pal-float"
+                  role="listbox"
+                  aria-label={tl('Appearance')}
+                  style={{ left: `${palPos().left}px`, top: `${palPos().top}px`, width: `${palPos().width}px`, 'max-height': `${palPos().maxH}px` }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                >
+                  <For each={PALETTES}>
+                    {(p) => (
+                      <button
+                        type="button"
+                        class="hm-pal-opt"
+                        classList={{ active: palette() === p.idx }}
+                        onClick={() => {
+                          props.onSet(3, p.idx);
+                          setPalOpen(false);
+                        }}
+                      >
+                        <span class="opt-pal-bar" style={{ background: p.grad }} />
+                        <span class="hm-pal-name">{p.label}</span>
+                        <Show when={palette() === p.idx}><span class="hm-pal-chk">✓</span></Show>
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </Portal>
+            </Show>
+          </div>
         </div>
       </div>
 

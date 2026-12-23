@@ -231,8 +231,8 @@ export function HeatmapQuick(props: {
       <button
         ref={triggerEl}
         type="button"
-        class="tb"
-        classList={{ on: anyOn() }}
+        class="tb hmq-btn"
+        classList={{ active: anyOn(), on: open() }}
         aria-label={tl('Heatmap')}
         aria-haspopup="menu"
         aria-expanded={open()}
@@ -242,6 +242,9 @@ export function HeatmapQuick(props: {
       >
         <IconTile name="flame" size={12} compact />
         <span class="tb-word">{tl('Heatmap')}</span>
+        <Show when={anyOn()}>
+          <i class="hmq-dot" />
+        </Show>
       </button>
       <Show when={open()}>
         <Portal>

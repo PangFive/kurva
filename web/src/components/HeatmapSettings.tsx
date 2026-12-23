@@ -1,4 +1,5 @@
 import { createEffect, createResource, createSignal, For, onCleanup, Show } from 'solid-js';
+import { Portal } from 'solid-js/web';
 import { call } from '../engine/client';
 import type { BookSource } from '../engine/feeds';
 import type { HeatmapStats, StudyParam } from '../engine/protocol';
@@ -343,7 +344,53 @@ export function HeatmapSettings(props: {
   /** The edge profile is drawn: its pane on, and Show not on Heatmap alone. */
   const profileShown = () => val(3, 1) !== 0 && Math.round(val(7, 0)) !== 1;
   const [palOpen, setPalOpen] = createSignal(false);
+  const [palPos, setPalPos] = createSignal<{ left: number; top: number; width: number; maxH: number }>({ left: 0, top: 0, width: 210, maxH: 320 });
+  let palBtnEl: HTMLButtonElement | undefined;
+  let palMenuEl: HTMLDivElement | undefined;
   const paletteInfo = () => PALETTE_DOTS[Math.round(val(0, 0))] ?? PALETTE_DOTS[0]!;
+
+  const placePal = () => {
+    if (!palBtnEl) return;
+    const r = palBtnEl.getBoundingClientRect();
+    const w = Math.max(210, r.width);
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+    const below = window.innerHeight - r.bottom - 12;
+    const above = r.top - 12;
+    const estH = 320;
+    if (below >= Math.min(estH, 200) || below >= above) {
+      setPalPos({ left, top: r.bottom + 4, width: w, maxH: Math.max(120, Math.min(340, below)) });
+    } else {
+      const maxH = Math.max(120, Math.min(340, above));
+      setPalPos({ left, top: r.top - 4 - maxH, width: w, maxH });
+    }
+  };
+
+  createEffect(() => {
+    if (!palOpen()) return;
+    placePal();
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node | null;
+      if (t && (palBtnEl?.contains(t) || palMenuEl?.contains(t))) return;
+      setPalOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setPalOpen(false);
+      }
+    };
+    const onScrollOrResize = () => placePal();
+    window.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', onScrollOrResize);
+    window.addEventListener('scroll', onScrollOrResize, true);
+    onCleanup(() => {
+      window.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', onScrollOrResize);
+      window.removeEventListener('scroll', onScrollOrResize, true);
+    });
+  });
 
   const gridOptions = () => {
     const s = stats();
@@ -424,7 +471,17 @@ export function HeatmapSettings(props: {
       <div class="hm-row">
         <span class="hm-lbl">{tl('Appearance')}</span>
         <div class="hm-pal-box">
-          <button type="button" class="hm-pal-wrap" aria-label={tl('Appearance')} onClick={() => setPalOpen((v) => !v)}>
+          <button
+            ref={palBtnEl}
+            type="button"
+            class="hm-pal-wrap"
+            aria-label={tl('Appearance')}
+            aria-expanded={palOpen()}
+            onClick={() => {
+              if (!palOpen()) placePal();
+              setPalOpen((v) => !v);
+            }}
+          >
             <span class="hm-dots">
               <i style={{ background: paletteInfo().dots[0] }} />
               <i style={{ background: paletteInfo().dots[1] }} />
@@ -434,46 +491,55 @@ export function HeatmapSettings(props: {
             <span class="hm-pal-chev"><Icon name={palOpen() ? 'up' : 'down'} size={13} /></span>
           </button>
           <Show when={palOpen()}>
-            <div class="hm-pal-menu">
-              <div class="hm-pal-sec">{tl('One colour')}</div>
-              <For each={PALETTE_DOTS.map((p, i) => ({ ...p, i })).filter((p) => p.group === 'one')}>
-                {(p) => (
-                  <button
-                    type="button"
-                    class="hm-pal-opt"
-                    classList={{ active: Math.round(val(0, 0)) === p.i }}
-                    onClick={() => { set(0, p.i); setPalOpen(false); }}
-                  >
-                    <span class="hm-dots">
-                      <i style={{ background: p.dots[0] }} />
-                      <i style={{ background: p.dots[1] }} />
-                      <i style={{ background: p.dots[2] }} />
-                    </span>
-                    <span class="hm-pal-name">{p.name}</span>
-                    <Show when={Math.round(val(0, 0)) === p.i}><span class="hm-pal-chk">✓</span></Show>
-                  </button>
-                )}
-              </For>
-              <div class="hm-pal-sec">{tl('Two colours (bids / asks)')}</div>
-              <For each={PALETTE_DOTS.map((p, i) => ({ ...p, i })).filter((p) => p.group === 'two')}>
-                {(p) => (
-                  <button
-                    type="button"
-                    class="hm-pal-opt"
-                    classList={{ active: Math.round(val(0, 0)) === p.i }}
-                    onClick={() => { set(0, p.i); setPalOpen(false); }}
-                  >
-                    <span class="hm-dots">
-                      <i style={{ background: p.dots[0] }} />
-                      <i style={{ background: p.dots[1] }} />
-                      <i style={{ background: p.dots[2] }} />
-                    </span>
-                    <span class="hm-pal-name">{p.name}</span>
-                    <Show when={Math.round(val(0, 0)) === p.i}><span class="hm-pal-chk">✓</span></Show>
-                  </button>
-                )}
-              </For>
-            </div>
+            <Portal>
+              <div
+                ref={palMenuEl}
+                class="hm-pal-menu hm-pal-float"
+                role="listbox"
+                aria-label={tl('Appearance')}
+                style={{ left: `${palPos().left}px`, top: `${palPos().top}px`, width: `${palPos().width}px`, 'max-height': `${palPos().maxH}px` }}
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <div class="hm-pal-sec">{tl('One colour')}</div>
+                <For each={PALETTE_DOTS.map((p, i) => ({ ...p, i })).filter((p) => p.group === 'one')}>
+                  {(p) => (
+                    <button
+                      type="button"
+                      class="hm-pal-opt"
+                      classList={{ active: Math.round(val(0, 0)) === p.i }}
+                      onClick={() => { set(0, p.i); setPalOpen(false); }}
+                    >
+                      <span class="hm-dots">
+                        <i style={{ background: p.dots[0] }} />
+                        <i style={{ background: p.dots[1] }} />
+                        <i style={{ background: p.dots[2] }} />
+                      </span>
+                      <span class="hm-pal-name">{p.name}</span>
+                      <Show when={Math.round(val(0, 0)) === p.i}><span class="hm-pal-chk">✓</span></Show>
+                    </button>
+                  )}
+                </For>
+                <div class="hm-pal-sec">{tl('Two colours (bids / asks)')}</div>
+                <For each={PALETTE_DOTS.map((p, i) => ({ ...p, i })).filter((p) => p.group === 'two')}>
+                  {(p) => (
+                    <button
+                      type="button"
+                      class="hm-pal-opt"
+                      classList={{ active: Math.round(val(0, 0)) === p.i }}
+                      onClick={() => { set(0, p.i); setPalOpen(false); }}
+                    >
+                      <span class="hm-dots">
+                        <i style={{ background: p.dots[0] }} />
+                        <i style={{ background: p.dots[1] }} />
+                        <i style={{ background: p.dots[2] }} />
+                      </span>
+                      <span class="hm-pal-name">{p.name}</span>
+                      <Show when={Math.round(val(0, 0)) === p.i}><span class="hm-pal-chk">✓</span></Show>
+                    </button>
+                  )}
+                </For>
+              </div>
+            </Portal>
           </Show>
         </div>
       </div>

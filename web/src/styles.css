@@ -2708,6 +2708,11 @@ body { background: var(--border); font-feature-settings: 'tnum' 1; }
 .hm-pal-name { flex: 1; text-align: left; }
 .hm-pal-chev { color: var(--text-2); font-size: 10px; }
 .hm-pal-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 40; width: 205px; max-height: 360px; overflow-y: auto; background: #13161d; border: 1px solid var(--lg-line); border-radius: 8px; padding: 6px; box-shadow: 0 14px 32px #000d; display: flex; flex-direction: column; gap: 2px; }
+.hm-pal-menu.hm-pal-float { position: fixed; right: auto; z-index: 120; box-sizing: border-box; overscroll-behavior: contain; scrollbar-width: thin; }
+.opt-pal-box { min-width: 0; flex: 1; max-width: 210px; }
+.opt-pal-wrap { font-size: 11px; padding: 4px 8px; }
+.opt-pal-bar { width: 42px; height: 8px; border-radius: 3px; flex: none; border: 1px solid rgb(255 255 255 / .12); }
+.tb.hmq-btn.active:not(.on) { color: var(--text); }
 .hm-pal-sec { padding: 6px 8px 4px; font-size: 11px; color: var(--text-3); font-weight: 500; }
 .hm-pal-opt { display: flex; align-items: center; gap: 8px; width: 100%; background: transparent; border: none; border-radius: 5px; padding: 5px 8px; color: var(--text); font-size: 12px; cursor: pointer; }
 .hm-pal-opt:hover { background: #ffffff0e; }
@@ -4033,17 +4038,9 @@ button.in > .gtile > .ic,
 }
 .hm-compact input.hm-switch:checked { background: var(--text); }
 .hm-compact input.hm-switch:checked::after { transform: translateX(14px); background: var(--surface); }
-/* The palette list opens inline (in flow) so the popover's scroll area never clips it. */
+/* The palette list opens in a Portal as a fixed floating popup above the popover. */
 .hm-compact .hm-pal-box { min-width: 0; flex: 1; max-width: 210px; }
 .hm-compact .hm-pal-wrap { font-size: 11px; padding: 4px 8px; }
-.hm-compact .hm-pal-menu {
-  position: static;
-  width: 100%;
-  max-height: 220px;
-  margin-top: 4px;
-  box-sizing: border-box;
-  box-shadow: none;
-}
 .hm-compact .hm-pal-opt { font-size: 11px; padding: 4px 8px; }
 .hm-compact .hm-num { width: 64px; font-size: 11px; padding: 3px 6px; }
 @media (max-width: 640px) {
