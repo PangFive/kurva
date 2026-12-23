@@ -3372,9 +3372,19 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
               </div>
             )}
           </Show>
-          <div class="mx-watermark num" aria-hidden="true">
-            {symbolOf(market())} · {tfLabel(timeframe()).toUpperCase()}
-          </div>
+          <Show when={doc.theme['canvas.watermark'] !== 'none'}>
+            <div
+              class="mx-watermark"
+              aria-hidden="true"
+              style={{
+                '--wm-ch': String(`${symbolOf(market())}, ${tfLabel(timeframe()).toUpperCase()}`.length),
+                '--wm-sub-ch': String(venueLabel(market()).length),
+              }}
+            >
+              <span class="sym">{symbolOf(market())}, {tfLabel(timeframe()).toUpperCase()}</span>
+              <span class="sub">{venueLabel(market())}</span>
+            </div>
+          </Show>
           <div class="legend">
             <div class="line">
               <span class="title">{symbolOf(market())}</span>

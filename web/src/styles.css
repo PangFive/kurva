@@ -2266,31 +2266,38 @@ body { background: var(--border); font-feature-settings: 'tnum' 1; }
 .toolbar.fold3 .mx-stat:nth-of-type(n+3) { display: none; }
 .toolbar.fold4 .mx-deriv-strip { display: none; }
 
-/* Subtle centered CoinGlass Legend chart watermark */
+/* Proportional TradingView-style centered chart watermark */
 .mx-watermark {
   position: absolute;
-  inset: 0;
+  inset: 0 68px 28px 0;
+  container-type: size;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  padding: 0 16px;
   pointer-events: none;
   user-select: none;
   z-index: 1;
-  color: color-mix(in oklab, var(--text) 5.5%, transparent);
+  color: color-mix(in oklab, var(--text) 9%, transparent);
   text-align: center;
+  overflow: hidden;
 }
 .mx-watermark .sym {
-  font-size: clamp(28px, 4.2vw, 52px);
+  font-size: clamp(20px, min(calc(76cqi / max(var(--wm-ch, 10) * 0.62, 6)), 14cqh), 84px);
   font-weight: 700;
-  letter-spacing: 0.03em;
-  line-height: 1.05;
+  letter-spacing: 0.02em;
+  line-height: 1.08;
+  white-space: nowrap;
 }
 .mx-watermark .sub {
-  margin-top: 2px;
-  font-size: clamp(11px, 1vw, 13px);
-  font-weight: 500;
-  letter-spacing: 0.14em;
+  margin-top: clamp(2px, 0.9cqh, 8px);
+  font-size: clamp(11px, min(calc(60cqi / max(var(--wm-sub-ch, 14) * 0.62, 10)), 4.6cqh), 26px);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: color-mix(in oklab, var(--text) 6.5%, transparent);
 }
 
 /* Right utility dock rail (Legend quick switcher) */
