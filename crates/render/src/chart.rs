@@ -601,6 +601,7 @@ pub struct Chart {
     /// Options exposure heatmap grid (signed per-strike values over time) and its GPU raster cache.
     options_heatmap: crate::options_heatmap::OptionsGrid,
     options_heat_gen: u64,
+    options_dealer_pct: f32,
     options_heat_raster: std::cell::RefCell<crate::options_heatmap::OptionsRaster>,
     /// The market's live resting order book as `(price, coins)` pairs, for a fine right-edge profile.
     live_book: Vec<(f64, f64)>,
@@ -772,6 +773,7 @@ impl Chart {
             heat_rasters: Default::default(),
             options_heatmap: crate::options_heatmap::OptionsGrid::default(),
             options_heat_gen: 1,
+            options_dealer_pct: 0.0,
             options_heat_raster: Default::default(),
             live_book: Vec::new(),
             live_book_tick: 0.0,
@@ -1942,6 +1944,15 @@ impl Chart {
         if self.options_heatmap != grid {
             self.options_heatmap = grid;
             self.options_heat_gen += 1;
+            self.touch();
+        }
+    }
+
+    /// Update the reported percentage of total `|GEX|` backed by reconciled dealer trade flow.
+    pub fn set_options_dealer_pct(&mut self, pct: f32) {
+        let next = if pct.is_finite() { pct.clamp(0.0, 100.0) } else { 0.0 };
+        if (self.options_dealer_pct - next).abs() > 0.05 {
+            self.options_dealer_pct = next;
             self.touch();
         }
     }
@@ -3894,6 +3905,7 @@ impl Chart {
                         hover_price,
                         hover_time,
                         spot_fallback,
+                        dealer_pct: self.options_dealer_pct,
                     };
                     let s = crate::options_heatmap::OptionsSettings::from_spec(spec);
                     crate::options_heatmap::paint_surface(f, &view, &self.options_heatmap, s, &mut self.options_heat_raster.borrow_mut(), self.options_heat_gen);
@@ -4189,6 +4201,7 @@ impl Chart {
                     hover_price,
                     hover_time,
                     spot_fallback,
+                    dealer_pct: self.options_dealer_pct,
                 };
                 let s = crate::options_heatmap::OptionsSettings::from_spec(spec);
                 let wall_rects: Vec<Rect> = self.wall_boxes.borrow().iter().map(|(r, _, _)| *r).collect();

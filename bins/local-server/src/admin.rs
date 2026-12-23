@@ -429,6 +429,48 @@ pub async fn prune(State(state): State<AppState>, headers: HeaderMap) -> Respons
     Json(json!({ "ok": true, "removed": removed, "bytes": bytes })).into_response()
 }
 
+/// `GET /api/admin/options-recorder`: separate Options snapshot + Dealer Flow recorder status.
+pub async fn options_recorder(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !state.admin.configured() {
+        return not_set();
+    }
+    if !state.admin.authorize(&headers).await {
+        return refused(StatusCode::UNAUTHORIZED, "log in first");
+    }
+    let book_assets = crate::options_feed::OptionsStore::book_optionable_assets(&state.recorder).await;
+    Json(state.options.recorder_status(book_assets).await).into_response()
+}
+
+/// `PUT /api/admin/options-recorder`: save independent Options recorder config (separate from orderbook data).
+pub async fn save_options_recorder(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(config): Json<crate::options_feed::OptionsRecorderConfig>,
+) -> Response {
+    if !state.admin.configured() {
+        return not_set();
+    }
+    if !state.admin.authorize(&headers).await {
+        return refused(StatusCode::UNAUTHORIZED, "log in first");
+    }
+    match state.options.save_recorder_config(config).await {
+        Ok(saved) => Json(json!({ "ok": true, "config": saved })).into_response(),
+        Err(why) => refused(StatusCode::BAD_REQUEST, &why),
+    }
+}
+
+/// `POST /api/admin/options-recorder/prune`: prune expired Options snapshots and Dealer Flow contracts.
+pub async fn prune_options_recorder(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !state.admin.configured() {
+        return not_set();
+    }
+    if !state.admin.authorize(&headers).await {
+        return refused(StatusCode::UNAUTHORIZED, "log in first");
+    }
+    let (removed, bytes) = state.options.prune_history().await;
+    Json(json!({ "ok": true, "removed": removed, "bytes": bytes })).into_response()
+}
+
 /// `GET /data/rec/<venue>/<SYMBOL>/index.json`: what the recorder holds for a pair,
 /// which the chart and the heatmap ask for before a day file.
 pub async fn index(State(state): State<AppState>, axum::extract::Path((venue, symbol)): axum::extract::Path<(String, String)>) -> Response {

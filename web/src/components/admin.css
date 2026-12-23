@@ -11,3 +11,21 @@
 
 /* SymbolSearch opened from Settings → Admin must sit above `.isd-backdrop` (z-index: 60). */
 .adm-pick > .backdrop { z-index: 80; }
+
+/* Separate Options Snapshot + Dealer Flow Recorder card inside Settings → Admin. */
+.adm-opt-card { gap: 10px; margin-top: 6px; }
+.adm-opt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 6px; }
+.adm-opt-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg2);
+  cursor: pointer;
+  font-size: .8125rem;
+}
+.adm-opt-item.on { border-color: var(--accent, #5e81f4); color: var(--text); }
+.adm-opt-sym { font-weight: 600; color: var(--text); }
+.adm-opt-meta { font-size: .7rem; margin-left: auto; white-space: nowrap; }

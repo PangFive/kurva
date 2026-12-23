@@ -93,18 +93,18 @@ void main() {
   if (u_lens == 5 && u_block_rows > 0.0 && v_row_px > 0.0) {
     float row_y = fract(v_uv.y * u_block_rows);
     float dy_px = abs(row_y - 0.5) * v_row_px;
-    float max_half = min(v_row_px * 0.5, 16.0);
-    float min_half = max(0.75, max_half * 0.08);
+    float max_half = min(v_row_px * 0.5, 14.0);
+    float min_half = max(1.0, max_half * 0.12);
     float half_h = mix(min_half, max_half, pow(t, 1.5));
     float rim = dy_px / max(half_h, 0.5);
     if (rim >= 1.0) discard;
-    float feather = 1.0 - smoothstep(0.28, 1.0, rim);
-    float tc = t * t;
-    float core_u = mix(tc, tc * 0.35, pow(rim, 1.5));
+    float feather = 1.0 - smoothstep(0.38, 1.0, rim);
+    float bead_ink = mix(0.30, 1.0, t);
+    float core_u = mix(t, t * 0.42, pow(rim, 1.5));
     float lut_u = (clamp(core_u, 0.0, 1.0) * 255.0 + 0.5) / 256.0;
     float lut_v = is_ask ? 0.75 : 0.25;
     vec4 c = texture(u_lut, vec2(lut_u, lut_v));
-    color = vec4(c.rgb, c.a * feather);
+    color = vec4(c.rgb, c.a * feather * bead_ink);
     return;
   }
   if (t > 0.0 && abs(u_gamma - 1.0) > 0.0001) {

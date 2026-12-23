@@ -4,21 +4,34 @@
 //! computes exposure metrics via `muara_core::options_math`, and persists rolling historical
 //! columns on disk so charts build a multi-column time-series heatmap cleanly.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use muara_core::options_math::{
-    aggregate_column, ExpiryFilter, OptionContract, OptionMetric,
+    aggregate_column_with_basis, ExpiryFilter, OptionBasis, OptionContract, OptionMetric,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::sync::Mutex;
+use tokio::sync::{watch, Mutex, Notify};
+
+use crate::dns::Doh;
+use crate::options_flow::OptionsFlowCollector;
+use crate::recorder::{RecordKind, Recorder};
 
 const CHAIN_TTL_MS: i64 = 15_000;
 const SNAPSHOT_STEP_MS: i64 = 60_000; // store at most 1 snapshot per minute per asset
-const MAX_HISTORY_COLS: usize = 720;  // 12 hours at 1m, or several days across sparse sessions
-const MAX_HISTORY_AGE_MS: i64 = 7 * 86_400_000;
+const DEFAULT_RETENTION_DAYS: u32 = 7;
+const DEFAULT_INTERVAL_SECS: u64 = 300; // 5m background snapshot cadence
+
+pub const SUPPORTED_OPTION_ASSETS: &[&str] = &[
+    "BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "PAXG", "MATIC",
+];
+
+pub fn is_optionable_asset(asset: &str) -> bool {
+    SUPPORTED_OPTION_ASSETS.contains(&asset)
+}
 
 pub const VENUE_DERIBIT: u8 = 1 << 0;
 pub const VENUE_BYBIT: u8 = 1 << 1;
@@ -30,12 +43,82 @@ pub struct OptionsHeatQuery {
     pub asset: Option<String>,
     pub metric: Option<String>,
     pub expiry: Option<String>,
+    /// `naive` (`openInterest`) or `dealerFlow`.
+    pub basis: Option<String>,
     /// Comma-separated venue names (`deribit,bybit,okx,binance`) or integer bitmask (`1..15`).
     pub venues: Option<String>,
     /// Chart interval in ms or string (`1m`, `5m`, `15m`, `1h`, `4h`, `1d`) used to bucket columns.
     pub interval: Option<String>,
     /// `bin` for packed little-endian Float64Array, otherwise JSON.
     pub format: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptionsRecorderConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub assets: Vec<String>,
+    #[serde(default = "default_retention_days")]
+    pub retention_days: u32,
+    #[serde(default = "default_interval_secs")]
+    pub interval_secs: u64,
+}
+
+fn default_true() -> bool {
+    true
+}
+fn default_retention_days() -> u32 {
+    DEFAULT_RETENTION_DAYS
+}
+fn default_interval_secs() -> u64 {
+    DEFAULT_INTERVAL_SECS
+}
+
+impl Default for OptionsRecorderConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            assets: vec!["BTC".into(), "ETH".into(), "SOL".into(), "XRP".into()],
+            retention_days: DEFAULT_RETENTION_DAYS,
+            interval_secs: DEFAULT_INTERVAL_SECS,
+        }
+    }
+}
+
+impl OptionsRecorderConfig {
+    pub fn normalized(mut self) -> Result<Self, String> {
+        let mut uniq = BTreeSet::new();
+        for raw in self.assets {
+            let a = clean_asset(&raw);
+            if !is_optionable_asset(&a) {
+                return Err(format!(
+                    "{a} has no public crypto options chain (supported: {})",
+                    SUPPORTED_OPTION_ASSETS.join(", ")
+                ));
+            }
+            uniq.insert(a);
+        }
+        self.assets = uniq.into_iter().collect();
+        self.retention_days = match self.retention_days {
+            1 | 7 | 14 | 30 => self.retention_days,
+            d if d <= 1 => 1,
+            d if d <= 7 => 7,
+            d if d <= 14 => 14,
+            _ => 30,
+        };
+        self.interval_secs = self.interval_secs.clamp(60, 3600);
+        Ok(self)
+    }
+
+    pub fn active_assets(&self) -> Vec<String> {
+        if self.enabled {
+            self.assets.clone()
+        } else {
+            Vec::new()
+        }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -97,6 +180,10 @@ pub struct OptionsStore {
     dir: PathBuf,
     chains: Mutex<HashMap<(String, u8), CachedVenueChain>>,
     history: Mutex<HashMap<String, Vec<SnapshotRecord>>>,
+    flow: Arc<OptionsFlowCollector>,
+    rec_config: Mutex<OptionsRecorderConfig>,
+    rec_tx: watch::Sender<Vec<String>>,
+    rec_wake: Arc<Notify>,
 }
 
 fn now_ms() -> i64 {
@@ -307,6 +394,8 @@ pub struct OptionsHeatResponse {
     pub asset: String,
     pub metric: OptionMetric,
     pub expiry: ExpiryFilter,
+    pub basis: OptionBasis,
+    pub dealer_pct: f64,
     pub spot: f64,
     pub step: f64,
     pub venues_used: Vec<&'static str>,
@@ -317,16 +406,250 @@ impl OptionsStore {
     pub fn new(http: reqwest::Client, data_dir: &Path) -> Self {
         let dir = data_dir.join("options-history");
         let _ = std::fs::create_dir_all(&dir);
+        let cfg_path = dir.join("config.json");
+        let rec_cfg = std::fs::read(&cfg_path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<OptionsRecorderConfig>(&b).ok())
+            .and_then(|c| c.normalized().ok())
+            .unwrap_or_default();
+        let (rec_tx, _) = watch::channel(rec_cfg.active_assets());
+        let flow = Arc::new(OptionsFlowCollector::new(&dir));
         Self {
             http,
             dir,
             chains: Mutex::new(HashMap::new()),
             history: Mutex::new(HashMap::new()),
+            flow,
+            rec_config: Mutex::new(rec_cfg),
+            rec_tx,
+            rec_wake: Arc::new(Notify::new()),
         }
+    }
+
+    fn config_path(&self) -> PathBuf {
+        self.dir.join("config.json")
     }
 
     fn history_path(&self, asset: &str) -> PathBuf {
         self.dir.join(format!("{}.json", asset.to_ascii_lowercase()))
+    }
+
+    /// Extract optionable base assets from Admin's orderbook-recorded pairs (`RecordKind::Book`).
+    pub async fn book_optionable_assets(recorder: &Recorder) -> Vec<String> {
+        let cfg = recorder.config().await;
+        let mut set = BTreeSet::new();
+        for p in &cfg.pairs {
+            if p.kinds.contains(&RecordKind::Book) {
+                let a = clean_asset(&p.symbol);
+                if is_optionable_asset(&a) {
+                    set.insert(a);
+                }
+            }
+        }
+        set.into_iter().collect()
+    }
+
+    /// Start the 24/7 background Options snapshot recorder and Phase 2 Dealer Flow WS collector.
+    /// If `<data_dir>/options-history/config.json` does not exist yet, auto-seeds its asset list
+    /// from Admin's currently ticked Order Book pairs (falling back to BTC/ETH/SOL/XRP if none).
+    pub fn start_background_recorder(
+        self: &Arc<Self>,
+        doh: Arc<Doh>,
+        recorder: Arc<Recorder>,
+    ) {
+        let store = Arc::clone(self);
+        tokio::spawn(async move {
+            if !store.config_path().exists() {
+                let seeded = Self::book_optionable_assets(&recorder).await;
+                if !seeded.is_empty() {
+                    let next = OptionsRecorderConfig {
+                        enabled: true,
+                        assets: seeded,
+                        retention_days: DEFAULT_RETENTION_DAYS,
+                        interval_secs: DEFAULT_INTERVAL_SECS,
+                    };
+                    let _ = store.save_recorder_config(next).await;
+                } else {
+                    let cur = store.rec_config.lock().await.clone();
+                    let _ = store.save_recorder_config(cur).await;
+                }
+            }
+            let rx = store.rec_tx.subscribe();
+            store.flow.spawn(doh, rx);
+
+            // Warm initial sample shortly after boot so new deploys record immediately.
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(6)) => {}
+                _ = store.rec_wake.notified() => {}
+            }
+
+            loop {
+                let cfg = store.rec_config.lock().await.clone();
+                if cfg.enabled && !cfg.assets.is_empty() {
+                    for asset in &cfg.assets {
+                        store.record_snapshot_once(asset).await;
+                    }
+                }
+                let wait = Duration::from_secs(cfg.interval_secs.clamp(60, 3600));
+                tokio::select! {
+                    _ = tokio::time::sleep(wait) => {}
+                    _ = store.rec_wake.notified() => {}
+                }
+            }
+        });
+    }
+
+    /// Fetch Deribit + Bybit + OKX for `asset` and append one compact snapshot to disk.
+    pub async fn record_snapshot_once(&self, asset: &str) -> bool {
+        let asset = clean_asset(asset);
+        if !is_optionable_asset(&asset) {
+            return false;
+        }
+        let now = now_ms();
+        let (r_der, r_byb, r_okx) = tokio::join!(
+            self.get_venue_chain(&asset, VENUE_DERIBIT, now),
+            self.get_venue_chain(&asset, VENUE_BYBIT, now),
+            self.get_venue_chain(&asset, VENUE_OKX, now),
+        );
+        let mut live_by_venue: BTreeMap<u8, Vec<StoredContract>> = BTreeMap::new();
+        let mut spot = 0.0f64;
+        for (bit, res) in [
+            (VENUE_DERIBIT, r_der),
+            (VENUE_BYBIT, r_byb),
+            (VENUE_OKX, r_okx),
+        ] {
+            if let Some((s, cs)) = res {
+                if s > 0.0 && spot <= 0.0 {
+                    spot = s;
+                }
+                if !cs.is_empty() {
+                    live_by_venue.insert(bit, cs.iter().map(StoredContract::from).collect());
+                }
+            }
+        }
+        if live_by_venue.is_empty() || !(spot > 0.0) {
+            return false;
+        }
+        let _ = self.load_history(&asset).await;
+        let _ = self
+            .append_history(
+                &asset,
+                SnapshotRecord {
+                    t: now,
+                    spot,
+                    by_venue: live_by_venue,
+                },
+                now,
+            )
+            .await;
+        true
+    }
+
+    pub async fn save_recorder_config(
+        &self,
+        next: OptionsRecorderConfig,
+    ) -> Result<OptionsRecorderConfig, String> {
+        let clean = next.normalized()?;
+        let bytes = serde_json::to_vec_pretty(&clean).map_err(|e| e.to_string())?;
+        let path = self.config_path();
+        let tmp = path.with_extension("json.tmp");
+        tokio::fs::write(&tmp, bytes)
+            .await
+            .map_err(|e| format!("failed to write options recorder config: {e}"))?;
+        tokio::fs::rename(&tmp, &path)
+            .await
+            .map_err(|e| format!("failed to save options recorder config: {e}"))?;
+        {
+            let mut guard = self.rec_config.lock().await;
+            *guard = clean.clone();
+        }
+        let _ = self.rec_tx.send(clean.active_assets());
+        self.rec_wake.notify_one();
+        Ok(clean)
+    }
+
+    pub async fn prune_history(&self) -> (usize, u64) {
+        let now = now_ms();
+        let retention_days = self.rec_config.lock().await.retention_days.max(1);
+        let cutoff = now - (retention_days as i64) * 86_400_000;
+        let max_cols = ((retention_days as usize) * 288).max(720);
+        let mut removed_snaps = 0usize;
+        let mut bytes_freed = 0u64;
+
+        for &asset in SUPPORTED_OPTION_ASSETS {
+            let path = self.history_path(asset);
+            if !path.exists() {
+                continue;
+            }
+            let before_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            let _ = self.load_history(asset).await;
+            let updated = {
+                let mut guard = self.history.lock().await;
+                let Some(entry) = guard.get_mut(asset) else {
+                    continue;
+                };
+                let before_len = entry.len();
+                entry.retain(|r| r.t >= cutoff);
+                if entry.len() > max_cols {
+                    let drop = entry.len() - max_cols;
+                    entry.drain(0..drop);
+                }
+                let dropped = before_len.saturating_sub(entry.len());
+                removed_snaps += dropped;
+                if dropped == 0 {
+                    None
+                } else {
+                    Some(entry.clone())
+                }
+            };
+            if let Some(list) = updated {
+                if let Ok(bytes) = serde_json::to_vec(&list) {
+                    let tmp = path.with_extension("json.tmp");
+                    if tokio::fs::write(&tmp, &bytes).await.is_ok() {
+                        let _ = tokio::fs::rename(&tmp, &path).await;
+                        bytes_freed += before_bytes.saturating_sub(bytes.len() as u64);
+                    }
+                }
+            }
+        }
+        self.flow.flush().await;
+        (removed_snaps, bytes_freed)
+    }
+
+    pub async fn recorder_status(&self, book_assets: Vec<String>) -> Value {
+        let cfg = self.rec_config.lock().await.clone();
+        let flow_status = self.flow.status().await;
+        let mut total_bytes = flow_status.bytes;
+        let mut asset_rows = Vec::new();
+        for &asset in SUPPORTED_OPTION_ASSETS {
+            let path = self.history_path(asset);
+            let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            total_bytes += bytes;
+            let list = if bytes > 0 {
+                self.load_history(asset).await
+            } else {
+                Vec::new()
+            };
+            let columns = list.len();
+            let last_write = list.last().map(|r| r.t);
+            let ticked = cfg.assets.iter().any(|a| a == asset);
+            asset_rows.push(json!({
+                "asset": asset,
+                "ticked": ticked,
+                "recording": cfg.enabled && ticked,
+                "columns": columns,
+                "bytes": bytes,
+                "lastWrite": last_write,
+            }));
+        }
+        json!({
+            "config": cfg,
+            "supportedAssets": SUPPORTED_OPTION_ASSETS,
+            "bookAssets": book_assets,
+            "assets": asset_rows,
+            "diskBytes": total_bytes,
+            "dealerFlow": flow_status,
+        })
     }
 
     async fn load_history(&self, asset: &str) -> Vec<SnapshotRecord> {
@@ -352,6 +675,10 @@ impl OptionsStore {
         let mut next_snap = snap;
         next_snap.t = bucket;
 
+        let retention_days = self.rec_config.lock().await.retention_days.max(1);
+        let max_age_ms = (retention_days as i64) * 86_400_000;
+        let max_cols = ((retention_days as usize) * 288).max(720);
+
         let list = {
             let mut guard = self.history.lock().await;
             let entry = guard.entry(asset.to_string()).or_default();
@@ -363,10 +690,10 @@ impl OptionsStore {
             } else {
                 entry.push(next_snap);
             }
-            let cutoff = now - MAX_HISTORY_AGE_MS;
+            let cutoff = now - max_age_ms;
             entry.retain(|r| r.t >= cutoff);
-            if entry.len() > MAX_HISTORY_COLS {
-                let drop = entry.len() - MAX_HISTORY_COLS;
+            if entry.len() > max_cols {
+                let drop = entry.len() - max_cols;
                 entry.drain(0..drop);
             }
             entry.clone()
@@ -726,6 +1053,7 @@ impl OptionsStore {
         let asset = clean_asset(q.asset.as_deref().unwrap_or("BTC"));
         let metric = OptionMetric::from_key(q.metric.as_deref().unwrap_or("netGex"));
         let expiry = ExpiryFilter::from_key(q.expiry.as_deref().unwrap_or("all"));
+        let basis = OptionBasis::from_key(q.basis.as_deref().unwrap_or("naive"));
         let venues_mask = parse_venues(q.venues.as_deref());
         let interval_ms = parse_interval_ms(q.interval.as_deref());
         let now = now_ms();
@@ -806,8 +1134,16 @@ impl OptionsStore {
             by_bar.insert(bar_t, rec);
         }
 
+        let (dealer_inv_map, time_cov) = if basis == OptionBasis::DealerFlow {
+            let (m, cov) = self.flow.snapshot_for_asset(&asset, now).await;
+            (Some(m), cov)
+        } else {
+            (None, 0.0)
+        };
+
         let mut columns: Vec<(i64, Vec<(f64, f64)>)> = Vec::with_capacity(by_bar.len());
         let mut latest_spot = spot;
+        let mut latest_dealer_pct = 0.0f64;
         for (bar_t, rec) in by_bar {
             let mut combined: Vec<OptionContract> = Vec::new();
             for (&vbit, stored) in &rec.by_venue {
@@ -821,8 +1157,18 @@ impl OptionsStore {
             if rec.spot > 0.0 {
                 latest_spot = rec.spot;
             }
-            let levels = aggregate_column(&combined, rec.spot, rec.t, metric, expiry);
+            let (levels, dpct) = aggregate_column_with_basis(
+                &combined,
+                rec.spot,
+                rec.t,
+                metric,
+                expiry,
+                basis,
+                dealer_inv_map.as_ref(),
+                time_cov,
+            );
             if !levels.is_empty() {
+                latest_dealer_pct = dpct;
                 columns.push((bar_t, levels));
             }
         }
@@ -832,6 +1178,8 @@ impl OptionsStore {
             asset,
             metric,
             expiry,
+            basis,
+            dealer_pct: latest_dealer_pct,
             spot: latest_spot,
             step,
             venues_used,
@@ -855,6 +1203,8 @@ impl OptionsStore {
             "asset": resp.asset,
             "metric": resp.metric.as_key(),
             "expiry": resp.expiry.as_key(),
+            "basis": resp.basis.as_key(),
+            "dealerPct": (resp.dealer_pct * 10.0).round() / 10.0,
             "spot": resp.spot,
             "step": resp.step,
             "venues": resp.venues_used,
@@ -893,5 +1243,55 @@ mod tests {
         assert_eq!(read_f64(4), 2.0);
         assert_eq!(read_f64(5), 55.0);
         assert_eq!(read_f64(6), -1200.0);
+    }
+
+    #[tokio::test]
+    async fn options_recorder_config_persists_separately_and_prunes_old_snapshots() {
+        let dir = std::env::temp_dir().join(format!("muara-optrec-{}", now_ms()));
+        let _ = std::fs::create_dir_all(&dir);
+        let store = OptionsStore::new(reqwest::Client::new(), &dir);
+
+        let saved = store
+            .save_recorder_config(OptionsRecorderConfig {
+                enabled: true,
+                assets: vec!["solusdt".into(), "BTC".into(), "btc".into()],
+                retention_days: 1,
+                interval_secs: 300,
+            })
+            .await
+            .unwrap();
+        assert_eq!(saved.assets, vec!["BTC", "SOL"]);
+        assert_eq!(saved.retention_days, 1);
+        assert!(dir.join("options-history/config.json").exists());
+        assert!(!dir.join("rec").exists(), "options recorder must never touch orderbook rec/");
+
+        let now = now_ms();
+        let old = SnapshotRecord {
+            t: now - 3 * 86_400_000,
+            spot: 58.0,
+            by_venue: BTreeMap::new(),
+        };
+        let fresh = SnapshotRecord {
+            t: now,
+            spot: 59.0,
+            by_venue: BTreeMap::new(),
+        };
+        let sol_path = dir.join("options-history/sol.json");
+        std::fs::write(&sol_path, serde_json::to_vec(&vec![old, fresh]).unwrap()).unwrap();
+
+        let (removed, _) = store.prune_history().await;
+        assert_eq!(removed, 1);
+        let status = store.recorder_status(vec!["BTC".into(), "SOL".into()]).await;
+        assert_eq!(status["config"]["retentionDays"], 1);
+        let sol_row = status["assets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["asset"] == "SOL")
+            .unwrap();
+        assert_eq!(sol_row["columns"], 1);
+        assert_eq!(sol_row["recording"], true);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

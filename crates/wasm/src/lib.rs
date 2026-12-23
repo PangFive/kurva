@@ -913,6 +913,11 @@ impl ChartEngine {
         self.chart.set_options_heatmap(grid);
     }
 
+    /// Percentage (`0..100`) of total `|GEX|` signed by reconciled dealer flow.
+    pub fn set_options_dealer_pct(&mut self, pct: f32) {
+        self.chart.set_options_dealer_pct(pct);
+    }
+
     pub fn heatmap_matrix(&self, x: f32, y: f32) -> String {
         self.chart.heatmap_matrix(x, y)
     }

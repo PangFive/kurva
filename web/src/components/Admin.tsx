@@ -6,7 +6,7 @@
  */
 import { createSignal, For, onMount, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
-import { admin, type AdminStatus, KIND_CHOICES, type Kind, type PairConfig, pairMarket, RECORDABLE, type RecorderConfig, type Retention, RETENTIONS } from '../lib/admin';
+import { admin, type AdminStatus, KIND_CHOICES, type Kind, type OptionsRecorderConfig, type OptionsRecorderStatus, type PairConfig, pairMarket, RECORDABLE, type RecorderConfig, type Retention, RETENTIONS } from '../lib/admin';
 import { errorText } from '../lib/api';
 import { confirmDialog } from '../lib/dialog';
 import { ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
@@ -75,6 +75,10 @@ function Unlock(props: { onOpen(): void }) {
 function Dashboard(props: { onLocked(): void }) {
   const [status, setStatus] = createSignal<AdminStatus | null>(null);
   const [draft, setDraft] = createSignal<RecorderConfig | null>(null);
+  const [optStatus, setOptStatus] = createSignal<OptionsRecorderStatus | null>(null);
+  const [optDraft, setOptDraft] = createSignal<OptionsRecorderConfig | null>(null);
+  const [optBusy, setOptBusy] = createSignal(false);
+  const [optNote, setOptNote] = createSignal<string | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const [note, setNote] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
@@ -82,15 +86,81 @@ function Dashboard(props: { onLocked(): void }) {
 
   const load = async (reset: boolean): Promise<void> => {
     try {
-      const next = await admin.recorder();
+      const [next, opt] = await Promise.all([
+        admin.recorder(),
+        admin.optionsRecorder().catch(() => null),
+      ]);
       setStatus(next);
       if (reset || !draft()) setDraft(clone(next.config));
+      if (opt) {
+        setOptStatus(opt);
+        if (reset || !optDraft()) setOptDraft({ ...opt.config, assets: [...opt.config.assets] });
+      }
       setError(null);
     } catch (e) {
       setError(errorText(e));
     }
   };
   void onMount(() => load(true));
+
+  const toggleOptAsset = (asset: string) => {
+    setOptDraft((cur) => {
+      if (!cur) return cur;
+      const has = cur.assets.includes(asset);
+      const assets = has ? cur.assets.filter((a) => a !== asset) : [...cur.assets, asset];
+      return { ...cur, assets };
+    });
+  };
+
+  const copyFromOrderbook = () => {
+    const bookAssets = optStatus()?.bookAssets ?? [];
+    if (bookAssets.length === 0) {
+      setOptNote(tl('No optionable pairs are ticked for Order book yet.'));
+      return;
+    }
+    setOptDraft((cur) => (cur ? { ...cur, enabled: true, assets: [...bookAssets] } : cur));
+    setOptNote(tlf('Copied {0} from Order book pairs. Click Save to apply.', bookAssets.join(', ')));
+  };
+
+  const saveOptions = async () => {
+    const cfg = optDraft();
+    if (!cfg || optBusy()) return;
+    setOptBusy(true);
+    setError(null);
+    setOptNote(null);
+    try {
+      await admin.saveOptionsRecorder(cfg);
+      const refreshed = await admin.optionsRecorder();
+      setOptStatus(refreshed);
+      setOptDraft({ ...refreshed.config, assets: [...refreshed.config.assets] });
+      setOptNote(tl('Saved. Options snapshots and Dealer Flow streams updated (stored separately from Order book).'));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setOptBusy(false);
+    }
+  };
+
+  const pruneOptions = async () => {
+    const ok = await confirmDialog({
+      title: tl('Prune expired options snapshots'),
+      message: tl('Snapshots older than the options retention and expired dealer flow contracts will be removed.'),
+      confirmLabel: tl('Prune'),
+      danger: true,
+    });
+    if (!ok) return;
+    setOptBusy(true);
+    try {
+      const done = await admin.pruneOptionsRecorder();
+      setOptNote(tlf('Pruned {0} snapshot(s), {1} freed.', done.removed, size(done.bytes)));
+      const refreshed = await admin.optionsRecorder();
+      setOptStatus(refreshed);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setOptBusy(false);
+    }
+  };
 
   const pairs = () => draft()?.pairs ?? [];
   const usage = (pair: PairConfig) => status()?.pairs.find((p) => p.venue === pair.venue && p.symbol.toUpperCase() === pair.symbol.toUpperCase());
@@ -289,6 +359,102 @@ function Dashboard(props: { onLocked(): void }) {
 
       <Show when={error()}>{(e) => <div class="warn">▲ {e()}</div>}</Show>
       <Show when={note() && !error()}>{(n) => <div class="dim">{n()}</div>}</Show>
+
+      <Show when={optStatus() && optDraft()}>
+        <div class="set-card adm-opt-card">
+          <div class="adm-head">
+            <h3 style={{ margin: 0 }}>{tl('Options Recorder')}</h3>
+            <span class="isd-grow" />
+            <span class="adm-state" classList={{ bull: (optDraft()?.enabled ?? false) && (optDraft()?.assets.length ?? 0) > 0, dim: !(optDraft()?.enabled ?? false) || (optDraft()?.assets.length ?? 0) === 0 }}>
+              ● {(optDraft()?.enabled ?? false) && (optDraft()?.assets.length ?? 0) > 0 ? tl('recording') : tl('stopped')}
+            </span>
+          </div>
+          <p class="note dim" style={{ margin: 0 }}>
+            {tl('Records 5-minute options chain snapshots (Deribit, Bybit, OKX) and live Dealer Flow trades into data/options-history/ — completely separate from Order book files.')}
+          </p>
+          <div class="set-row">
+            <span class="label">{tl('Active')}</span>
+            <div class="grow adm-kinds">
+              <label class="set-check">
+                <input
+                  type="checkbox"
+                  checked={optDraft()?.enabled ?? true}
+                  onChange={(e) => setOptDraft((c) => (c ? { ...c, enabled: e.currentTarget.checked } : c))}
+                />
+                <span>{tl('Enable 24/7 options snapshots + Dealer Flow WS')}</span>
+              </label>
+            </div>
+          </div>
+          <div class="set-row">
+            <span class="label">{tl('Keep for')}</span>
+            <div class="grow">
+              <select
+                class="box wide"
+                value={String(optDraft()?.retentionDays ?? 7)}
+                onChange={(e) => setOptDraft((c) => (c ? { ...c, retentionDays: Number(e.currentTarget.value) || 7 } : c))}
+              >
+                <option value="1">{tl('1 day')}</option>
+                <option value="7">{tl('1 week')}</option>
+                <option value="14">{tl('2 weeks')}</option>
+                <option value="30">{tl('1 month')}</option>
+              </select>
+            </div>
+          </div>
+          <div class="set-row">
+            <span class="label">{tl('Assets')}</span>
+            <div class="grow adm-opt-grid">
+              <For each={optStatus()?.assets ?? []}>
+                {(row) => (
+                  <label class="adm-opt-item" classList={{ on: optDraft()?.assets.includes(row.asset) ?? false }}>
+                    <input
+                      type="checkbox"
+                      checked={optDraft()?.assets.includes(row.asset) ?? false}
+                      onChange={() => toggleOptAsset(row.asset)}
+                    />
+                    <span class="adm-opt-sym">{row.asset}</span>
+                    <span class="dim adm-opt-meta">
+                      {row.columns} cols · {size(row.bytes)}
+                    </span>
+                  </label>
+                )}
+              </For>
+            </div>
+          </div>
+          <div class="set-row">
+            <span class="label">{tl('Dealer flow')}</span>
+            <div class="grow set-actions">
+              <span class="adm-state" classList={{ bull: optStatus()?.dealerFlow.deribitConnected ?? false, dim: !(optStatus()?.dealerFlow.deribitConnected ?? false) }}>
+                ● Deribit
+              </span>
+              <span class="adm-state" classList={{ bull: optStatus()?.dealerFlow.bybitConnected ?? false, dim: !(optStatus()?.dealerFlow.bybitConnected ?? false) }}>
+                ● Bybit
+              </span>
+              <span class="dim">
+                {(optStatus()?.dealerFlow.totalTrades ?? 0).toLocaleString()} {tl('trades')} · {optStatus()?.dealerFlow.trackedContracts ?? 0} {tl('contracts')} · {(optStatus()?.dealerFlow.timeCoveragePct ?? 0).toFixed(1)}% {tl('coverage')}
+              </span>
+            </div>
+          </div>
+          <div class="set-row">
+            <span class="label">{tl('On disk')}</span>
+            <div class="grow set-actions">
+              <span class="num">{size(optStatus()?.diskBytes ?? 0)}</span>
+              <span class="dim">{tl('in data/options-history/ (separate from Order book)')}</span>
+            </div>
+          </div>
+          <div class="set-actions">
+            <button type="button" class="btn primary" disabled={optBusy()} onClick={() => void saveOptions()}>
+              {optBusy() ? tl('Saving…') : tl('Save options')}
+            </button>
+            <button type="button" class="btn" disabled={optBusy()} onClick={copyFromOrderbook}>
+              {tl('Copy from Order book')}
+            </button>
+            <button type="button" class="btn" disabled={optBusy()} onClick={() => void pruneOptions()}>
+              {tl('Prune now')}
+            </button>
+          </div>
+          <Show when={optNote()}>{(n) => <div class="dim">{n()}</div>}</Show>
+        </div>
+      </Show>
 
       <Show when={picking()}>
         {/* In a portal: closing the search on a press outside must not land that click on this dialog's backdrop. */}

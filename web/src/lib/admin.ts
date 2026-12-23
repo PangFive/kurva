@@ -58,6 +58,41 @@ export interface Preview {
   unticked: string[];
 }
 
+export interface OptionsRecorderConfig {
+  enabled: boolean;
+  assets: string[];
+  retentionDays: number;
+  intervalSecs: number;
+}
+
+export interface OptionsAssetStatus {
+  asset: string;
+  ticked: boolean;
+  recording: boolean;
+  columns: number;
+  bytes: number;
+  lastWrite: number | null;
+}
+
+export interface DealerFlowStatus {
+  deribitConnected: boolean;
+  bybitConnected: boolean;
+  startedAtMs: number;
+  totalTrades: number;
+  timeCoveragePct: number;
+  trackedContracts: number;
+  bytes: number;
+}
+
+export interface OptionsRecorderStatus {
+  config: OptionsRecorderConfig;
+  supportedAssets: string[];
+  bookAssets: string[];
+  assets: OptionsAssetStatus[];
+  diskBytes: number;
+  dealerFlow: DealerFlowStatus;
+}
+
 export const admin = {
   session: () => json<AdminSession>('/api/admin/session'),
   login: (password: string) => json<{ ok: true }>('/api/admin/login', { method: 'POST', body: { password } }),
@@ -66,6 +101,9 @@ export const admin = {
   save: (config: RecorderConfig) => json<{ ok: true; config: RecorderConfig }>('/api/admin/recorder', { method: 'PUT', body: config }),
   preview: (config: RecorderConfig) => json<Preview>('/api/admin/recorder/preview', { method: 'POST', body: config }),
   prune: () => json<{ ok: true; removed: number; bytes: number }>('/api/admin/recorder/prune', { method: 'POST' }),
+  optionsRecorder: () => json<OptionsRecorderStatus>('/api/admin/options-recorder'),
+  saveOptionsRecorder: (config: OptionsRecorderConfig) => json<{ ok: true; config: OptionsRecorderConfig }>('/api/admin/options-recorder', { method: 'PUT', body: config }),
+  pruneOptionsRecorder: () => json<{ ok: true; removed: number; bytes: number }>('/api/admin/options-recorder/prune', { method: 'POST' }),
 };
 
 /** The retention choices, longest name first for the selects. */

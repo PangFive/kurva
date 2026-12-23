@@ -16,6 +16,7 @@ export interface EngineTargets {
   set_book_heatmap_mids(flat: Float64Array): void;
   set_gex(raw: string): void;
   set_options_heatmap(packed: Float64Array): void;
+  set_options_dealer_pct?(pct: number): void;
 }
 
 const KLINE_MAP: Record<string, string> = {
@@ -253,6 +254,7 @@ export class StudyFeeds {
         engine.set_liq_heatmap(new Float64Array(0), new Float64Array(0), 1, new Float64Array(0));
         engine.set_gex('');
         engine.set_options_heatmap(new Float64Array(0));
+        engine.set_options_dealer_pct?.(0);
       }
       return;
     }
@@ -592,21 +594,29 @@ export class StudyFeeds {
         const EXPIRIES = ['all', 'month', 'week', 'nearest'] as const;
         const metricKey = METRICS[Math.max(0, Math.min(METRICS.length - 1, Math.round(s.params[0] ?? 0)))] ?? 'netGex';
         const expiryKey = EXPIRIES[Math.max(0, Math.min(EXPIRIES.length - 1, Math.round(s.params[1] ?? 0)))] ?? 'all';
+        const basisKey = Math.round(s.params[2] ?? 0) === 1 ? 'dealerFlow' : 'naive';
         const venuesMask = Math.max(1, Math.min(15, Math.round(s.params[10] ?? 7)));
         const assetName = coinOf(sym).toUpperCase();
-        const url = `/api/options/heatmap?asset=${encodeURIComponent(assetName)}&metric=${encodeURIComponent(metricKey)}&expiry=${encodeURIComponent(expiryKey)}&venues=${venuesMask}&interval=${encodeURIComponent(timeframe)}&format=bin`;
+        const url = `/api/options/heatmap?asset=${encodeURIComponent(assetName)}&metric=${encodeURIComponent(metricKey)}&expiry=${encodeURIComponent(expiryKey)}&basis=${encodeURIComponent(basisKey)}&venues=${venuesMask}&interval=${encodeURIComponent(timeframe)}&format=bin`;
         jobs.push(
           fetch(url, { signal: ac.signal })
-            .then((r) => (r.ok && (r.headers.get('content-type') ?? '').includes('application/octet-stream') ? r.arrayBuffer() : null))
-            .then((buf) => {
+            .then(async (r) => {
+              if (!r.ok || !(r.headers.get('content-type') ?? '').includes('application/octet-stream')) return null;
+              const dealerPct = Number(r.headers.get('x-options-dealer-pct') ?? '0');
+              const buf = await r.arrayBuffer();
+              return { buf, dealerPct: Number.isFinite(dealerPct) ? dealerPct : 0 };
+            })
+            .then((res) => {
               const eng = this.getEngine();
               if (!eng || !ok()) return;
-              if (!buf || buf.byteLength < 24 || buf.byteLength % 8 !== 0) {
+              if (!res || res.buf.byteLength < 24 || res.buf.byteLength % 8 !== 0) {
                 eng.set_options_heatmap(new Float64Array(0));
+                eng.set_options_dealer_pct?.(0);
                 this.onData?.();
                 return;
               }
-              eng.set_options_heatmap(new Float64Array(buf));
+              eng.set_options_dealer_pct?.(res.dealerPct);
+              eng.set_options_heatmap(new Float64Array(res.buf));
               this.onData?.();
             })
             .catch(() => {}),

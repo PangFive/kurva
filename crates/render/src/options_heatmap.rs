@@ -274,6 +274,7 @@ pub struct View<'a> {
     pub hover_price: f64,
     pub hover_time: Option<i64>,
     pub spot_fallback: f64,
+    pub dealer_pct: f32,
 }
 
 /// Paint the Options Heatmap surface behind candles via Muara's GPU `HeatmapCmd` pipeline.
@@ -654,14 +655,23 @@ pub fn paint_overlays(
             };
             let above = s.metric.format_value(summary.above_net);
             let below = s.metric.format_value(summary.below_net);
-            let full_label = format!("Options {}  Above {}  Below {}", s.metric.label(), above, below);
+            let basis_suffix = if s.basis == OptionBasis::DealerFlow {
+                if view.dealer_pct >= 1.0 {
+                    format!("  · {:.0}% dealer", view.dealer_pct.clamp(0.0, 100.0))
+                } else {
+                    "  · OI fallback".to_string()
+                }
+            } else {
+                String::new()
+            };
+            let full_label = format!("Options {}  Above {}  Below {}{}", s.metric.label(), above, below, basis_suffix);
             let fs = (view.font - 1.0).max(9.5);
             let colourbar_left = plot.right() - 154.0;
             let est_w = full_label.len() as f32 * fs * 0.60 + 12.0;
             let (lx, ly, label) = if plot.x + 54.0 + est_w <= colourbar_left - 8.0 {
                 (plot.x + 54.0, plot.bottom() - 18.0, full_label)
             } else {
-                let compact = format!("{}  Above {}  Below {}", s.metric.label(), above, below);
+                let compact = format!("{}  Above {}  Below {}{}", s.metric.label(), above, below, basis_suffix);
                 (plot.x + 8.0, (plot.bottom() - 58.0).max(plot.y + 16.0), compact)
             };
             f.text(lx, ly, label, TEXT_MUTED, Align::Left, Baseline::Middle, fs, Some(PILL_BG), Some(plot));
@@ -830,6 +840,7 @@ mod tests {
             hover_price: 58.0,
             hover_time: None,
             spot_fallback: 58.0,
+            dealer_pct: 0.0,
         };
         let settings = OptionsSettings {
             metric: OptionMetric::NetGex,

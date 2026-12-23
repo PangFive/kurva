@@ -8,6 +8,7 @@ mod feeds;
 mod dns;
 mod gex;
 mod options_feed;
+mod options_flow;
 mod guard;
 mod idx;
 mod liquidations;
@@ -210,6 +211,7 @@ async fn main() -> anyhow::Result<()> {
     recorder.attach_catalog(Arc::clone(&catalog));
     recorder.keep_pruning();
     let admin = start_admin(&recorder, cli.admin_password.clone()).await;
+    options.start_background_recorder(Arc::clone(&doh), Arc::clone(&recorder));
 
     let state = AppState {
         doh,
@@ -339,6 +341,8 @@ fn app(state: AppState, data_dir: &std::path::Path, web_dir: &std::path::Path) -
         .route("/admin/recorder", get(admin::recorder).put(admin::save))
         .route("/admin/recorder/preview", post(admin::preview))
         .route("/admin/recorder/prune", post(admin::prune))
+        .route("/admin/options-recorder", get(admin::options_recorder).put(admin::save_options_recorder))
+        .route("/admin/options-recorder/prune", post(admin::prune_options_recorder))
         .layer(middleware::from_fn_with_state(state.clone(), write_rate))
         .with_state(state.clone());
 
@@ -1342,6 +1346,7 @@ async fn options_heatmap(State(state): State<AppState>, Query(q): Query<OptionsH
     if q.format.as_deref().is_some_and(|f| f.eq_ignore_ascii_case("bin")) {
         let bytes = pack_options_heatmap_bin(resp.step, resp.spot, &resp.columns);
         let venues = resp.venues_used.join(",");
+        let dealer_pct = format!("{:.1}", resp.dealer_pct);
         return (
             [
                 (header::CONTENT_TYPE, "application/octet-stream".to_string()),
@@ -1349,6 +1354,10 @@ async fn options_heatmap(State(state): State<AppState>, Query(q): Query<OptionsH
                 (
                     header::HeaderName::from_static("x-options-venues"),
                     venues,
+                ),
+                (
+                    header::HeaderName::from_static("x-options-dealer-pct"),
+                    dealer_pct,
                 ),
             ],
             bytes,
