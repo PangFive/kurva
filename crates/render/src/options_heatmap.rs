@@ -255,6 +255,9 @@ pub struct OptionsRaster {
     width: u32,
     height: u32,
     cells: Rc<Vec<f32>>,
+    /// Column-0 slice (`1 x height` RG32F) used to seamlessly backfill the visible area
+    /// to the left of the earliest recorded snapshot (`plot.x .. x0`).
+    backfill_cells: Rc<Vec<f32>>,
     lut_key: u64,
     lut: Rc<Vec<u8>>,
 }
@@ -300,17 +303,19 @@ pub fn paint_surface(
     }
 
     // Horizontal span:
-    // - When only 1 live snapshot exists (cold start), stretch across the visible plot so
-    //   horizontal exposure bands are immediately readable behind the candles.
-    // - When >= 2 historical columns exist, map from oldest column left edge to newest column right edge.
+    // - When only 1 live snapshot exists (cold start), stretch across `plot.x .. x_of(t0) + half_bar`
+    //   so horizontal exposure bands are immediately readable behind the candles.
+    // - When >= 2 historical columns exist, map `[x0, x1]` from oldest to newest snapshot AND
+    //   seamlessly backfill `[plot.x, x0]` with column 0 whenever history starts inside the visible
+    //   chart (so a 2-column 5m recording never collapses into a 3px sliver on screen).
     let half_bar = (view.bar_spacing * 0.5).max(1.0);
-    let (quad_x, quad_w, clip_right) = if n_cols == 1 {
+    let (backfill_span, main_span): (Option<(f32, f32)>, Option<(f32, f32)>) = if n_cols == 1 {
         let right = (view.x_of)(grid.times[0])
             .map(|x| (x + half_bar).min(plot.right()))
             .unwrap_or(plot.right());
         let left = plot.x;
         let w = (right - left).max(view.bar_spacing.max(2.0));
-        (left, w, plot.right())
+        (None, Some((left, w)))
     } else {
         let first_x = (view.x_of)(grid.times[0]);
         let last_x = (view.x_of)(grid.times[n_cols - 1]);
@@ -320,36 +325,68 @@ pub fn paint_surface(
             (None, Some(b)) => (plot.x, b + half_bar),
             (None, None) => (plot.x, plot.right()),
         };
-        let w = (x1 - x0).max(2.0);
-        (x0, w, plot.right())
+        let backfill = if x0 > plot.x + 0.5 {
+            let bf_right = x0.min(plot.right());
+            let bf_w = bf_right - plot.x;
+            (bf_w > 0.5).then_some((plot.x, bf_w))
+        } else {
+            None
+        };
+        let main = if x0 < plot.right() - 0.5 && x1 > plot.x + 0.5 {
+            Some((x0, (x1 - x0).max(2.0)))
+        } else {
+            None
+        };
+        (backfill, main)
     };
+
+    if backfill_span.is_none() && main_span.is_none() {
+        return;
+    }
 
     let ceiling = sensitivity_ceiling(&grid.abs_values, s.sensitivity);
     let signed = s.metric.is_signed();
 
     if !f.gpu_heatmaps {
         // Headless/CPU fallback for tests & software mode.
-        let col_w = quad_w / n_cols as f32;
         let row_h = quad_h / n_rows as f32;
-        for &(c, r, v) in &grid.cells {
-            let norm = (v.abs() / ceiling).clamp(0.0, 1.0);
-            if norm < 0.02 {
-                continue;
+        if let Some((bf_x, bf_w)) = backfill_span {
+            for &(_, r, v) in grid.column_cells(0) {
+                let norm = (v.abs() / ceiling).clamp(0.0, 1.0);
+                if norm < 0.02 {
+                    continue;
+                }
+                let signed_t = if !signed || v >= 0.0 { norm } else { -norm };
+                let rgb = s.palette.sample_rgb(signed_t);
+                let alpha = (norm.powf(0.65) * s.opacity * 255.0).round().clamp(0.0, 255.0) as u8;
+                let cy = quad_y + (n_rows - 1 - r as usize) as f32 * row_h;
+                let h = if s.volumetric { (row_h * (0.25 + 0.75 * norm.powf(1.5))).max(1.0) } else { row_h };
+                let y_draw = cy + (row_h - h) * 0.5;
+                f.rect(bf_x, y_draw, bf_w.max(1.0), h, Color { r: rgb[0], g: rgb[1], b: rgb[2], a: alpha });
             }
-            let signed_t = if !signed || v >= 0.0 { norm } else { -norm };
-            let rgb = s.palette.sample_rgb(signed_t);
-            let alpha = (norm.powf(0.65) * s.opacity * 255.0).round().clamp(0.0, 255.0) as u8;
-            let cx = quad_x + c as f32 * col_w;
-            let cy = quad_y + (n_rows - 1 - r as usize) as f32 * row_h;
-            let h = if s.volumetric { (row_h * (0.25 + 0.75 * norm.powf(1.5))).max(1.0) } else { row_h };
-            let y_draw = cy + (row_h - h) * 0.5;
-            f.rect(
-                cx,
-                y_draw,
-                col_w.max(1.0),
-                h,
-                Color { r: rgb[0], g: rgb[1], b: rgb[2], a: alpha },
-            );
+        }
+        if let Some((quad_x, quad_w)) = main_span {
+            let col_w = quad_w / n_cols as f32;
+            for &(c, r, v) in &grid.cells {
+                let norm = (v.abs() / ceiling).clamp(0.0, 1.0);
+                if norm < 0.02 {
+                    continue;
+                }
+                let signed_t = if !signed || v >= 0.0 { norm } else { -norm };
+                let rgb = s.palette.sample_rgb(signed_t);
+                let alpha = (norm.powf(0.65) * s.opacity * 255.0).round().clamp(0.0, 255.0) as u8;
+                let cx = quad_x + c as f32 * col_w;
+                let cy = quad_y + (n_rows - 1 - r as usize) as f32 * row_h;
+                let h = if s.volumetric { (row_h * (0.25 + 0.75 * norm.powf(1.5))).max(1.0) } else { row_h };
+                let y_draw = cy + (row_h - h) * 0.5;
+                f.rect(
+                    cx,
+                    y_draw,
+                    col_w.max(1.0),
+                    h,
+                    Color { r: rgb[0], g: rgb[1], b: rgb[2], a: alpha },
+                );
+            }
         }
         return;
     }
@@ -385,10 +422,18 @@ pub fn paint_surface(
             tex[off] = mag;
             tex[off + 1] = if !signed || v >= 0.0 { 1.0 } else { 0.0 };
         }
+        let mut bf_tex = vec![0.0f32; n_rows * 2];
+        for tex_row in 0..n_rows {
+            let src = (tex_row * n_cols) * 2;
+            let dst = tex_row * 2;
+            bf_tex[dst] = tex[src];
+            bf_tex[dst + 1] = tex[src + 1];
+        }
         raster.data_key = data_key;
         raster.width = n_cols as u32;
         raster.height = n_rows as u32;
         raster.cells = Rc::new(tex);
+        raster.backfill_cells = Rc::new(bf_tex);
     }
 
     let mut lh = DefaultHasher::new();
@@ -403,25 +448,49 @@ pub fn paint_surface(
     let lens = if s.volumetric && row_px >= 2.0 { 5 } else { 0 };
     let block_rows = if lens == 5 { n_rows as f32 } else { 0.0 };
 
-    f.heatmap(HeatmapCmd {
-        x: quad_x,
-        y: quad_y,
-        w: quad_w,
-        h: quad_h,
-        clip_right,
-        width: raster.width,
-        height: raster.height,
-        cells: raster.cells.clone(),
-        data_key: raster.data_key,
-        lut: raster.lut.clone(),
-        lut_key: raster.lut_key,
-        bid_scale: [0.0, ceiling, 0.0],
-        ask_scale: [0.0, ceiling, 0.0],
-        gamma: 2.0,
-        lens,
-        dual: signed,
-        block_rows,
-    });
+    if let Some((bf_x, bf_w)) = backfill_span {
+        f.heatmap(HeatmapCmd {
+            x: bf_x,
+            y: quad_y,
+            w: bf_w,
+            h: quad_h,
+            clip_right: (bf_x + bf_w).min(plot.right()),
+            width: 1,
+            height: raster.height,
+            cells: raster.backfill_cells.clone(),
+            data_key: raster.data_key ^ 0x517c_c1b7_2722_0a95,
+            lut: raster.lut.clone(),
+            lut_key: raster.lut_key,
+            bid_scale: [0.0, ceiling, 0.0],
+            ask_scale: [0.0, ceiling, 0.0],
+            gamma: 2.0,
+            lens,
+            dual: signed,
+            block_rows,
+        });
+    }
+
+    if let Some((quad_x, quad_w)) = main_span {
+        f.heatmap(HeatmapCmd {
+            x: quad_x,
+            y: quad_y,
+            w: quad_w,
+            h: quad_h,
+            clip_right: plot.right(),
+            width: raster.width,
+            height: raster.height,
+            cells: raster.cells.clone(),
+            data_key: raster.data_key,
+            lut: raster.lut.clone(),
+            lut_key: raster.lut_key,
+            bid_scale: [0.0, ceiling, 0.0],
+            ask_scale: [0.0, ceiling, 0.0],
+            gamma: 2.0,
+            lens,
+            dual: signed,
+            block_rows,
+        });
+    }
 }
 
 /// Paint on-chart overlays (Zero line, Node lines & tags, Colourbar, Above/Below readout, Magnifier) over candles.
@@ -474,11 +543,21 @@ pub fn paint_overlays(
                 })
                 .collect();
             if pts.len() >= 2 {
+                if pts[0].0 > plot.x + 1.0 {
+                    f.dashed_line(plot.x, pts[0].1, pts[0].0.min(plot.right()), pts[0].1, 1.3, ZERO_LINE_COLOR, 5.0, 4.0);
+                }
                 for seg in pts.windows(2) {
                     f.smooth_line(seg[0].0, seg[0].1, seg[1].0, seg[1].1, 1.5, ZERO_LINE_COLOR);
                 }
                 if let Some(&(_, fp)) = grid.flips.last() {
                     tags.push((fp, ZERO_LINE_COLOR));
+                }
+            } else if let Some(&(_, y)) = pts.first() {
+                if y >= plot.y && y <= plot.bottom() {
+                    f.dashed_line(plot.x, y, plot.right(), y, 1.4, ZERO_LINE_COLOR, 5.0, 4.0);
+                    if let Some(&(_, fp)) = grid.flips.last() {
+                        tags.push((fp, ZERO_LINE_COLOR));
+                    }
                 }
             }
         }
@@ -562,7 +641,9 @@ pub fn paint_overlays(
     // 3. Bottom-right Colourbar Legend (`-M  0  +M` + metric label).
     paint_colourbar(f, plot, s, ceiling, (view.font - 1.5).max(9.0));
 
-    // 4. Top-left `Options Heatmap  Above +$X  Below -$Y` readout pill.
+    // 4. Bottom-left `Options Net GEX  Above +$X  Below -$Y` readout pill.
+    // On narrow viewports (mobile / split pane) lift above the bottom row so it never collides
+    // with the bottom-right Colourbar legend or the bottom-left watermark.
     if s.metric.is_signed() {
         let spot = if grid.spot > 0.0 { grid.spot } else { view.spot_fallback };
         if spot > 0.0 {
@@ -573,10 +654,16 @@ pub fn paint_overlays(
             };
             let above = s.metric.format_value(summary.above_net);
             let below = s.metric.format_value(summary.below_net);
-            let label = format!("Options {}  Above {}  Below {}", s.metric.label(), above, below);
+            let full_label = format!("Options {}  Above {}  Below {}", s.metric.label(), above, below);
             let fs = (view.font - 1.0).max(9.5);
-            let lx = plot.x + 54.0;
-            let ly = plot.bottom() - 18.0;
+            let colourbar_left = plot.right() - 154.0;
+            let est_w = full_label.len() as f32 * fs * 0.60 + 12.0;
+            let (lx, ly, label) = if plot.x + 54.0 + est_w <= colourbar_left - 8.0 {
+                (plot.x + 54.0, plot.bottom() - 18.0, full_label)
+            } else {
+                let compact = format!("{}  Above {}  Below {}", s.metric.label(), above, below);
+                (plot.x + 8.0, (plot.bottom() - 58.0).max(plot.y + 16.0), compact)
+            };
             f.text(lx, ly, label, TEXT_MUTED, Align::Left, Baseline::Middle, fs, Some(PILL_BG), Some(plot));
         }
     }
@@ -760,17 +847,40 @@ mod tests {
             low_nodes: 0,
         };
         paint_surface(&mut frame, &view, &grid, settings, &mut raster, 1);
-        assert_eq!(frame.heatmaps.len(), 1);
-        let cmd = &frame.heatmaps[0];
+        // History starts at x0 = 95 > plot.x = 0, so a 1-col left backfill [0..95] + 2-col main [95..125] emit.
+        assert_eq!(frame.heatmaps.len(), 2);
+        let bf = &frame.heatmaps[0];
+        assert_eq!(bf.width, 1);
+        assert_eq!(bf.height, 2);
+        assert!((bf.x - 0.0).abs() < 0.01);
+        assert!((bf.w - 95.0).abs() < 0.01);
+        let cmd = &frame.heatmaps[1];
         assert!(cmd.dual);
         assert_eq!(cmd.lens, 5);
         assert_eq!(cmd.width, 2);
         assert_eq!(cmd.height, 2);
+        assert_ne!(bf.data_key, cmd.data_key);
         // Row 0 in texture = strike 60 (positive, side = 1.0), row 1 = strike 55 (negative, side = 0.0).
         assert_eq!(cmd.cells[1], 1.0);
         assert_eq!(cmd.cells[5], 0.0);
 
         let tags = paint_overlays(&mut frame, &view, &grid, settings, &[]);
         assert!(!tags.is_empty());
+
+        // Narrow mobile viewport lifts Above/Below readout above the bottom-right colourbar (no overlap).
+        let mut mobile_frame = Frame::default();
+        mobile_frame.begin(320.0, 500.0, 1.0, PILL_BG);
+        let mobile_view = View {
+            plot: Rect { x: 0.0, y: 0.0, w: 320.0, h: 500.0 },
+            ..view
+        };
+        let _ = paint_overlays(&mut mobile_frame, &mobile_view, &grid, settings, &[]);
+        let readout = mobile_frame
+            .texts
+            .iter()
+            .find(|t| t.text.contains("Above") && t.text.contains("Below"))
+            .expect("mobile Above/Below readout");
+        // Colourbar sits at y = 500 - 40 - 10 = 450; readout must sit above it.
+        assert!(readout.y < 450.0, "expected mobile readout above colourbar, got y={}", readout.y);
     }
 }
