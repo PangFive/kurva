@@ -573,6 +573,9 @@ pub struct Chart {
     /// How a level reads, and what else a column carries.
     footprint_options: footprint::Options,
     footprint_config: footprint::Config,
+    /// Optional user overrides from Footprint Settings; `None` follows `theme.bull` / `theme.bear`.
+    footprint_buy_override: Option<Color>,
+    footprint_sell_override: Option<Color>,
     /// How tall a row of the footprint's table stands.
     footprint_table_row: f32,
     /// Sub-bars (1m / 5m) and CoinGlass 5m order-flow buckets fed to FRVP.
@@ -748,6 +751,8 @@ impl Chart {
             footprint_shown: false,
             footprint_options: footprint::Options::default(),
             footprint_config: footprint::Config::default(),
+            footprint_buy_override: None,
+            footprint_sell_override: None,
             footprint_table_row: footprint::TABLE_ROW,
             footprint_tape: frvp::Layer::new(timeframe),
             bubble_tape: frvp::Layer::new(timeframe),
@@ -1712,12 +1717,24 @@ impl Chart {
         }
     }
 
+    /// Effective footprint config for painting: buy/sell follow the chart's
+    /// active candle colours (`theme.bull` / `theme.bear`) unless explicitly
+    /// overridden in Footprint Settings.
+    fn effective_footprint_config(&self) -> footprint::Config {
+        let mut cfg = self.footprint_config;
+        cfg.buy_color = self.footprint_buy_override.unwrap_or(self.theme.bull);
+        cfg.sell_color = self.footprint_sell_override.unwrap_or(self.theme.bear);
+        cfg
+    }
+
     /// Extended CoinGlass Legend footprint config string:
     /// `unit;shading;rowMerge;labels;candle;poc;vaPct;imb;imbRatio;imbMin;stack;zones;unfin;pocMig;large;cumDelta;trades;avg;bsRatio;opacity`
     pub fn set_footprint_config(&mut self, raw: &str) {
         let p: Vec<&str> = raw.split(';').collect();
         let flag = |i: usize, def: bool| p.get(i).map_or(def, |v| *v != "0");
         let num = |i: usize, def: f64| p.get(i).and_then(|s| muara_core::format::parse_number(s)).unwrap_or(def);
+        let buy_override = p.get(20).and_then(|c| Color::parse(c));
+        let sell_override = p.get(21).and_then(|c| Color::parse(c));
         let cfg = footprint::Config {
             unit: footprint::Unit::parse(p.first().copied().unwrap_or("coin")),
             shading: footprint::Shading::parse(p.get(1).copied().unwrap_or("delta")),
@@ -1739,13 +1756,15 @@ impl Chart {
             totals_avg_size: flag(17, false),
             totals_bs_ratio: flag(18, false),
             opacity: (num(19, 100.0) / 100.0).clamp(0.0, 1.0) as f32,
-            buy_color: p.get(20).and_then(|c| Color::parse(c)).unwrap_or(footprint::Config::default().buy_color),
-            sell_color: p.get(21).and_then(|c| Color::parse(c)).unwrap_or(footprint::Config::default().sell_color),
+            buy_color: buy_override.unwrap_or(footprint::Config::default().buy_color),
+            sell_color: sell_override.unwrap_or(footprint::Config::default().sell_color),
             font_color: p.get(22).and_then(|c| Color::parse(c)).unwrap_or(footprint::Config::default().font_color),
             ..footprint::Config::default()
         };
-        if self.footprint_config != cfg {
+        if self.footprint_config != cfg || self.footprint_buy_override != buy_override || self.footprint_sell_override != sell_override {
             self.footprint_config = cfg;
+            self.footprint_buy_override = buy_override;
+            self.footprint_sell_override = sell_override;
             self.touch();
         }
     }
@@ -2682,11 +2701,12 @@ impl Chart {
         crate::big_traders::mark_at(&view, &out, &look, x, y)
     }
 
-    /// The Big traders colours: the reader's, else the chart's candle bull/bear colours.
+    /// The Big traders colours: the reader's, else the theme's buyers and sellers.
     fn big_traders_palette(&self) -> crate::big_traders::Palette {
         let t = &self.theme;
         let key = |name: &str, fallback: Color| self.styles.color("bigtraders", name, fallback);
-        let (ask, bid) = (t.bull, t.bear);
+        // The reference's ask and bid colours, its theme's strong ones.
+        let (ask, bid) = (Color::hex(0x086c0d), Color::hex(0xa45bf1));
         crate::big_traders::Palette { buy: key("buy", ask), sell: key("sell", bid), zone_buy: key("zonebuy", ask), zone_sell: key("zonesell", bid), text: key("text", t.text) }
     }
 
@@ -4065,7 +4085,7 @@ impl Chart {
             let view = footprint::View { plot: price.plot, bar_spacing: self.time.bar_spacing as f32, table: self.footprint_table(price.plot.h), char_width: self.char_width, theme: t, x: &x, y: &y };
             let step = self.footprint_step(&price);
             // Over a heatmap, each column masks what lies beneath its own range.
-            let mut cfg = self.footprint_config;
+            let mut cfg = self.effective_footprint_config();
             cfg.grid = self.footprint_base();
             // Each column masks what lies beneath its own range, as the reference's does:
             // the grid, and a heatmap under the chart.
@@ -4393,7 +4413,7 @@ impl Chart {
                         let digit = move |s: f32| width * s / base;
                         let view = crate::volume_bubbles::View { plot, x: &x, y: &y, digit: &digit };
                         let key = |name: &str, fallback: Color| self.styles.color("volbubbles", name, fallback);
-                        let pal = crate::volume_bubbles::Palette { buy: key("buy", t.bull), sell: key("sell", t.bear), volume: key("volume", Color::hex(0x4d99ff)), text: key("text", t.text) };
+                        let pal = crate::volume_bubbles::Palette { buy: key("buy", Color::hex(0x00ff0a)), sell: key("sell", Color::hex(0x813df6)), volume: key("volume", Color::hex(0x4d99ff)), text: key("text", t.text) };
                         crate::volume_bubbles::paint(f, &view, &bubbles, options.mode, &look, &pal, 38.0);
                     }
                 }
@@ -9722,5 +9742,37 @@ mod tests {
         c.push_trades(&prints);
         assert_eq!(c.footprint_tape.tape.opens().count(), MAX_BARS);
         assert_eq!((c.footprint.len(), c.footprint_tape.under.len()), (MAX_BARS, MAX_BARS));
+    }
+
+    #[test]
+    fn footprint_follows_candle_colors_unless_explicitly_overridden() {
+        let mut c = chart();
+        // Default theme: bull = #00ff0a, bear = #ffffff.
+        let eff = c.effective_footprint_config();
+        assert_eq!(eff.buy_color, c.theme.bull);
+        assert_eq!(eff.sell_color, c.theme.bear);
+
+        // Changing candle colours in theme updates effective footprint colours immediately.
+        assert!(c.set_theme_value("bull", "#22b07d"));
+        assert!(c.set_theme_value("bear", "#e5484d"));
+        let updated = c.effective_footprint_config();
+        assert_eq!(updated.buy_color, Color::hex(0x22b07d));
+        assert_eq!(updated.sell_color, Color::hex(0xe5484d));
+
+        // Explicit colours in footprint config override candle colours.
+        c.set_footprint_config("coin;delta;0;1;1;1;70;1;300;0;3;1;1;0;0;1;0;0;0;100;#112233;#445566;#ffffff9d");
+        let overridden = c.effective_footprint_config();
+        assert_eq!(overridden.buy_color, Color::hex(0x112233));
+        assert_eq!(overridden.sell_color, Color::hex(0x445566));
+
+        // Clearing overrides (empty slots 20/21) returns to following active candle colours.
+        c.set_footprint_config("coin;delta;0;1;1;1;70;1;300;0;3;1;1;0;0;1;0;0;0;100;;;#ffffff9d");
+        let back = c.effective_footprint_config();
+        assert_eq!(back.buy_color, Color::hex(0x22b07d));
+        assert_eq!(back.sell_color, Color::hex(0xe5484d));
+
+        // Big traders keeps its original green/purple bubble palette.
+        let bt = c.big_traders_palette();
+        assert_eq!((bt.buy, bt.sell), (Color::hex(0x086c0d), Color::hex(0xa45bf1)));
     }
 }

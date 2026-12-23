@@ -471,18 +471,38 @@ fn grouped_counts(bar: &Bar, step: f64) -> Vec<f64> {
 
 /// A fill at the reference's opacity, under the one the reader set.
 #[allow(clippy::too_many_arguments)]
-fn shade(f: &mut Frame, color: Color, alpha: f64, opacity: f32, x: f32, y: f32, w: f32, h: f32) {
-    if w <= 0.0 || h <= 0.0 {
-        return;
-    }
+fn shade(f: &mut Frame, color: Color, alpha: f64, opacity: f32, x: f32, y: f32, w: f32, h: f32) -> Color {
     let a = (alpha.within(0.0, 1.0) as f32 * opacity * 255.0).round().within(0.0, 255.0) as u8;
-    f.rect(x, y, w, h, color.with_alpha(a));
+    let fill = color.with_alpha(a);
+    if w > 0.0 && h > 0.0 {
+        f.rect(x, y, w, h, fill);
+    }
+    fill
 }
 
-/// Every column as the reference draws it. Cells are shaded in the footprint's
-/// own buy and sell colours, never the candles': a theme with white candles
-/// would otherwise paint white blocks. Numbers are written only where the row
-/// is 10 px tall and the cell 60 px wide (Bid x Ask) or 36 px (the rest).
+/// Keep `preferred` when it has >= 3:1 WCAG contrast over the composited cell
+/// background; otherwise fall back to `bg.ink()` (near-black or near-white)
+/// so numbers stay readable even when candle colours are bright white or lime.
+fn cell_ink(bg: Color, preferred: Color) -> Color {
+    let lin = |c: u8| {
+        let v = f64::from(c) / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { (((v + 0.055) / 1.055).ln() * 2.4).exp() }
+    };
+    let lum = |c: Color| 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+    let lb = lum(bg);
+    let lf = lum(preferred.over(bg));
+    let (hi, lo) = if lf > lb { (lf, lb) } else { (lb, lf) };
+    if (hi + 0.05) / (lo + 0.05) >= 3.0 {
+        preferred
+    } else {
+        bg.ink()
+    }
+}
+
+/// Every column as the reference draws it. Buy and sell colours come from
+/// `cfg` (which `Chart` resolves from the active candle colours unless
+/// overridden). Numbers are written only where the row is 10 px tall and the
+/// cell 60 px wide (Bid x Ask) or 36 px (the rest).
 pub fn paint_with(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options: Options, step: f64, cfg: &Config) {
     let t = view.theme;
     let mode = options.mode;
@@ -581,39 +601,45 @@ pub fn paint_with(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options:
             let bits = if cfg.imbalance { flags[i] } else { flags[i] & 16 };
             let show = labels && h >= 9.0;
             let ink = cfg.font_color;
+            let base_bg = cfg.backdrop.unwrap_or(t.background);
             match mode {
                 Mode::Split => {
-                    if cfg.shading == Shading::Volume {
-                        shade(f, sell_c, 0.05 + 0.5 * sell / max_side, opacity, l, y, n - l, h);
-                        shade(f, buy_c, 0.05 + 0.5 * buy / max_side, opacity, n, y, l + w - n, h);
+                    let (mut sell_bg, mut buy_bg) = if cfg.shading == Shading::Volume {
+                        let sf = shade(f, sell_c, 0.05 + 0.5 * sell / max_side, opacity, l, y, n - l, h);
+                        let bf = shade(f, buy_c, 0.05 + 0.5 * buy / max_side, opacity, n, y, l + w - n, h);
+                        (sf.over(base_bg), bf.over(base_bg))
                     } else {
-                        shade(f, by_sign(delta), 0.07 + 0.45 * (delta.abs() / max_delta).min(1.0), opacity, l, y, w, h);
-                    }
+                        let df = shade(f, by_sign(delta), 0.07 + 0.45 * (delta.abs() / max_delta).min(1.0), opacity, l, y, w, h);
+                        let bg = df.over(base_bg);
+                        (bg, bg)
+                    };
                     if bits & 2 != 0 {
-                        shade(f, sell_c, 0.6, opacity, l, y, n - l, h);
+                        let sf = shade(f, sell_c, 0.6, opacity, l, y, n - l, h);
+                        sell_bg = sf.over(sell_bg);
                     }
                     if bits & 1 != 0 {
-                        shade(f, buy_c, 0.6, opacity, n, y, l + w - n, h);
+                        let bf = shade(f, buy_c, 0.6, opacity, n, y, l + w - n, h);
+                        buy_bg = bf.over(buy_bg);
                     }
                     if show {
-                        f.text(n - 5.0, middle, figure(*sell, whole), ink, Align::Right, Baseline::Middle, font, None, Some(above));
+                        f.text(n - 5.0, middle, figure(*sell, whole), cell_ink(sell_bg, ink), Align::Right, Baseline::Middle, font, None, Some(above));
                         f.weigh_last(if bits & 2 != 0 { 700 } else { 500 });
-                        f.text(n + 5.0, middle, figure(*buy, whole), ink, Align::Left, Baseline::Middle, font, None, Some(above));
+                        f.text(n + 5.0, middle, figure(*buy, whole), cell_ink(buy_bg, ink), Align::Left, Baseline::Middle, font, None, Some(above));
                         f.weigh_last(if bits & 1 != 0 { 700 } else { 500 });
                     }
                 }
                 Mode::Delta | Mode::Ladder => {
                     let (value, loudest) = if mode == Mode::Ladder { (running, max_running) } else { (delta, max_delta) };
-                    shade(f, by_sign(value), 0.07 + 0.5 * (value.abs() / loudest).min(1.0), opacity, l, y, w, h);
+                    let fill = shade(f, by_sign(value), 0.07 + 0.5 * (value.abs() / loudest).min(1.0), opacity, l, y, w, h);
                     if show {
-                        f.text(n, middle, plus(value), ink, Align::Center, Baseline::Middle, font, None, Some(above));
+                        f.text(n, middle, plus(value), cell_ink(fill.over(base_bg), ink), Align::Center, Baseline::Middle, font, None, Some(above));
                         f.weigh_last(if bits & 3 != 0 { 700 } else { 500 });
                     }
                 }
                 Mode::Total => {
-                    shade(f, ACCENT, 0.07 + 0.5 * total / max_total, opacity, l, y, w, h);
+                    let fill = shade(f, ACCENT, 0.07 + 0.5 * total / max_total, opacity, l, y, w, h);
                     if show {
-                        f.text(n, middle, figure(total, whole), ink, Align::Center, Baseline::Middle, font, None, Some(above));
+                        f.text(n, middle, figure(total, whole), cell_ink(fill.over(base_bg), ink), Align::Center, Baseline::Middle, font, None, Some(above));
                         f.weigh_last(500);
                     }
                 }
@@ -621,19 +647,20 @@ pub fn paint_with(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options:
                     // A bar across the cell as long as the row was busy, in the side that took more;
                     // its volume on it or just past it, wherever it fits whole.
                     let length = w * (total / max_total).min(1.0) as f32;
-                    shade(f, by_sign(delta), 0.6, opacity, l, y, length, h);
+                    let fill = shade(f, by_sign(delta), 0.6, opacity, l, y, length, h);
                     if cfg.display_labels {
                         let text = figure(total, whole);
                         if let Some((on, size)) = on_or_past(view, &text, length, w, full) {
-                            f.text(if on { l } else { l + length } + 3.0, middle, text, ink, Align::Left, Baseline::Middle, size, None, Some(above));
+                            let text_ink = if on { cell_ink(fill.over(base_bg), ink) } else { cell_ink(base_bg, ink) };
+                            f.text(if on { l } else { l + length } + 3.0, middle, text, text_ink, Align::Left, Baseline::Middle, size, None, Some(above));
                         }
                     }
                 }
                 Mode::AvgSize => {
                     let avg = average(i);
-                    shade(f, ACCENT, 0.07 + 0.5 * (avg / max_avg).min(1.0), opacity, l, y, w, h);
+                    let fill = shade(f, ACCENT, 0.07 + 0.5 * (avg / max_avg).min(1.0), opacity, l, y, w, h);
                     if show {
-                        f.text(n, middle, figure(avg, false), ink, Align::Center, Baseline::Middle, font, None, Some(above));
+                        f.text(n, middle, figure(avg, false), cell_ink(fill.over(base_bg), ink), Align::Center, Baseline::Middle, font, None, Some(above));
                         f.weigh_last(500);
                     }
                 }
@@ -646,9 +673,9 @@ pub fn paint_with(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options:
                 }
                 Mode::DeltaProfile => {
                     let length = ((delta.abs() / max_delta) as f32 * w).max(gap.max(1.0));
-                    shade(f, by_sign(delta), if bits & 3 != 0 { 0.95 } else { 0.6 }, opacity, l, y, length, h);
+                    let fill = shade(f, by_sign(delta), if bits & 3 != 0 { 0.95 } else { 0.6 }, opacity, l, y, length, h);
                     if show {
-                        f.text(l + 4.0, middle, plus(delta), ink, Align::Left, Baseline::Middle, font, None, Some(above));
+                        f.text(l + 4.0, middle, plus(delta), cell_ink(fill.over(base_bg), ink), Align::Left, Baseline::Middle, font, None, Some(above));
                         f.weigh_last(500);
                     }
                 }
@@ -730,7 +757,8 @@ pub fn paint_with(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options:
             f.rect(view.plot.right() - sold, top, sold, drawn, sell_c.with_alpha(150));
             let text = short(buy + sell);
             if let Some((on, size)) = on_or_past(view, &text, whole, room, row_height(view, *price, step)) {
-                let (to, ink) = if on { (view.plot.right(), t.text) } else { (view.plot.right() - whole, t.text) };
+                let outer = if sold > 0.0 { sell_c } else { buy_c };
+                let (to, ink) = if on { (view.plot.right(), cell_ink(outer.with_alpha(150).over(t.background), t.text)) } else { (view.plot.right() - whole, t.text) };
                 f.text(to - 3.0, top + drawn / 2.0, text, ink, Align::Right, Baseline::Middle, size, None, Some(above));
             }
         }
@@ -911,10 +939,12 @@ fn table(f: &mut Frame, view: &View<'_>, all: &[(f64, &Bar)], shown: &[(f32, &Ba
                 Some(_) => cfg.sell_color,
             };
             let alpha = ((0.08 + 0.42 * share.min(1.0)) * 255.0) as u8;
-            f.rect(left, y + 1.0, width, (row - 2.0).max(1.0), color.with_alpha(alpha));
+            let fill = color.with_alpha(alpha);
+            f.rect(left, y + 1.0, width, (row - 2.0).max(1.0), fill);
             if written {
                 if let Some(size) = fitted_up_to(view, &text, width, row, 11.0) {
-                    f.text(left + width / 2.0, y + row / 2.0, text, t.text, Align::Center, Baseline::Middle, size, None, Some(view.plot));
+                    let ink = cell_ink(fill.over(t.background), t.text);
+                    f.text(left + width / 2.0, y + row / 2.0, text, ink, Align::Center, Baseline::Middle, size, None, Some(view.plot));
                     f.weigh_last(500);
                 }
             }
@@ -1550,5 +1580,21 @@ mod tests {
         let j2 = bar_detail_json(b2, 5.0, Mode::Split, Config::default());
         assert!(j1.contains("\"poc\":105"), "105.0 has vol 18 > 5: {j1}");
         assert!(j2.contains("\"poc\":110"), "recorded bar wins on overlap with POC at 110.0: {j2}");
+    }
+
+    #[test]
+    fn bright_candle_colors_flip_cell_ink_to_dark_for_readability() {
+        let theme = Theme::default(); // bull = #00ff0a, bear = #ffffff
+        let plot = Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 };
+        let mut f = Frame::default();
+        f.begin(400.0, 300.0, 1.0, theme.background);
+        let x = |l: f64| 200.0 + l as f32;
+        let y = |p: f64| 300.0 - (p as f32 - 99.0) * 100.0;
+        let view = View { plot, bar_spacing: 80.0, table: 0.0, char_width: 6.0, theme: &theme, x: &x, y: &y };
+        let bar = Bar { time: 0, levels: vec![(100.0, 0.5, 100.0), (101.0, 100.0, 0.5)], ..Default::default() };
+        let cfg = Config { buy_color: theme.bull, sell_color: theme.bear, ..Config::default() };
+        paint_with(&mut f, &view, &[(0.0, &bar)], Options { mode: Mode::Split, value_area: false, stats: false, profile: false }, 1.0, &cfg);
+        let dark = Color::hex(0x0f0f0f);
+        assert!(f.texts.iter().any(|t| t.text == "100" && t.color == dark), "bright white/lime cell flips number ink to dark: {:?}", f.texts);
     }
 }

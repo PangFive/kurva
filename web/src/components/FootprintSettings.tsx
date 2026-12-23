@@ -5,7 +5,8 @@
 import { createSignal, For, Show } from 'solid-js';
 import { IndicatorDialog, Row, Segmented, Switch, VisibilitySection } from './IndicatorDialog';
 import { FOOTPRINT_MODES, type ChartPanelState } from '../workspace/model';
-import { patchPanel } from '../workspace/store';
+import { doc, patchPanel } from '../workspace/store';
+import { CHART_THEME } from '../lib/theme';
 import { tl } from '../lib/i18n';
 
 export interface FootprintCfg {
@@ -57,8 +58,8 @@ export const DEFAULT_FOOTPRINT_CFG: FootprintCfg = {
   avg: false,
   bsRatio: false,
   opacity: 100,
-  buyColor: '#3ea20a',
-  sellColor: '#ae0505',
+  buyColor: '',
+  sellColor: '',
   fontColor: '#ffffff9d',
   cardSize: 'md',
   intervals: '1m,3m,5m,15m,30m,1h,2h,4h,6h,8h,12h,1d,1w',
@@ -150,6 +151,7 @@ export function serializeFootprintCfg(c: FootprintCfg): string {
 export function FootprintSettings(props: { panel: ChartPanelState; onClose(): void }) {
   const [tab, setTab] = createSignal<'inputs' | 'style' | 'visibility'>('inputs');
   const cfg = () => parseFootprintCfg(props.panel.footprintConfig, props.panel.footprintUnit);
+  const candleColor = (name: 'bull' | 'bear') => doc.theme[name] ?? CHART_THEME.find((t) => t.name === name)?.value ?? '#000000';
 
   const update = (patch: Partial<FootprintCfg>) => {
     const next = { ...cfg(), ...patch };
@@ -291,11 +293,17 @@ export function FootprintSettings(props: { panel: ChartPanelState; onClose(): vo
         <Row label="Font Color">
           <input type="color" value={cfg().fontColor.slice(0, 7)} onInput={(e) => update({ fontColor: e.currentTarget.value + cfg().fontColor.slice(7) })} />
         </Row>
-        <Row label="Buy">
-          <input type="color" value={cfg().buyColor} onInput={(e) => update({ buyColor: e.currentTarget.value })} />
+        <Row label="Buy" hint={cfg().buyColor ? undefined : tl('Follows candle')}>
+          <input type="color" value={cfg().buyColor || candleColor('bull')} onInput={(e) => update({ buyColor: e.currentTarget.value })} />
+          <Show when={cfg().buyColor}>
+            <button type="button" class="btn-s" onClick={() => update({ buyColor: '' })}>{tl('Reset')}</button>
+          </Show>
         </Row>
-        <Row label="Sell">
-          <input type="color" value={cfg().sellColor} onInput={(e) => update({ sellColor: e.currentTarget.value })} />
+        <Row label="Sell" hint={cfg().sellColor ? undefined : tl('Follows candle')}>
+          <input type="color" value={cfg().sellColor || candleColor('bear')} onInput={(e) => update({ sellColor: e.currentTarget.value })} />
+          <Show when={cfg().sellColor}>
+            <button type="button" class="btn-s" onClick={() => update({ sellColor: '' })}>{tl('Reset')}</button>
+          </Show>
         </Row>
       </Show>
       <Show when={tab() === 'visibility'}>
