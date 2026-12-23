@@ -2285,7 +2285,7 @@ body { background: var(--border); font-feature-settings: 'tnum' 1; }
 }
 .mx-watermark .sym {
   font-size: clamp(20px, min(calc(76cqi / max(var(--wm-ch, 10) * 0.62, 6)), 14cqh), 84px);
-  font-weight: 700;
+  font-weight: 500;
   letter-spacing: 0.02em;
   line-height: 1.08;
   white-space: nowrap;
@@ -2293,7 +2293,7 @@ body { background: var(--border); font-feature-settings: 'tnum' 1; }
 .mx-watermark .sub {
   margin-top: clamp(2px, 0.9cqh, 8px);
   font-size: clamp(11px, min(calc(60cqi / max(var(--wm-sub-ch, 14) * 0.62, 10)), 4.6cqh), 26px);
-  font-weight: 600;
+  font-weight: 400;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   white-space: nowrap;
