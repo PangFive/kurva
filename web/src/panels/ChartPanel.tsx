@@ -60,7 +60,6 @@ import { tl, tlf } from '../lib/i18n';
 const LiveEntry = lazy(() => import('../trade/LiveEntry'));
 const DrawingSettings = lazy(() => import('../components/DrawingSettings').then((m) => ({ default: m.DrawingSettings })));
 const StudySettings = lazy(() => import('../components/StudySettings').then((m) => ({ default: m.StudySettings })));
-const HeatmapRangeHud = lazy(() => import('../components/HeatmapRangeHud').then((m) => ({ default: m.HeatmapRangeHud })));
 const AlertStyleSettings = lazy(() => import('../components/AlertStyleSettings').then((m) => ({ default: m.AlertStyleSettings })));
 const ChartMark = lazy(() => import('../components/ChartMark').then((m) => ({ default: m.ChartMark })));
 const DrawingToolbar = lazy(() => import('../components/DrawingToolbar').then((m) => ({ default: m.DrawingToolbar })));
@@ -2994,9 +2993,6 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
             {(p) => <div class="fp-progress" classList={{ busy: p().share === 'busy' }} style={{ width: p().share === 'busy' ? undefined : `${Math.max(2, Math.round((p().share as number) * 100))}%` }} />}
           </Show>
           {/* The heatmap's history and the walls are one exchange's book, whatever market is charted. */}
-          <Show when={!props.training && activeHeatmapLayer()}>
-            {(layer) => <HeatmapRangeHud panel={props.panel} slotId={sid} rawId={layer().rawId} kind={layer().kind} />}
-          </Show>
           <Show when={status().bookSource}>
             {(source) => (
               <div class="dim" style={{ position: 'absolute', left: '8px', bottom: '24px', 'font-size': '.625rem', 'pointer-events': 'none' }}>

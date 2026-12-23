@@ -682,17 +682,17 @@ export function studyPlots(id: string, lines: readonly StudyLine[]): StylePlot[]
   }
   if (kind === 'bigtraders') {
     out.push(
-      { owner: 'bigtraders', key: 'buy', label: 'Ask color (buyers)', color: '#086c0d', noWidth: true, noPattern: true },
-      { owner: 'bigtraders', key: 'sell', label: 'Bid color (sellers)', color: '#a45bf1', noWidth: true, noPattern: true },
+      { owner: 'bigtraders', key: 'buy', label: 'Ask color (buyers)', theme: 'bull', noWidth: true, noPattern: true },
+      { owner: 'bigtraders', key: 'sell', label: 'Bid color (sellers)', theme: 'bear', noWidth: true, noPattern: true },
       { owner: 'bigtraders', key: 'text', label: 'Text color', theme: 'text', noWidth: true, noPattern: true },
-      { owner: 'bigtraders', key: 'zonebuy', label: 'Zone ask color', color: '#086c0d', noWidth: true, noPattern: true },
-      { owner: 'bigtraders', key: 'zonesell', label: 'Zone bid color', color: '#a45bf1', noWidth: true, noPattern: true },
+      { owner: 'bigtraders', key: 'zonebuy', label: 'Zone ask color', theme: 'bull', noWidth: true, noPattern: true },
+      { owner: 'bigtraders', key: 'zonesell', label: 'Zone bid color', theme: 'bear', noWidth: true, noPattern: true },
     );
   }
   if (kind === 'volbubbles') {
     out.push(
-      { owner: 'volbubbles', key: 'buy', label: 'Buy color', color: '#00ff0a', noWidth: true, noPattern: true },
-      { owner: 'volbubbles', key: 'sell', label: 'Sell color', color: '#813df6', noWidth: true, noPattern: true },
+      { owner: 'volbubbles', key: 'buy', label: 'Buy color', theme: 'bull', noWidth: true, noPattern: true },
+      { owner: 'volbubbles', key: 'sell', label: 'Sell color', theme: 'bear', noWidth: true, noPattern: true },
       { owner: 'volbubbles', key: 'volume', label: 'Volume color', color: '#4d99ff', noWidth: true, noPattern: true },
       { owner: 'volbubbles', key: 'text', label: 'Label color', theme: 'text', noWidth: true, noPattern: true },
     );

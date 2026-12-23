@@ -2682,12 +2682,11 @@ impl Chart {
         crate::big_traders::mark_at(&view, &out, &look, x, y)
     }
 
-    /// The Big traders colours: the reader's, else the theme's buyers and sellers.
+    /// The Big traders colours: the reader's, else the chart's candle bull/bear colours.
     fn big_traders_palette(&self) -> crate::big_traders::Palette {
         let t = &self.theme;
         let key = |name: &str, fallback: Color| self.styles.color("bigtraders", name, fallback);
-        // The reference's ask and bid colours, its theme's strong ones.
-        let (ask, bid) = (Color::hex(0x086c0d), Color::hex(0xa45bf1));
+        let (ask, bid) = (t.bull, t.bear);
         crate::big_traders::Palette { buy: key("buy", ask), sell: key("sell", bid), zone_buy: key("zonebuy", ask), zone_sell: key("zonesell", bid), text: key("text", t.text) }
     }
 
@@ -4394,7 +4393,7 @@ impl Chart {
                         let digit = move |s: f32| width * s / base;
                         let view = crate::volume_bubbles::View { plot, x: &x, y: &y, digit: &digit };
                         let key = |name: &str, fallback: Color| self.styles.color("volbubbles", name, fallback);
-                        let pal = crate::volume_bubbles::Palette { buy: key("buy", Color::hex(0x00ff0a)), sell: key("sell", Color::hex(0x813df6)), volume: key("volume", Color::hex(0x4d99ff)), text: key("text", t.text) };
+                        let pal = crate::volume_bubbles::Palette { buy: key("buy", t.bull), sell: key("sell", t.bear), volume: key("volume", Color::hex(0x4d99ff)), text: key("text", t.text) };
                         crate::volume_bubbles::paint(f, &view, &bubbles, options.mode, &look, &pal, 38.0);
                     }
                 }
