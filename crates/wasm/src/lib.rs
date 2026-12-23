@@ -907,6 +907,12 @@ impl ChartEngine {
         self.chart.set_gex(raw);
     }
 
+    /// Packed options heatmap: `[step, spot, col_count, (time_ms, count, k0, v0, ...), ...]`.
+    pub fn set_options_heatmap(&mut self, packed: &[f64]) {
+        let grid = muara_render::options_heatmap::OptionsGrid::from_packed(packed);
+        self.chart.set_options_heatmap(grid);
+    }
+
     pub fn heatmap_matrix(&self, x: f32, y: f32) -> String {
         self.chart.heatmap_matrix(x, y)
     }

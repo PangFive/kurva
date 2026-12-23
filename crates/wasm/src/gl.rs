@@ -89,6 +89,20 @@ void main() {
   if (t > 0.0 && abs(u_gamma - 1.0) > 0.0001) {
     t = pow(t, u_gamma);
   }
+  if (u_lens == 5 && u_block_rows > 0.0) {
+    float row_y = fract(v_uv.y * u_block_rows);
+    float dy = abs(row_y - 0.5) * 2.0;
+    float half_h = mix(0.22, 1.0, pow(t, 1.5));
+    float rim = dy / max(half_h, 0.05);
+    if (rim >= 1.0) discard;
+    float feather = 1.0 - smoothstep(0.35, 1.0, rim);
+    float core_u = mix(t, t * 0.45, pow(rim, 1.5));
+    float lut_u = (clamp(core_u, 0.0, 1.0) * 255.0 + 0.5) / 256.0;
+    float lut_v = is_ask ? 0.75 : 0.25;
+    vec4 c = texture(u_lut, vec2(lut_u, lut_v));
+    color = vec4(c.rgb, c.a * feather);
+    return;
+  }
   float shaded = t;
   if (u_lens == 1) {
     shaded = floor(t * 5.0) / 5.0;

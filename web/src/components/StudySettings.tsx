@@ -22,6 +22,7 @@ import { NumField } from './NumField';
 import { tl, tlf } from '../lib/i18n';
 import { IndicatorDialog, Row, VisibilitySection } from './IndicatorDialog';
 import { HeatmapSettings } from './HeatmapSettings';
+import { OptionsHeatmapSettings } from './OptionsHeatmapSettings';
 import { hiddenMask, withHiddenMask } from '../lib/study-visibility';
 
 const WIDTHS = [1, 1.5, 2, 3, 4];
@@ -529,28 +530,44 @@ export function StudySettings(props: { panel: ChartPanelState; slotId?: string; 
         </Show>
         <Show when={showing() === 'inputs'}>
           <Show
-            when={(kind === 'bookheat' || kind === 'liqheat') && def()}
+            when={kind === 'optheat' && def()}
             fallback={
-              <>
-                <div class="dsettings-rows">
-                  <For each={paramOrder(kind, def()?.params.length ?? 0)}>{(i) => <Param param={def()!.params[i]!} index={i} />}</For>
-                  <For each={numbers()}>{(input) => <Num input={input} />}</For>
-                </div>
-                <p class="dnote">{NOTES[kind] ?? about()?.about}</p>
-              </>
+              <Show
+                when={(kind === 'bookheat' || kind === 'liqheat') && def()}
+                fallback={
+                  <>
+                    <div class="dsettings-rows">
+                      <For each={paramOrder(kind, def()?.params.length ?? 0)}>{(i) => <Param param={def()!.params[i]!} index={i} />}</For>
+                      <For each={numbers()}>{(input) => <Num input={input} />}</For>
+                    </div>
+                    <p class="dnote">{NOTES[kind] ?? about()?.about}</p>
+                  </>
+                }
+              >
+                {(d) => (
+                  <HeatmapSettings
+                    kind={kind as 'bookheat' | 'liqheat'}
+                    panelId={props.slotId ?? props.panel.id}
+                    params={d().params}
+                    values={values()}
+                    onSet={(idx, v) => {
+                      const param = d().params[idx]!;
+                      setValue(idx, param, paramUi(kind, param), v);
+                    }}
+                    onSetMany={setValuesMany}
+                  />
+                )}
+              </Show>
             }
           >
             {(d) => (
-              <HeatmapSettings
-                kind={kind as 'bookheat' | 'liqheat'}
-                panelId={props.slotId ?? props.panel.id}
+              <OptionsHeatmapSettings
                 params={d().params}
                 values={values()}
                 onSet={(idx, v) => {
                   const param = d().params[idx]!;
                   setValue(idx, param, paramUi(kind, param), v);
                 }}
-                onSetMany={setValuesMany}
               />
             )}
           </Show>

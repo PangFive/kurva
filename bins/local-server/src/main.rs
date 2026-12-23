@@ -7,6 +7,7 @@ mod catalog;
 mod feeds;
 mod dns;
 mod gex;
+mod options_feed;
 mod guard;
 mod idx;
 mod liquidations;
@@ -48,6 +49,7 @@ use crate::feeds::{
 };
 use crate::dns::Doh;
 use crate::gex::{GexQuery, GexStore};
+use crate::options_feed::{pack_options_heatmap_bin, OptionsHeatQuery, OptionsStore};
 use crate::liquidations::LiquidationStore;
 use crate::relay_cache::{Kept, Pace, Relay, MAX_BODY, MAX_UP_MESSAGE};
 use crate::store::{
@@ -87,6 +89,7 @@ struct AppState {
     liq: Arc<LiquidationStore>,
     logos: Arc<logos::Logos>,
     gex: Arc<GexStore>,
+    options: Arc<OptionsStore>,
     feeds: Arc<FeedClient>,
     idx: Arc<idx::IdxFeed>,
     relay: Arc<Relay>,
@@ -179,6 +182,7 @@ async fn main() -> anyhow::Result<()> {
     let logos_http = logos::client_with(reqwest::Client::builder().dns_resolver(doh.public_resolver()))?;
     let logos = Arc::new(logos::Logos::new(logos_http, cli.data_dir.clone()));
     let gex = Arc::new(GexStore::new(http.clone()));
+    let options = Arc::new(OptionsStore::new(http.clone(), &cli.data_dir));
     let feeds = Arc::new(FeedClient::new(http.clone()));
     let idx = idx::IdxFeed::start(Arc::clone(&doh));
     let relay = Relay::new(&doh)?;
@@ -215,6 +219,7 @@ async fn main() -> anyhow::Result<()> {
         liq,
         logos,
         gex,
+        options,
         feeds,
         idx,
         relay,
@@ -300,6 +305,7 @@ fn app(state: AppState, data_dir: &std::path::Path, web_dir: &std::path::Path) -
         .route("/open-interest", get(open_interest))
         .route("/liquidations/{ticker}", get(liquidations))
         .route("/gex", get(gex_levels))
+        .route("/options/heatmap", get(options_heatmap))
         .route("/feeds/kline", get(feed_kline))
         .route("/feeds/liq-heatmap", get(feed_liq_heatmap))
         .route("/feeds/liquidity-heatmap", get(feed_liquidity_heatmap))
@@ -1329,6 +1335,27 @@ async fn liquidations(State(state): State<AppState>, Path(ticker): Path<String>)
 
 async fn gex_levels(State(state): State<AppState>, Query(q): Query<GexQuery>) -> Json<Value> {
     Json(state.gex.query(q).await)
+}
+
+async fn options_heatmap(State(state): State<AppState>, Query(q): Query<OptionsHeatQuery>) -> Response {
+    let resp = state.options.query(&q).await;
+    if q.format.as_deref().is_some_and(|f| f.eq_ignore_ascii_case("bin")) {
+        let bytes = pack_options_heatmap_bin(resp.step, resp.spot, &resp.columns);
+        let venues = resp.venues_used.join(",");
+        return (
+            [
+                (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+                (header::CACHE_CONTROL, "no-store".to_string()),
+                (
+                    header::HeaderName::from_static("x-options-venues"),
+                    venues,
+                ),
+            ],
+            bytes,
+        )
+            .into_response();
+    }
+    Json(OptionsStore::to_json(&resp)).into_response()
 }
 
 // The feed routes below answer from what is held where they can; a read that has to go to the data
@@ -2521,6 +2548,7 @@ pub(crate) mod open_door_tests {
             liq: LiquidationStore::new(http.clone(), Arc::clone(&doh)),
             logos: Arc::new(logos::Logos::new(http.clone(), dir.to_path_buf())),
             gex: Arc::new(GexStore::new(http.clone())),
+            options: Arc::new(OptionsStore::new(http.clone(), dir)),
             feeds: Arc::new(FeedClient::new(http.clone())),
             idx: idx::IdxFeed::start(Arc::clone(&doh)),
             relay: Relay::new(&doh).unwrap(),

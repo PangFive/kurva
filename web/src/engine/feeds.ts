@@ -15,6 +15,7 @@ export interface EngineTargets {
   set_book_heatmap(step: number, cols: Float64Array, symbol: string): void;
   set_book_heatmap_mids(flat: Float64Array): void;
   set_gex(raw: string): void;
+  set_options_heatmap(packed: Float64Array): void;
 }
 
 const KLINE_MAP: Record<string, string> = {
@@ -194,6 +195,7 @@ interface BookPages {
 function feedTokenSig(t: { kind: string; params: number[] }): string {
   if (t.kind === 'bookheat') return `bookheat:${Math.round(t.params[8] ?? 0)}:${Math.round(t.params[9] ?? 0)}`;
   if (t.kind === 'liqheat') return `liqheat:${Math.round(t.params[4] ?? 1)}`;
+  if (t.kind === 'optheat') return `optheat:${Math.round(t.params[0] ?? 0)}:${Math.round(t.params[1] ?? 0)}:${Math.round(t.params[2] ?? 0)}:${Math.round(t.params[10] ?? 7)}`;
   if (t.kind === 'gex') return `gex:${Math.round(t.params[0] ?? 3)}:${Math.round(t.params[1] ?? 2)}:${Math.round(t.params[2] ?? 3)}:${Math.round(t.params[6] ?? 0)}`;
   return t.kind;
 }
@@ -250,12 +252,13 @@ export class StudyFeeds {
         engine.set_book_heatmap(0, new Float64Array(0), '');
         engine.set_liq_heatmap(new Float64Array(0), new Float64Array(0), 1, new Float64Array(0));
         engine.set_gex('');
+        engine.set_options_heatmap(new Float64Array(0));
       }
       return;
     }
     const tokens = parseStudyTokens(studies);
     const active = tokens.filter(
-      (t) => t.kind in KLINE_MAP || t.kind === 'liqheat' || t.kind === 'bookheat' || t.kind === 'gex',
+      (t) => t.kind in KLINE_MAP || t.kind === 'liqheat' || t.kind === 'bookheat' || t.kind === 'optheat' || t.kind === 'gex',
     );
     if (!market || !timeframe || active.length === 0) {
       this.stop();
@@ -584,6 +587,30 @@ export class StudyFeeds {
           const wantFull = fresh || !curBook.feedFullLoaded || curBook.cols.size === 0;
           jobs.push(this.bookPage(curBook, undefined, this.bookAc?.signal, wantFull ? undefined : tailUrl));
         }
+      } else if (s.kind === 'optheat') {
+        const METRICS = ['netGex', 'vex', 'gexVex', 'dex', 'charm', 'vanna', 'oi', 'iv'] as const;
+        const EXPIRIES = ['all', 'month', 'week', 'nearest'] as const;
+        const metricKey = METRICS[Math.max(0, Math.min(METRICS.length - 1, Math.round(s.params[0] ?? 0)))] ?? 'netGex';
+        const expiryKey = EXPIRIES[Math.max(0, Math.min(EXPIRIES.length - 1, Math.round(s.params[1] ?? 0)))] ?? 'all';
+        const venuesMask = Math.max(1, Math.min(15, Math.round(s.params[10] ?? 7)));
+        const assetName = coinOf(sym).toUpperCase();
+        const url = `/api/options/heatmap?asset=${encodeURIComponent(assetName)}&metric=${encodeURIComponent(metricKey)}&expiry=${encodeURIComponent(expiryKey)}&venues=${venuesMask}&interval=${encodeURIComponent(timeframe)}&format=bin`;
+        jobs.push(
+          fetch(url, { signal: ac.signal })
+            .then((r) => (r.ok && (r.headers.get('content-type') ?? '').includes('application/octet-stream') ? r.arrayBuffer() : null))
+            .then((buf) => {
+              const eng = this.getEngine();
+              if (!eng || !ok()) return;
+              if (!buf || buf.byteLength < 24 || buf.byteLength % 8 !== 0) {
+                eng.set_options_heatmap(new Float64Array(0));
+                this.onData?.();
+                return;
+              }
+              eng.set_options_heatmap(new Float64Array(buf));
+              this.onData?.();
+            })
+            .catch(() => {}),
+        );
       } else if (s.kind === 'gex') {
         const srcCode = Math.round(s.params[0] ?? 3);
         const activeSrcs = activeGexSources(decodeGexSource(srcCode));

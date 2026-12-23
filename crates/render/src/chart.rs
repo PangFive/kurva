@@ -47,7 +47,7 @@ const MARK: f32 = 34.0;
 /// Whether a study's figures move with the forming bar. VWAP levels read their
 /// own hourly and daily bars.
 fn reads_bars(kind: StudyKind) -> bool {
-    !matches!(kind, StudyKind::VwapLevels | StudyKind::VisibleProfile | StudyKind::Flow | StudyKind::Formula | StudyKind::LiqHeat | StudyKind::BookHeat | StudyKind::Gex | StudyKind::BigTraders | StudyKind::VolumeBubbles)
+    !matches!(kind, StudyKind::VwapLevels | StudyKind::VisibleProfile | StudyKind::Flow | StudyKind::Formula | StudyKind::LiqHeat | StudyKind::BookHeat | StudyKind::OptionsHeat | StudyKind::Gex | StudyKind::BigTraders | StudyKind::VolumeBubbles)
 }
 
 /// The bars a study is worked out over: the closed ones and the forming one,
@@ -598,6 +598,10 @@ pub struct Chart {
     heat_generation: [u64; 2],
     /// Each heatmap as last painted, reused while nothing it shows has changed.
     heat_rasters: [std::cell::RefCell<crate::heatmap::Raster>; 2],
+    /// Options exposure heatmap grid (signed per-strike values over time) and its GPU raster cache.
+    options_heatmap: crate::options_heatmap::OptionsGrid,
+    options_heat_gen: u64,
+    options_heat_raster: std::cell::RefCell<crate::options_heatmap::OptionsRaster>,
     /// The market's live resting order book as `(price, coins)` pairs, for a fine right-edge profile.
     live_book: Vec<(f64, f64)>,
     live_book_tick: f64,
@@ -766,6 +770,9 @@ impl Chart {
             heatmaps: [crate::heatmap::Grid::default(), crate::heatmap::Grid::default()],
             heat_generation: [1, 1],
             heat_rasters: Default::default(),
+            options_heatmap: crate::options_heatmap::OptionsGrid::default(),
+            options_heat_gen: 1,
+            options_heat_raster: Default::default(),
             live_book: Vec::new(),
             live_book_tick: 0.0,
             live_book_reach: 0.0,
@@ -1927,6 +1934,15 @@ impl Chart {
                 }
                 self.touch();
             }
+        }
+    }
+
+    /// Replace the options exposure heatmap grid.
+    pub fn set_options_heatmap(&mut self, grid: crate::options_heatmap::OptionsGrid) {
+        if self.options_heatmap != grid {
+            self.options_heatmap = grid;
+            self.options_heat_gen += 1;
+            self.touch();
         }
     }
 
@@ -3855,6 +3871,34 @@ impl Chart {
                     }
                 }
             }
+            if let Some(spec) = self.shown_spec(StudyKind::OptionsHeat) {
+                if !self.options_heatmap.is_empty() {
+                    let x_of = |ts: i64| time_to_logical(&self.times, ts as f64).map(|l| self.time.x(l) as f32);
+                    let y = |p: f64| price.scale.y(p) as f32;
+                    let decimals = self.precision();
+                    let fmt_p = |p: f64| format_price(p, Some(decimals));
+                    let interval = self.timeframe.source().interval;
+                    let fmt_t = |ts: i64| ticks::crosshair_label(self.shown_time(ts), interval.ms(), interval == Interval::Mo1);
+                    let hover_price = self.crosshair.map(|(_, cy)| price.scale.price(f64::from(cy))).unwrap_or(0.0);
+                    let hover_time = self.crosshair.and_then(|(cx, _)| self.time.nearest_bar(f64::from(cx))).and_then(|idx| self.bar(idx)).map(|b| b.time);
+                    let spot_fallback = self.bar(self.total_bars().saturating_sub(1)).map_or(0.0, |b| b.close);
+                    let view = crate::options_heatmap::View {
+                        plot: price.plot,
+                        x_of: &x_of,
+                        y: &y,
+                        bar_spacing: self.time.bar_spacing as f32,
+                        font: (t.font_px - 0.5).max(10.0),
+                        format_price: &fmt_p,
+                        format_time: &fmt_t,
+                        crosshair: self.crosshair,
+                        hover_price,
+                        hover_time,
+                        spot_fallback,
+                    };
+                    let s = crate::options_heatmap::OptionsSettings::from_spec(spec);
+                    crate::options_heatmap::paint_surface(f, &view, &self.options_heatmap, s, &mut self.options_heat_raster.borrow_mut(), self.options_heat_gen);
+                }
+            }
         }
         // Session TPO profiles lie behind the candles, over the heatmaps: blocks to the right of each session's
         // first bar, its volume or delta profile to the left, and the lines of each ruled across.
@@ -4120,6 +4164,38 @@ impl Chart {
                     gex_tags = crate::gex::paint(f, &view, &merged, &wall_rects);
                     f.clip(None);
                 }
+            }
+        }
+        if !tpo && !self.options_heatmap.is_empty() {
+            if let Some(spec) = self.shown_spec(StudyKind::OptionsHeat) {
+                let x_of = |ts: i64| time_to_logical(&self.times, ts as f64).map(|l| self.time.x(l) as f32);
+                let y = |p: f64| price.scale.y(p) as f32;
+                let decimals = self.precision();
+                let fmt_p = |p: f64| format_price(p, Some(decimals));
+                let interval = self.timeframe.source().interval;
+                let fmt_t = |ts: i64| ticks::crosshair_label(self.shown_time(ts), interval.ms(), interval == Interval::Mo1);
+                let hover_price = self.crosshair.map(|(_, cy)| price.scale.price(f64::from(cy))).unwrap_or(0.0);
+                let hover_time = self.crosshair.and_then(|(cx, _)| self.time.nearest_bar(f64::from(cx))).and_then(|idx| self.bar(idx)).map(|b| b.time);
+                let spot_fallback = self.bar(self.total_bars().saturating_sub(1)).map_or(0.0, |b| b.close);
+                let view = crate::options_heatmap::View {
+                    plot: price.plot,
+                    x_of: &x_of,
+                    y: &y,
+                    bar_spacing: self.time.bar_spacing as f32,
+                    font: (self.theme.font_px - 0.5).max(10.0),
+                    format_price: &fmt_p,
+                    format_time: &fmt_t,
+                    crosshair: self.crosshair,
+                    hover_price,
+                    hover_time,
+                    spot_fallback,
+                };
+                let s = crate::options_heatmap::OptionsSettings::from_spec(spec);
+                let wall_rects: Vec<Rect> = self.wall_boxes.borrow().iter().map(|(r, _, _)| *r).collect();
+                f.clip(Some(price.plot));
+                let opt_tags = crate::options_heatmap::paint_overlays(f, &view, &self.options_heatmap, s, &wall_rects);
+                f.clip(None);
+                gex_tags.extend(opt_tags);
             }
         }
 

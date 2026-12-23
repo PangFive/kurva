@@ -12,6 +12,7 @@ pub mod chart;
 pub mod format;
 pub mod gex;
 pub mod num;
+pub mod options_math;
 pub mod rating;
 pub mod rules;
 pub mod sort;

@@ -151,6 +151,7 @@ test('U85: a liquidation heatmap answering ok:false keeps the levels of the same
     set_book_heatmap() {},
     set_book_heatmap_mids() {},
     set_gex() {},
+    set_options_heatmap() {},
   };
   const feeds = new StudyFeeds(() => engine);
   try {

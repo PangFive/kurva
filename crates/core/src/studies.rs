@@ -117,6 +117,8 @@ pub enum StudyKind {
     LiqHeat,
     /// Resting order book liquidity heatmap behind the candles.
     BookHeat,
+    /// Options exposure heatmap behind the candles (GEX, VEX, DEX, Charm, Vanna, OI, IV).
+    OptionsHeat,
     /// Options gamma exposure walls and flip, from the page.
     Gex,
     /// One TPO block profile per session (a UTC day, week or month) over the candles, with the session's
@@ -206,6 +208,7 @@ impl StudyKind {
             Self::GrayscaleOi => "grayscaleoi",
             Self::LiqHeat => "liqheat",
             Self::BookHeat => "bookheat",
+            Self::OptionsHeat => "optheat",
             Self::Gex => "gex",
             Self::SessionTpo => "sessiontpo",
             Self::BigTraders => "bigtraders",
@@ -273,7 +276,7 @@ impl StudyKind {
 
     /// Drawn from what the page hands the chart, not worked out of the bars.
     pub fn is_overlay_feed(self) -> bool {
-        matches!(self, Self::LiqHeat | Self::BookHeat | Self::Gex)
+        matches!(self, Self::LiqHeat | Self::BookHeat | Self::OptionsHeat | Self::Gex)
     }
 }
 
@@ -408,7 +411,7 @@ pub const FORMULA_COLORS: [(&str, &str, &str); 12] = [
 /// follows it, and a user's own pick for a slot moves every line that uses it.
 pub const LINE_PALETTE: [&str; 6] = ["#ff9800", "#29b6f6", "#b388ff", "#26a69a", "#f06292", "#ffeb3b"];
 
-pub static STUDIES: [StudyDefinition; 78] = [
+pub static STUDIES: [StudyDefinition; 79] = [
     StudyDefinition { kind: StudyKind::Ema, short: "EMA", group: Group::Price, params: &[p("length", 50, 2, 1000)] },
     StudyDefinition { kind: StudyKind::Sma, short: "SMA", group: Group::Price, params: &[p("length", 50, 2, 1000)] },
     StudyDefinition { kind: StudyKind::Bb, short: "BB", group: Group::Price, params: &[p("length", 20, 2, 1000), x("mult", 2.0, 0.1)] },
@@ -501,6 +504,11 @@ pub static STUDIES: [StudyDefinition; 78] = [
     // `palette` 0..11 (Aurora..Ink); `opacity` and `threshold` in percent; `profile` right edge; `model` 1..3.
     StudyDefinition { kind: StudyKind::LiqHeat, short: "Liquidation Heatmap", group: Group::Price, params: &[p("palette", 1, 0, 16), p("opacity", 85, 10, 100), StudyParam { name: "threshold", default: 0.0, min: 0.0, max: 90.0, step: 0.01 }, p("profile", 1, 0, 1), p("model", 1, 1, 3), StudyParam { name: "ceiling", default: 70.0, min: 1.0, max: 100.0, step: 0.01 }, p("lens", 0, 0, 4), p("show", 0, 0, 2), p("keyLevels", 0, 0, 1), p("screenRange", 0, 0, 1), p("cellValues", 1, 0, 1), p("magnifier", 1, 0, 1), p("magnifierSize", 1, 0, 3), p("values", 0, 0, 1), amount("thresholdAmount"), amount("ceilingAmount"), StudyParam { name: "gamma", default: 1.0, min: 0.25, max: 4.0, step: 0.05 }] },
     StudyDefinition { kind: StudyKind::BookHeat, short: "Liquidity Heatmap", group: Group::Price, params: &[p("palette", 0, 0, 18), p("opacity", 100, 10, 100), StudyParam { name: "threshold", default: 0.0, min: 0.0, max: 90.0, step: 0.01 }, p("profile", 1, 0, 1), p("walls", 1, 0, 1), p("wallRange", 3, 1, 10), StudyParam { name: "ceiling", default: 20.0, min: 1.0, max: 100.0, step: 0.01 }, p("show", 0, 0, 2), p("exchanges", 0, 0, 1), p("unit", 0, 0, 1), p("screenRange", 0, 0, 1), p("style3d", 0, 0, 1), p("cellValues", 1, 0, 1), p("magnifier", 1, 0, 1), p("magnifierSize", 1, 0, 3), p("values", 0, 0, 1), p("profileSource", 0, 0, 2), p("profileGrid", 0, 0, 10_000), amount("thresholdAmount"), amount("ceilingAmount"), p("bookSide", 0, 0, 3), p("depthCurve", 0, 0, 1), p("liveTape", 1, 0, 1), p("extendRight", 0, 0, 1), StudyParam { name: "gamma", default: 1.0, min: 0.25, max: 4.0, step: 0.05 }] },
+    // `metric` 0..7 (Net GEX, VEX, GEX+VEX, DEX, Charm, Vanna, OI, IV); `expiry` 0..3 (All, <=1M, <=1W, Nearest);
+    // `basis` 0..1 (OI, Dealer flow); `palette` 0..10 (Classic..Ember); `sensitivity` 0..100; `opacity` 20..100;
+    // `style` 0 Volumetric / 1 Classic; `magnifier`, `nodes`, `zeroLine`; `venues` bitmask (1 Deribit, 2 Bybit, 4 OKX, 8 Binance);
+    // `nodePct` 0 Off / 1 Focus / 2 Top; `lowNodes` 0 Show / 1 Dim / 2 Fade.
+    StudyDefinition { kind: StudyKind::OptionsHeat, short: "Options Heatmap", group: Group::Price, params: &[p("metric", 0, 0, 7), p("expiry", 0, 0, 3), p("basis", 0, 0, 1), p("palette", 10, 0, 10), p("sensitivity", 16, 0, 100), p("opacity", 85, 20, 100), p("style", 0, 0, 1), p("magnifier", 0, 0, 1), p("nodes", 1, 0, 1), p("zeroLine", 0, 0, 1), p("venues", 7, 1, 15), p("nodePct", 1, 0, 2), p("lowNodes", 0, 0, 2)] },
     // `source` 0 Derive and Deribit, 1 Derive, 2 Deribit; how many call and put walls.
     StudyDefinition { kind: StudyKind::Gex, short: "GEX Levels", group: Group::Price, params: &[p("source", 3, 0, 7), p("calls", 2, 1, 5), p("puts", 3, 1, 5), p("show", 7, 0, 7), p("label", 0, 0, 1), p("width", 1, 1, 4), p("asset", 0, 0, 12), p("maxDist", 0, 0, 100)] },
     StudyDefinition { kind: StudyKind::SessionTpo, short: "Session TPO", group: Group::Price, params: &[p("period", 0, 0, 2), p("sessions", 10, 1, 60), p("rowTicks", 0, 0, 1_000_000), p("rowsTarget", 100, 20, 400), p("valueArea", 70, 30, 95), p("block", 0, 0, 6), p("blockColour", 0, 0, 1), p("lines", 1, 0, 1), p("reach", 0, 0, 2), p("side", 2, 0, 2), p("source", 0, 0, 1), p("sideWidth", 18, 3, 80), p("sideLines", 1, 0, 1), p("sideReach", 0, 0, 1), p("labels", 1, 0, 1), p("gap", 1, 0, 1), p("opacity", 100, 10, 100), p("tooltip", 1, 0, 1)] },
@@ -1052,7 +1060,7 @@ pub fn compute_study_with(spec: &StudySpec, candles: &[Candle], inputs: &StudyIn
         // Its marks are minutes the server measured, not anything the candles
         // hold: the chart draws them from what the page sent, and the study
         // being here is what says to draw them at all.
-        StudyKind::Flow | StudyKind::Formula | StudyKind::LiqHeat | StudyKind::BookHeat | StudyKind::Gex | StudyKind::SessionTpo | StudyKind::BigTraders | StudyKind::VolumeBubbles => {}
+        StudyKind::Flow | StudyKind::Formula | StudyKind::LiqHeat | StudyKind::BookHeat | StudyKind::OptionsHeat | StudyKind::Gex | StudyKind::SessionTpo | StudyKind::BigTraders | StudyKind::VolumeBubbles => {}
         StudyKind::Funding | StudyKind::Liq | StudyKind::Taker | StudyKind::LongShort | StudyKind::FearGreed | StudyKind::Premium | StudyKind::FutSpot | StudyKind::FutCvd | StudyKind::SpotCvd
         | StudyKind::ObDepth | StudyKind::ObDepthDelta | StudyKind::ObDepthRatio
         | StudyKind::TakerQty | StudyKind::TakerCount

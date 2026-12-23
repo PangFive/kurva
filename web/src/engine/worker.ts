@@ -968,6 +968,7 @@ class Slot {
       this.engine.clear_live_depth();
       this.engine.set_liq_heatmap(EMPTY, EMPTY, 1, EMPTY);
       this.engine.set_gex('');
+      this.engine.set_options_heatmap(EMPTY);
       this.engine.set_big_trades(EMPTY);
       this.engine.set_bubble_bins(EMPTY, 0);
       this.engine.clear_liquidations();

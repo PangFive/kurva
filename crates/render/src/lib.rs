@@ -20,6 +20,7 @@ mod frvp;
 pub mod geometry;
 pub mod gex;
 pub mod heatmap;
+pub mod options_heatmap;
 pub mod paint;
 pub mod scale;
 pub mod session_tpo;
