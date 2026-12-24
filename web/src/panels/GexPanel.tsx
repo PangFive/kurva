@@ -253,7 +253,7 @@ export function GexPanel(props: { panel: GexPanelState }) {
             <label class="mx-gex-row">
               <span>Level untuk</span>
               <select class="tb" value={settings().asset} onChange={(e) => updateSettings({ asset: e.currentTarget.value })}>
-                <option value="auto">Otomatis — ikuti simbol chart</option>
+                <option value="auto">Otomatis (ikuti simbol chart)</option>
                 <For each={GEX_ASSETS}>{(a) => <option value={a}>{a}</option>}</For>
               </select>
             </label>

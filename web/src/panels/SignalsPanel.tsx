@@ -236,13 +236,13 @@ export function SignalsPanel(props: { panel: SignalsPanelState }) {
             <span>{tl('When a pattern scoring 70+ turns')}</span>
             <span class="num">{state()?.notify ? 'on' : tl('off')}</span>
           </button>
-          <button classList={{ cur: state()?.notifyTouch }} data-tip="At once, when live price reaches the line of two drives — before the bars confirm a third" onClick={() => void setNotify({ touch: !state()?.notifyTouch })}>
+          <button classList={{ cur: state()?.notifyTouch }} data-tip="At once, when live price reaches the line of two drives, before the bars confirm a third" onClick={() => void setNotify({ touch: !state()?.notifyTouch })}>
             <span>{tl('When price reaches the line')}</span>
             <span class="num">{state()?.notifyTouch ? 'on' : tl('off')}</span>
           </button>
           <button
             classList={{ cur: state()?.notifyLimits }}
-            data-tip="Once per scan, the limit entry for each bearish pattern first seen scoring 55 or more before the turn, with delta divergence — the entry the replay bore out best"
+            data-tip="Once per scan, the limit entry for each bearish pattern first seen scoring 55 or more before the turn, with delta divergence (the entry the replay bore out best)"
             onClick={() => void setNotify({ limits: !state()?.notifyLimits })}
           >
             <span>{tl('Limit entry for a bearish 55+ with Δ div')}</span>
@@ -272,7 +272,7 @@ export function SignalsPanel(props: { panel: SignalsPanelState }) {
               <button
                 class="sig-row"
                 classList={{ shown: isShown(p) }}
-                data-tip={tlf('Price reached the line through two drives at {0} — a third drive as it happens, not yet confirmed by closed bars. Drives at {1} · {2} · {3}', price(t.touchPrice), t.drives.map((d) => price(d.price)).join(', '), pushesText(t.deltas), levelsText(t.levels))}
+                data-tip={tlf('Price reached the line through two drives at {0} (a third drive as it happens, not yet confirmed by closed bars). Drives at {1} · {2} · {3}', price(t.touchPrice), t.drives.map((d) => price(d.price)).join(', '), pushesText(t.deltas), levelsText(t.levels))}
                 onClick={() => open(p)}
               >
                 <span class={`sig-state ${t.side} line`}>
@@ -308,7 +308,7 @@ export function SignalsPanel(props: { panel: SignalsPanelState }) {
               <button
                 class="sig-row"
                 classList={{ shown: isShown(s), strong }}
-                data-tip={tlf('Drives at {0} · {1} · {2}{3}{4} — open it on the chart', s.drives.map((d) => price(d.price)).join(', '), pushesText(s.deltas), turned() ? tlf('Stochastic RSI turned at {0}', price(s.turnPrice ?? s.price)) : tl('waiting for Stochastic RSI to turn'), s.divergence ? ' · RSI weaker at the third drive' : '', s.levels ? ` · ${levelsText(s.levels)}` : '')}
+                data-tip={tlf('Drives at {0} · {1} · {2}{3}{4} · open it on the chart', s.drives.map((d) => price(d.price)).join(', '), pushesText(s.deltas), turned() ? tlf('Stochastic RSI turned at {0}', price(s.turnPrice ?? s.price)) : tl('waiting for Stochastic RSI to turn'), s.divergence ? ' · RSI weaker at the third drive' : '', s.levels ? ` · ${levelsText(s.levels)}` : '')}
                 onClick={() => open({ ...s, enteredAt: s.turnedAt ?? undefined })}
               >
                 <span class={`sig-state ${s.side}`} classList={{ turned: turned() }}>
@@ -381,7 +381,7 @@ export function SignalsPanel(props: { panel: SignalsPanelState }) {
               <button
                 class="sig-row ended"
                 classList={{ shown: isShown(touchPattern(t)) }}
-                data-tip={tlf('Price reached the line at {0}; the trade from there {1} · {2} — open it on the chart', price(t.touchPrice), t.outcome ? OUTCOME[t.outcome][2].toLowerCase() : tl('ended'), pct(t.ret))}
+                data-tip={tlf('Price reached the line at {0}; the trade from there {1} · {2} · open it on the chart', price(t.touchPrice), t.outcome ? OUTCOME[t.outcome][2].toLowerCase() : tl('ended'), pct(t.ret))}
                 onClick={() => open(touchPattern(t))}
               >
                 <span class={`sig-out ${t.outcome}`}>
@@ -403,7 +403,7 @@ export function SignalsPanel(props: { panel: SignalsPanelState }) {
           </For>
           <For each={ended()}>
             {(s) => (
-              <button class="sig-row ended" classList={{ shown: isShown(s) }} data-tip={tlf('{0}{1} — open it on the chart', why(s), s.ret !== null && s.outcome ? ` · ${pct(s.ret)}` : '')} onClick={() => open({ ...s, enteredAt: s.turnedAt ?? undefined })}>
+              <button class="sig-row ended" classList={{ shown: isShown(s) }} data-tip={tlf('{0}{1} · open it on the chart', why(s), s.ret !== null && s.outcome ? ` · ${pct(s.ret)}` : '')} onClick={() => open({ ...s, enteredAt: s.turnedAt ?? undefined })}>
                 <span class={`sig-out ${s.outcome ?? 'gone'}`}>
                   {s.outcome ? OUTCOME[s.outcome][0] : '·'}
                   <span class="word"> {s.outcome ? OUTCOME[s.outcome][1].toUpperCase() : tl('ENDED')}</span>
@@ -625,7 +625,7 @@ function Record(props: { stats: SignalStats | null; sides: ('bear' | 'bull')[]; 
             </Show>
             <For each={st().touches.recent.filter((t) => props.sides.includes(t.side))}>
               {(t) => (
-                <button class="sig-row played" classList={{ shown: isShown(touchPattern(t)) }} data-tip={tlf('{0} — open it on the chart', t.became ? BECAME[t.became] : tl('not yet known'))} onClick={() => props.onOpen(touchPattern(t))}>
+                <button class="sig-row played" classList={{ shown: isShown(touchPattern(t)) }} data-tip={tlf('{0} · open it on the chart', t.became ? BECAME[t.became] : tl('not yet known'))} onClick={() => props.onOpen(touchPattern(t))}>
                   <span class={`sig-out ${t.outcome ?? 'open'}`} data-tip={t.outcome ? TOUCH_OUTCOME[t.outcome] : 'Still open'}>
                     {t.outcome ? `${OUTCOME[t.outcome][0]} ${OUTCOME[t.outcome][1]}` : tl('… Open')}
                   </span>

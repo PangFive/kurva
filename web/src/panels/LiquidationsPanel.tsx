@@ -243,7 +243,7 @@ function Total(props: { w: LiquidationWindow; partial: boolean }) {
   const total = () => props.w.longUsd + props.w.shortUsd;
   const longShare = () => (total() > 0 ? (props.w.longUsd / total()) * 100 : 50);
   return (
-    <div class="win" data-tip={tlf('{0} longs and {1} shorts closed out in the last {2}{3}', props.w.longs, props.w.shorts, props.w.window, props.partial ? ' — the server has not listened that long yet' : '')}>
+    <div class="win" data-tip={tlf('{0} longs and {1} shorts closed out in the last {2}{3}', props.w.longs, props.w.shorts, props.w.window, props.partial ? ' (the server has not listened that long yet)' : '')}>
       <span class="caps dim">
         {props.w.window.toUpperCase()}
         {props.partial ? '*' : ''}

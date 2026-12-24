@@ -148,7 +148,7 @@ export function AccountCard(props: { onSignedIn?: () => void }) {
                       )}
                     </Show>
                     <Show when={waiting()}>
-                      <span class="warn">{tl('Waiting — press “Yes, sign in” in the Telegram chat.')}</span>
+                      <span class="warn">{tl('Waiting: press “Yes, sign in” in the Telegram chat.')}</span>
                     </Show>
                   </div>
                   <p class="note">
@@ -186,7 +186,7 @@ export function AccountCard(props: { onSignedIn?: () => void }) {
                     fallback={
                       <>
                         <p class="note">
-                          {tl('What you go by where others see you, such as the Frost Scripts you share — in place of your Telegram name, so you can stay anonymous. You choose it once: it can never be changed, and stays with this Telegram account.')}
+                          {tl('What you go by where others see you, such as the Frost Scripts you share, in place of your Telegram name so you can stay anonymous. You choose it once: it can never be changed, and stays with this Telegram account.')}
                         </p>
                         <UsernameClaim />
                       </>

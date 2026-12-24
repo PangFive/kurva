@@ -499,7 +499,7 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
       </div>
       <Show when={telegramMissing()}>
         <button class="al-notice" onClick={() => setOverlay({ kind: 'settings' })}>
-          {tl('▲ Alerts are not going to Telegram — this browser has no chat linked. Connect it in Settings.')}
+          {tl('▲ Alerts are not going to Telegram: this browser has no chat linked. Connect it in Settings.')}
         </button>
       </Show>
       <div class="toolbar">
@@ -716,7 +716,7 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
                 <div class="al-sub">
                   <MarketTag market={a.market} />
                   <span class="dim">•</span>
-                  <Show when={a.active} fallback={<span class="al-state stopped">{tl('Stopped — Triggered')}</span>}>
+                  <Show when={a.active} fallback={<span class="al-state stopped">{tl('Stopped (Triggered)')}</span>}>
                     <span class="al-state active">{tl('Active')}</span>
                   </Show>
                   <Show when={!a.active && a.triggeredAt}>

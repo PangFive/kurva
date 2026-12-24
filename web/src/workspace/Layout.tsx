@@ -237,7 +237,7 @@ function MobileShell() {
     focusPanel(panel.id);
   };
 
-  const overlay = (kind: 'palette' | 'settings' | 'help') => () => {
+  const overlay = (kind: 'settings' | 'help') => () => {
     setMobileMenu(false);
     setLayoutsOpen(false);
     setNewWsOpen(false);
@@ -455,10 +455,6 @@ function MobileShell() {
             >
               <IconTile name="target" size={15} />
               <span class="grow">{tl('Training')}</span>
-            </button>
-            <button onClick={overlay('palette')}>
-              <IconTile name="command" size={15} />
-              <span class="grow">{tl('Commands')}</span>
             </button>
             <button onClick={overlay('settings')}>
               <IconTile name="settings" size={15} />
@@ -1221,7 +1217,7 @@ function Tab(props: { id: string; tabs: TabsNode }) {
         <div
           class="tab"
           classList={{ active: props.tabs.active === props.id, dragging: dragging() === props.id }}
-          data-tip={tlf('{0} — drag to swap with another panel, onto a tab strip to join it, or onto an edge to place it beside', panelTitle(p()))}
+          data-tip={tlf('{0}: drag to swap with another panel, onto a tab strip to join it, or onto an edge to place it beside', panelTitle(p()))}
           onPointerDown={(e) => {
             // A mouse or pen press opens the tab at once, as in a browser, so the link chip
             // (which keeps its own click) never leaves a tab unreachable. Touch opens on tap,

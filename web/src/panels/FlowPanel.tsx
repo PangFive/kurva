@@ -402,7 +402,7 @@ export function FlowPanel(props: { panel: FlowPanelState }) {
                 <button
                   class="tb"
                   classList={{ on: m.notify }}
-                  data-tip={m.notify ? 'Telling you when it crosses — click to stop' : 'Tell me when it crosses, here and on Telegram'}
+                  data-tip={m.notify ? 'Telling you when it crosses. Click to stop' : 'Tell me when it crosses, here and on Telegram'}
                   onClick={() => void save(m, { notify: !m.notify })}
                 >
                   {m.notify ? tl('Notify') : tl('Quiet')}

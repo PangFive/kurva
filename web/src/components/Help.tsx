@@ -25,7 +25,6 @@ const SECTIONS: { id: string; title: string; rows: Row[]; trading?: boolean }[] 
     id: 'workspace',
     title: 'Workspace',
     rows: [
-      { what: 'Commands', keys: k('/', 'Ctrl K') },
       { what: 'This help', keys: k('?') },
       { what: 'Save the workspace now (it also saves itself)', keys: k('Ctrl S') },
       { what: 'Dock a panel: to the centre or an edge of a group', mouse: 'drag a tab' },
@@ -109,20 +108,6 @@ const SECTIONS: { id: string; title: string; rows: Row[]; trading?: boolean }[] 
       { what: 'Move your order', mouse: 'drag it to another row' },
       { what: 'The position’s stop at that price', mouse: 'Shift-click a row' },
       { what: 'The position’s take profit at that price', mouse: 'Ctrl-click a row' },
-    ],
-  },
-  {
-    id: 'commands',
-    title: 'Trading commands',
-    trading: true,
-    rows: [
-      { what: 'At the market; $500 or 25% for a size in money or a share', mouse: 'buy 0.01 btc' },
-      { what: 'A post-only limit at the middle of the book', mouse: 'sell $500 eth @mid post' },
-      { what: 'With a take profit and a stop from its price', mouse: 'long 25% @-0.5% tp 2% sl 1%' },
-      { what: 'Close, cancel, reverse; one coin or all', mouse: 'close btc 50% · cancel all' },
-      { what: 'Chase, TWAP, scale, swarm', mouse: 'chase buy $1000 aggr to 0.5%' },
-      { what: 'Another account, by its name', mouse: '… on main' },
-      { what: 'Name a line, a value, or put it on a key', mouse: 'alias · let · bind alt+b =' },
     ],
   },
 ];
@@ -239,7 +224,7 @@ export function Help(props: { onClose(): void }) {
           <Show when={!query().trim()}>
             <section class="hk-note">
               <h3>{tl('Disclaimer')}</h3>
-              <p>{tl('Muara is software: a tool that charts market data and works out technical studies from it. It is not a financial adviser, a broker or an exchange, and it never holds your money. Nothing it shows — charts, indicators, signals, alerts, backtests or shared scripts — is advice to buy or sell.')}</p>
+              <p>{tl('Muara is software: a tool that charts market data and works out technical studies from it. It is not a financial adviser, a broker or an exchange, and it never holds your money. Nothing it shows (charts, indicators, signals, alerts, backtests or shared scripts) is advice to buy or sell.')}</p>
               <p>{tl('Market data comes from the exchanges and can be late, incomplete or wrong. Trading, above all with leverage, can lose all you put in. Every trade is your own decision and your own risk: Muara and its authors are not liable for any loss.')}</p>
             </section>
           </Show>

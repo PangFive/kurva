@@ -181,7 +181,7 @@ function zoneChoices(): { value: string; label: string }[] {
     .map((z) => ({ zone: z, offset: offsetMinutes(z, now) }))
     .sort((a, b) => a.offset - b.offset || a.zone.localeCompare(b.zone));
   return [
-    { value: LOCAL_ZONE, label: `Local — ${deviceZone()} (${offsetLabel(offsetMinutes(LOCAL_ZONE, now))})` },
+    { value: LOCAL_ZONE, label: `Local: ${deviceZone()} (${offsetLabel(offsetMinutes(LOCAL_ZONE, now))})` },
     { value: 'UTC', label: 'UTC' },
     ...named.map((z) => ({ value: z.zone, label: `${z.zone.replaceAll('_', ' ')} (${offsetLabel(z.offset)})` })),
   ];
@@ -211,7 +211,7 @@ function AccountSection() {
   return (
     <>
       <p class="lead">
-        {tl('Your drawings, journal, layout, watchlists and alerts are kept on the server. Sign in with Telegram and they follow you — after clearing this browser\'s history, or on another device, sign in again to have them back.')}
+        {tl('Your drawings, journal, layout, watchlists and alerts are kept on the server. Sign in with Telegram and they follow you; after clearing this browser\'s history, or on another device, sign in again to have them back.')}
       </p>
       <AccountCard />
     </>
@@ -361,7 +361,7 @@ function TextCard() {
       <h3 class="set-sub">{tl('Text')}</h3>
       <p class="lead">{tl('How big the writing is on the page and on the charts, and whether it is bold. It follows the workspace; a theme picked later leaves it as it is.')}</p>
       <div class="set-card">
-        <Row label="Page text" tip="Every panel's writing — legends, tables, menus — larger or smaller, the layout around it unchanged">
+        <Row label="Page text" tip="Every panel's writing (legends, tables, menus) larger or smaller, leaving the layout unchanged">
           <select class="box wide" onChange={(e) => setThemeValue(TEXT_SCALE.name, e.currentTarget.value === TEXT_SCALE.value ? null : e.currentTarget.value)}>
             <For each={TEXT_SCALES}>
               {(s) => (
@@ -439,7 +439,7 @@ function GeneralSection() {
             }}
           />
         </Row>
-        <Row label="Time zone" tip="Every time on the page — axis, crosshair, tape, clock — and in Telegram messages. Daily and longer candles keep their exchange (UTC) dates.">
+        <Row label="Time zone" tip="Every time on the page (axis, crosshair, tape, clock) and in Telegram messages. Daily and longer candles keep their exchange (UTC) dates.">
           <select class="box wide" onChange={(e) => setThemeValue(TIME_ZONE_KEY, e.currentTarget.value === LOCAL_ZONE ? null : e.currentTarget.value)}>
             <For each={zoneChoices()}>
               {(z) => (
@@ -757,7 +757,7 @@ function OwnerRows() {
   const [other, setOther] = createSignal('');
   const [copied, setCopied] = createSignal(false);
   if (session()) {
-    return <p class="note">{tl('This browser is signed in: it opens the account with a session of its own, which signing out ends. There is no id to copy — sign in with Telegram on the other device instead.')}</p>;
+    return <p class="note">{tl('This browser is signed in: it opens the account with a session of its own, which signing out ends. There is no id to copy; sign in with Telegram on the other device instead.')}</p>;
   }
   return (
     <>
@@ -789,7 +789,7 @@ function OwnerRows() {
         </div>
       </Row>
       <p class="note">
-        {tl('Everything is kept on the server under this id, and only this browser sends it. Keep it to yourself — whoever has it can change your things. An account\'s id does not open the account: sign in with Telegram for that.')}
+        {tl('Everything is kept on the server under this id, and only this browser sends it. Keep it to yourself; whoever has it can change your things. An account\'s id does not open the account: sign in with Telegram for that.')}
       </p>
     </>
   );

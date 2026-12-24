@@ -38,8 +38,8 @@ function newsOf(state: SignalsState): News[] {
     const way = s.side === 'bear' ? 'bearish' : 'bullish';
     out.push({
       key: `${s.id}:${turned ? 'turned' : 'seen'}`,
-      title: `${strong ? '⭐ ' : ''}${symbolOf(s.market)} ${s.timeframe.toUpperCase()} — ${way} three drives ${turned ? 'turned' : 'forming'}`,
-      body: `Score ${s.score}${s.deltaDivergence ? ' · Δ divergence' : ''}${s.divergence ? ' · RSI divergence' : ''} — open it on the chart`,
+      title: `${strong ? '⭐ ' : ''}${symbolOf(s.market)} ${s.timeframe.toUpperCase()}: ${way} three drives ${turned ? 'turned' : 'forming'}`,
+      body: `Score ${s.score}${s.deltaDivergence ? ' · Δ divergence' : ''}${s.divergence ? ' · RSI divergence' : ''} · open it on the chart`,
       bull: s.side === 'bull',
       open: signalPattern(s),
     });
@@ -47,8 +47,8 @@ function newsOf(state: SignalsState): News[] {
   for (const t of state.touches) {
     out.push({
       key: `${t.market}@${t.touchedAt}`,
-      title: `${symbolOf(t.market)} 4H — price at the line, ${t.side === 'bear' ? 'bearish' : 'bullish'}`,
-      body: 'A third drive as it happens, not yet confirmed — open it on the chart',
+      title: `${symbolOf(t.market)} 4H: price at the line, ${t.side === 'bear' ? 'bearish' : 'bullish'}`,
+      body: 'A third drive as it happens, not yet confirmed. Open it on the chart',
       bull: t.side === 'bull',
       open: touchPattern(t),
     });

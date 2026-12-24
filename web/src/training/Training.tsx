@@ -168,7 +168,7 @@ export function Training(props: { chart: typeof ChartPanel }) {
     const h = await trainingApi.history();
     if (announce && seen > 0) {
       for (const t of h.trades.filter((x) => x.id > seen).reverse()) {
-        toast({ title: `${coinOf(t.symbol)} ${t.side} — ${REASON_LABEL[t.reason].toLowerCase()}`, body: `${money(t.net)} at ${fmt(t.exit, decimals(t.symbol))}`, tone: t.net >= 0 ? 'info' : 'warn', way: t.net >= 0 }, 6_000);
+        toast({ title: `${coinOf(t.symbol)} ${t.side} · ${REASON_LABEL[t.reason].toLowerCase()}`, body: `${money(t.net)} at ${fmt(t.exit, decimals(t.symbol))}`, tone: t.net >= 0 ? 'info' : 'warn', way: t.net >= 0 }, 6_000);
       }
     }
     seen = Math.max(seen, ...h.trades.map((t) => t.id), 1);

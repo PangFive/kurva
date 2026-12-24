@@ -246,13 +246,13 @@ export function Vault() {
       <p class="dim om-note">Every API key and wallet key stays in this browser. Muara's server never receives one and has no way to. Each is kept under layers of encryption:</p>
       <ol class="om-layers">
         <li class="on">
-          <b>Its own key</b> — AES-256-GCM, made for that key alone
+          <b>Its own key</b>: AES-256-GCM, made for that key alone
         </li>
         <li class="on">
-          <b>This browser's key</b> — AES-256-GCM that cannot leave this browser: copied elsewhere, the keys are unreadable
+          <b>This browser's key</b>: AES-256-GCM that cannot leave this browser: copied elsewhere, the keys are unreadable
         </li>
         <li classList={{ on: v().kind === 'passphrase' }}>
-          <b>Your passphrase</b> — PBKDF2-SHA-256, 600,000 rounds{v().kind === 'passphrase' ? (v().locked ? ' · locked' : ' · unlocked') : ' · add one below for the third layer'}
+          <b>Your passphrase</b>: PBKDF2-SHA-256, 600,000 rounds{v().kind === 'passphrase' ? (v().locked ? ' · locked' : ' · unlocked') : ' · add one below for the third layer'}
         </li>
       </ol>
       <div class="om-pass" classList={{ on: v().kind === 'passphrase' }}>
@@ -270,7 +270,7 @@ export function Vault() {
               <p class="dim om-note">
                 {v().kind === 'passphrase'
                   ? 'Change it, lock the keys now, or take it off.'
-                  : 'Asked once a session before the first order: nothing trades from this browser without it, even with the browser’s files copied. Forgotten, it cannot be recovered — the accounts are then removed and connected again.'}
+                  : 'Asked once a session before the first order: nothing trades from this browser without it, even with the browser’s files copied. Forgotten, it cannot be recovered; the accounts are then removed and connected again.'}
               </p>
               <label class="om-pfield">
                 <span>{v().kind === 'passphrase' ? 'New passphrase' : 'Passphrase'}</span>

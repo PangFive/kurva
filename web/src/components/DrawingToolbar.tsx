@@ -25,7 +25,7 @@ export function DrawingToolbar(props: { drawing: Drawing; onRestyle(patch: Style
       </Show>
       <Show when={d().id >= 0}>
         <span class="dstyles">
-          <button classList={{ on: styles() }} data-tip="Saved styles — apply one, or save this look" aria-expanded={styles()} onClick={() => setStyles((v) => !v)}>
+          <button classList={{ on: styles() }} data-tip="Saved styles: apply one, or save this look" aria-expanded={styles()} onClick={() => setStyles((v) => !v)}>
             <Icon name="droplet" size={13} />
           </button>
           <Show when={styles()}>

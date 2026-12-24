@@ -27,7 +27,7 @@ export function WidgetPage(props: { panelId: string }) {
   createEffect(() => {
     const p = panel();
     if (p) focusPanel(p.id);
-    document.title = p ? `${panelTitle(p)} — Muara` : 'Muara';
+    document.title = p ? `${panelTitle(p)} | Muara` : 'Muara';
   });
 
   return (

@@ -123,7 +123,7 @@ const TOOL_STEPS: Record<string, string> = {
   dcurve: 'Double curve: click both ends, then its first bend and its second · right-click or esc cancels',
   highlighter: 'Highlighter: drag across the chart to mark it',
   rect: 'Zone: click one corner, then the opposite corner · right-click or esc cancels',
-  fib: 'Fib: click the 100% end — where the move started — then the 0% end · right-click or esc cancels',
+  fib: 'Fib: click the 100% end (where the move started), then the 0% end · right-click or esc cancels',
   text: 'Note: click where the note goes',
   measure: 'Measure: click from, then to · right-click or esc cancels',
   channel: 'Channel: click both ends of the first line, then where the parallel line runs · shift keeps it level · right-click or esc cancels',
@@ -2477,7 +2477,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       <input
         class="box num"
         style={{ width: '58px' }}
-        data-tip={tlf('Ticks a row covers — empty fits the rows to the zoom, so every row carries its number. One tick is {0}', recorded().get(market()) ?? 1)}
+        data-tip={tlf('Ticks a row covers. Empty fits the rows to the zoom so every row carries its number. One tick is {0}', recorded().get(market()) ?? 1)}
         value={props.panel.footprintTicks || ''}
         placeholder={tl('auto')}
         onChange={(e) => {
@@ -2492,7 +2492,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   );
   const isMaximized = () => tabsOf(doc.root, id)?.panels.includes(maximized() ?? '') === true;
   const symbolPill = () => (
-    <button class="mx-sym-pill" data-tip="Change symbol — or just start typing" onClick={() => setOverlay({ kind: 'symbol', panelId: id, initial: '' })}>
+    <button class="mx-sym-pill" data-tip="Change symbol, or just start typing" onClick={() => setOverlay({ kind: 'symbol', panelId: id, initial: '' })}>
       <ExchangeLogo exchange={exchangeOfVenue(parseMarket(market())?.venue ?? 'binance')} size={mobile() ? 16 : 18} />
       <span class="mx-sym-meta">
         <span class="mx-sym-venue">
@@ -2575,11 +2575,11 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
               </button>
             </Show>
             {/* A narrow chart folds the buttons into the timeframe shown, which opens them all (styles.css). */}
-            <button class="mx-tf-btn num on tf-now" data-tip={tlf('{0} — every timeframe', tfName(timeframe()))} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => openTfMenu(e.currentTarget)}>
+            <button class="mx-tf-btn num on tf-now" data-tip={tlf('{0} · every timeframe', tfName(timeframe()))} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => openTfMenu(e.currentTarget)}>
               {tfLabel(timeframe())}
               <Icon name="chevron" size={10} />
             </button>
-            <button class="mx-tf-btn mx-tf-more tf-more" data-tip="Every timeframe — star one to keep it here" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => openTfMenu(e.currentTarget)}>
+            <button class="mx-tf-btn mx-tf-more tf-more" data-tip="Every timeframe (star one to keep it here)" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => openTfMenu(e.currentTarget)}>
               <Icon name="chevron" size={10} />
             </button>
           </div>
@@ -2640,13 +2640,13 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
             class="tb replay-btn"
             classList={{ on: replayOpen() }}
             aria-label={tl('Bar replay')}
-            data-tip="Bar replay — pick a bar, hide what came after it, and play the market forward from there"
+            data-tip="Bar replay: pick a bar, hide what came after it, and play the market forward from there"
             onClick={() => (replayOpen() ? replayToRealTime(true) : pickReplayBar())}
           >
             <IconTile name="replay" size={11} compact />
             <span>{tl('Replay')}</span>
           </button>
-          <button class="tb" classList={{ on: !!tester()?.open }} aria-label={tl('Strategy tester')} data-tip="Strategy tester — backtest a strategy on this chart’s bars, worked out in your browser" onClick={toggleTester}>
+          <button class="tb" classList={{ on: !!tester()?.open }} aria-label={tl('Strategy tester')} data-tip="Strategy tester: backtest a strategy on this chart’s bars, worked out in your browser" onClick={toggleTester}>
             <IconTile name="flask" size={12} compact />
             <span class="tb-word">{tl('Backtest')}</span>
           </button>
@@ -2681,7 +2681,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         <span class="spacer" />
         <button
           class="tb"
-          data-tip="Save a 4K PNG of this chart (also copied when allowed) · alt K — hold shift to skip the copy"
+          data-tip="Save a 4K PNG of this chart (also copied when allowed) · Alt+K (hold Shift to skip copy)"
           aria-label={tl('Copy a picture of this chart')}
           onClick={(e) => capture(e.shiftKey)}
         >
@@ -2795,7 +2795,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                           <button
                             class="num"
                             classList={{ cur: t.value === timeframe() }}
-                            data-tip={t.live ? t.name : tlf('{0} — folded from shorter bars; closed bars only', t.name)}
+                            data-tip={t.live ? t.name : tlf('{0}: folded from shorter bars, closed bars only', t.name)}
                             onClick={() => {
                               setPanelTimeframe(id, t.value);
                               setTfMenu(null);
@@ -2809,7 +2809,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                             classList={{ on: favorite() }}
                             aria-pressed={favorite()}
                             aria-label={tlf('Favourite: {0}', t.name)}
-                            data-tip={favorite() ? 'In the bar — click to take it out' : 'Add to the bar'}
+                            data-tip={favorite() ? 'In the bar. Click to take it out' : 'Add to the bar'}
                             onClick={() => toggleFavoriteTimeframe(t.value)}
                           >
                             <Icon name="star" size={9} stroke={2} fill={favorite()} />
@@ -3237,7 +3237,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                 <button class="tb" data-tip="Save the line and the circles as drawings on this chart" onClick={() => keepPattern(p())}>
                   {tl('Keep drawings')}
                 </button>
-                <button class="iconbtn" aria-label={tl('Close the pattern')} data-tip="Close — nothing is saved" onClick={() => setShownPattern(null)}>
+                <button class="iconbtn" aria-label={tl('Close the pattern')} data-tip="Close (nothing is saved)" onClick={() => setShownPattern(null)}>
                   <Icon name="close" size={11} />
                 </button>
               </div>
@@ -3251,7 +3251,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                 <button class="tb" data-tip="Save them as drawings on this chart: pictures of these trades, not new ones" onClick={() => keepTrades(s())}>
                   {tl('Save drawings')}
                 </button>
-                <button class="iconbtn" aria-label={tl('Close the trades')} data-tip="Close — nothing is saved" onClick={() => setShownTrades(null)}>
+                <button class="iconbtn" aria-label={tl('Close the trades')} data-tip="Close (nothing is saved)" onClick={() => setShownTrades(null)}>
                   <Icon name="close" size={11} />
                 </button>
               </div>
@@ -3345,7 +3345,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
               >
                 <span>{titleOf(h().alert)}</span>
                 <button
-                  data-tip="Line style — colour, opacity, thickness"
+                  data-tip="Line style: colour, opacity, thickness"
                   aria-label={tl('Style this alert\'s line')}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -3696,7 +3696,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                 <div class="mx-tf-group">
                   <button
                     class="mx-tf-btn num on tf-now"
-                    aria-label={tlf('{0} — every timeframe', tfName(timeframe()))}
+                    aria-label={tlf('{0} · every timeframe', tfName(timeframe()))}
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => openTfMenu(e.currentTarget)}
                   >
@@ -3771,7 +3771,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         <div class="mbar-scale">
           <button
             classList={{ 'mx-tf-btn': mobile(), tb: !mobile(), on: autoScale() }}
-            data-tip="Auto scale — the price axis follows the bars on screen. Dragging the chart up or down, or dragging the price axis, turns it off; click to turn it back on."
+            data-tip="Auto scale: the price axis follows the bars on screen. Dragging the chart up or down, or dragging the price axis, turns it off; click to turn it back on."
             onClick={() => send({ t: 'autoScale', id: sid })}
           >
             <span>AUTO</span>
@@ -3779,10 +3779,10 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           <button classList={{ 'mx-tf-btn': mobile(), tb: !mobile(), on: !props.panel.log }} data-tip="Linear price axis" onClick={() => patchPanel(id, { log: false })}>
             <span>LIN</span>
           </button>
-          <button classList={{ 'mx-tf-btn': mobile(), tb: !mobile(), on: props.panel.log }} data-tip="Logarithmic price axis — equal percentage moves take equal space" onClick={() => patchPanel(id, { log: true })}>
+          <button classList={{ 'mx-tf-btn': mobile(), tb: !mobile(), on: props.panel.log }} data-tip="Logarithmic price axis: equal percentage moves take equal space" onClick={() => patchPanel(id, { log: true })}>
             <span>LOG</span>
           </button>
-          <button classList={{ 'mx-tf-btn': mobile(), 'mbar-reset': mobile(), tb: !mobile() }} data-tip="Reset view — the last bars, every axis autoscaling" onClick={() => send({ t: 'resetView', id: sid })}>
+          <button classList={{ 'mx-tf-btn': mobile(), 'mbar-reset': mobile(), tb: !mobile() }} data-tip="Reset view: the last bars, every axis autoscaling" onClick={() => send({ t: 'resetView', id: sid })}>
             <Icon name="reset" size={11} />
           </button>
         </div>

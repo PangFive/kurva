@@ -35,7 +35,7 @@ export function WatchlistToggle(props: { market: string }) {
       classList={{ in: listed() }}
       aria-pressed={listed()}
       aria-label={listed() ? tl('In your watchlist') : tl('Add to your watchlist')}
-      data-tip={listed() ? 'In your watchlist — click to remove it' : 'Add this market to your watchlist'}
+      data-tip={listed() ? 'In your watchlist. Click to remove it' : 'Add this market to your watchlist'}
       onClick={toggle}
     >
       <IconTile name="star" tone="amber" size={12} fill={listed()} compact />

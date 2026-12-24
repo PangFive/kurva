@@ -17,8 +17,8 @@ const EXCHANGE_IDS = LIVE_EXCHANGES.map((e) => e.id);
 
 const SORTS: { id: Sort; label: string; tip: string }[] = [
   { id: 'popular', label: 'POPULAR', tip: 'The coins traded most across every exchange first' },
-  { id: 'gainers', label: 'GAINERS', tip: 'Up most in 24 hours — dollar markets turning over a million or more, one per coin' },
-  { id: 'losers', label: 'LOSERS', tip: 'Down most in 24 hours — dollar markets turning over a million or more, one per coin' },
+  { id: 'gainers', label: 'GAINERS', tip: 'Up most in 24 hours: dollar markets turning over a million or more, one per coin' },
+  { id: 'losers', label: 'LOSERS', tip: 'Down most in 24 hours: dollar markets turning over a million or more, one per coin' },
 ];
 
 /** A quote currency on its own: `BTC/USDT` is the pair being asked for, not BTC priced in USDT. */
@@ -205,7 +205,7 @@ export function SymbolSearch(props: {
             class="q"
             value={query()}
             onInput={(e) => setQuery(e.currentTarget.value)}
-            placeholder={props.ratios ? tl('ticker — BTC, sol perp, bybit btc… or a ratio: xpl bybit / btc binance') : tl('ticker — BTC, ETHUSDT, sol perp, bybit btc…')}
+            placeholder={props.ratios ? tl('ticker: BTC, sol perp, bybit btc… or a ratio: xpl bybit / btc binance') : tl('ticker: BTC, ETHUSDT, sol perp, bybit btc…')}
             spellcheck={false}
             autocomplete="off"
           />
@@ -291,7 +291,7 @@ export function SymbolSearch(props: {
             </Show>
           </div>
           <div ref={list} class="list" onScroll={onScroll} style={{ 'overflow-y': 'auto' }}>
-            <Show when={markets.state !== 'errored'} fallback={<div class="empty warn">{tl('▲ The market list is unavailable:')} {errorText(markets.error)}. A market typed as venue:SYMBOL — binance-perp:BTCUSDT — still opens with Enter.</div>}>
+            <Show when={markets.state !== 'errored'} fallback={<div class="empty warn">{tl('▲ The market list is unavailable:')} {errorText(markets.error)}. A market typed as venue:SYMBOL (e.g. binance-perp:BTCUSDT) still opens with Enter.</div>}>
               <Show when={markets.state === 'ready'} fallback={<div class="empty">{tl('Loading markets from every venue…')}</div>}>
                 <Show when={pair()}>
                   {(p) => (

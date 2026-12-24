@@ -400,15 +400,15 @@ export type AnswerKey = 'q1' | 'q2' | 'q3' | 'q4' | 'q5' | 'q6' | 'q7' | 'q8' | 
 
 /** rsalianto's weekly review, its nine questions as they are. */
 export const QUESTIONS: { id: AnswerKey; badge: string; question: string; prompt: string }[] = [
-  { id: 'q1', badge: 'Plan', question: 'What were my 2 main goals this week, and did I hit them?', prompt: 'If not — what specifically got in the way?' },
-  { id: 'q2', badge: 'Win', question: 'What did I execute correctly this week — even if the trade lost?', prompt: 'Name one good habit or decision that followed my process.' },
-  { id: 'q3', badge: 'Struggle', question: 'Where did I fumble, hesitate, or react emotionally?', prompt: "Is this the same pattern as last week? If yes, it's a habit — name it." },
-  { id: 'q4', badge: 'Discipline', question: 'Did I break my trade plan, risk rules, or take more trades than planned?', prompt: 'What triggered it — boredom, FOMO, revenge, or something else?' },
-  { id: 'q5', badge: 'Damage', question: 'What did those mistakes cost me — in dollars and in mental energy?', prompt: "Put a number on it. Vague regret doesn't change behavior." },
+  { id: 'q1', badge: 'Plan', question: 'What were my 2 main goals this week, and did I hit them?', prompt: 'If not, what specifically got in the way?' },
+  { id: 'q2', badge: 'Win', question: 'What did I execute correctly this week, even if the trade lost?', prompt: 'Name one good habit or decision that followed my process.' },
+  { id: 'q3', badge: 'Struggle', question: 'Where did I fumble, hesitate, or react emotionally?', prompt: "Is this the same pattern as last week? If yes, it's a habit. Name it." },
+  { id: 'q4', badge: 'Discipline', question: 'Did I break my trade plan, risk rules, or take more trades than planned?', prompt: 'What triggered it: boredom, FOMO, revenge, or something else?' },
+  { id: 'q5', badge: 'Damage', question: 'What did those mistakes cost me in dollars and in mental energy?', prompt: "Put a number on it. Vague regret doesn't change behavior." },
   { id: 'q6', badge: 'Risk', question: 'Did I respect my max loss limit and position sizing all week?', prompt: 'Did any single trade dictate the tone of my whole week? Should it have?' },
   { id: 'q7', badge: 'Market', question: 'Was there a move I missed, mistimed, or misread this week?', prompt: 'What does that tell me about my read on market conditions right now?' },
   { id: 'q8', badge: 'Conditions', question: "Was this week's market favorable or hostile for my trading style?", prompt: 'Did my results reflect my skill, or just the environment? Be honest.' },
-  { id: 'q9', badge: 'Fix', question: 'What is the one concrete thing I will do differently on Monday?', prompt: 'One thing only. Be specific — not "trade better", but a precise rule.' },
+  { id: 'q9', badge: 'Fix', question: 'What is the one concrete thing I will do differently on Monday?', prompt: 'One thing only. Be specific: not "trade better", but a precise rule.' },
 ];
 
 export const STRATEGIES = ['Breakout', 'Trend Following', 'Mean Reversion', 'Support/Resistance', 'EMA Crossover', 'RSI Divergence', 'VWAP Bounce', 'News Play', 'Scalp', 'Swing', 'Three Drives'];

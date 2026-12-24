@@ -11,7 +11,6 @@ export type Overlay =
   | { kind: 'indicators'; panelId: string }
   | { kind: 'tpoSettings'; panelId: string }
   | { kind: 'footprintSettings'; panelId: string }
-  | { kind: 'palette' }
   | { kind: 'settings' }
   | { kind: 'help' }
   | { kind: 'note'; initial?: string; save(label: string): void };

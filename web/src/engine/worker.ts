@@ -70,7 +70,7 @@ const GPU_WAIT_MS = 3_000;
  * up at the size many charts on a screen are.
  */
 const GPU_CHARTS = 4;
-const GPU_GONE = 'graphics lost — reload to redraw';
+const GPU_GONE = 'graphics lost: reload to redraw';
 /** A closed bar REST has not vouched for yet is asked for again after these,
  *  the last repeating until it answers. */
 const ASK_MS = [4_000, 15_000, 30_000, 60_000];
@@ -1077,13 +1077,13 @@ class Slot {
     this.fresh = false;
     this.engine.set_loading(false);
     this.engine.set_candles(EMPTY, EMPTY, EMPTY, EMPTY, EMPTY, EMPTY, EMPTY);
-    this.engine.set_message(`Could not load candles — ${error}`);
+    this.engine.set_message(`Could not load candles: ${error}`);
     this.setStatus({ loading: false, error });
     if (!again) return;
     const { gen, market, timeframe, bars } = this;
     const tick = (): unknown =>
       gen === this.gen &&
-      (again > Date.now() ? (this.engine.set_message(`Could not load candles — ${error} · trying again in ${Math.ceil((again - Date.now()) / 1000)} s`), setTimeout(tick, 1000)) : this.load(market, timeframe, bars));
+      (again > Date.now() ? (this.engine.set_message(`Could not load candles: ${error} · trying again in ${Math.ceil((again - Date.now()) / 1000)} s`), setTimeout(tick, 1000)) : this.load(market, timeframe, bars));
     tick();
   }
 

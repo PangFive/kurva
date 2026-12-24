@@ -396,7 +396,7 @@ export function DrawingSettings(props: {
             </Show>
             <Show when={kind === 'trendline'}>
               <div class="dsection">{tl('Info')}</div>
-              <Check label="Stats — price change, percent and bars" checked={flag('stats')} onChange={(v) => set('stats', v)} />
+              <Check label="Stats: price change, percent and bars" checked={flag('stats')} onChange={(v) => set('stats', v)} />
               <Check label="Angle" checked={flag('angle')} onChange={(v) => set('angle', v)} />
             </Show>
           </Show>

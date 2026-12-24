@@ -187,8 +187,8 @@ export function ValuesPanel(props: { panel: ValuesPanelState }) {
             <thead>
               <tr>
                 <th />
-                <th data-tip="RSI 14 — above 70 overbought, below 30 oversold">RSI</th>
-                <th data-tip="Stochastic RSI %K, 14/14/3/3 — above 80 overbought, below 20 oversold">{tl('Stoch')}</th>
+                <th data-tip="RSI 14: above 70 overbought, below 30 oversold">RSI</th>
+                <th data-tip="Stochastic RSI %K, 14/14/3/3: above 80 overbought, below 20 oversold">{tl('Stoch')}</th>
                 <th data-tip="Close against EMA 200: above is an uptrend">EMA 200</th>
                 <th data-tip="EMA 12 over EMA 25 is bullish, under it bearish">12/25</th>
               </tr>

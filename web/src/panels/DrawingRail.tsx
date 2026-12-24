@@ -14,71 +14,71 @@ import { tl, tlf } from '../lib/i18n';
 import { readJson, readPref, writePref } from '../lib/prefs';
 
 export const TOOLS: { kind: string; icon: IconName; title: string }[] = [
-  { kind: '', icon: 'pointer', title: 'Select and pan (Esc) — click a drawing to select it, then Delete to remove it' },
-  { kind: 'path', icon: 'path', title: 'Path — click each turn, then Enter or double-click to finish' },
-  { kind: 'trendline', icon: 'trendline', title: 'Trendline — click the two ends; anchored to time and price' },
-  { kind: 'horizontal', icon: 'horizontal', title: 'Horizontal level — one click, drawn edge to edge' },
-  { kind: 'trendray', icon: 'trendray', title: 'Ray — click two points; the line runs on past the second' },
-  { kind: 'infoline', icon: 'infoline', title: 'Info line — click the two ends; shows the move, percent and bars' },
-  { kind: 'extended', icon: 'extended', title: 'Extended line — click two points; the line runs edge to edge' },
-  { kind: 'angle', icon: 'angle', title: 'Trend angle — click the two ends; shows its angle on screen' },
-  { kind: 'ray', icon: 'ray', title: 'Horizontal ray — one click; the level runs on from where you put it' },
-  { kind: 'vertical', icon: 'vertical', title: 'Vertical line — one click, drawn top to bottom' },
-  { kind: 'cross', icon: 'cross', title: 'Crossline — one click; a level and a time through the point' },
-  { kind: 'regression', icon: 'regression', title: 'Regression trend — click the first time, then the last; fits the closes between, with bands two deviations out' },
-  { kind: 'flat', icon: 'flat', title: 'Flat top/bottom — click the two ends of the trendline, then the level' },
-  { kind: 'disjoint', icon: 'disjoint', title: 'Disjoint channel — click the two ends of the first line, then where the second starts' },
-  { kind: 'pitchfork', icon: 'pitchfork', title: 'Pitchfork — click the pivot, then the two swings after it' },
-  { kind: 'schiff', icon: 'schiff', title: 'Schiff pitchfork — click the pivot, then the two swings; starts halfway up the first swing' },
-  { kind: 'mschiff', icon: 'mschiff', title: 'Modified Schiff pitchfork — click the pivot, then the two swings; starts halfway along the first swing' },
-  { kind: 'rect', icon: 'rect', title: 'Zone — click opposite corners' },
-  { kind: 'rotrect', icon: 'rotrect', title: 'Rotated rectangle — click both ends of one side, then how far it reaches' },
-  { kind: 'disk', icon: 'disk', title: 'Circle — click the centre, then a point on the edge' },
-  { kind: 'ellipse', icon: 'ellipse', title: 'Ellipse — click opposite corners of the box it fills' },
-  { kind: 'triangle', icon: 'triangle', title: 'Triangle — click its three corners' },
-  { kind: 'arc', icon: 'arc', title: 'Arc — click both ends, then a point it passes through' },
-  { kind: 'curve', icon: 'curve', title: 'Curve — click both ends, then where it bends towards' },
-  { kind: 'dcurve', icon: 'dcurve', title: 'Double curve — click both ends, then its two bends' },
-  { kind: 'channel', icon: 'channel', title: 'Parallel channel — click the two ends of one line, then where the parallel line runs' },
-  { kind: 'fib', icon: 'fib', title: 'Fib retracement — click the 100% end first, then the 0% end' },
-  { kind: 'fibext', icon: 'fibext', title: 'Trend-based fib extension — click where the move starts and ends, then where to lay it off from' },
-  { kind: 'fibchannel', icon: 'fibchannel', title: 'Fib channel — click the two ends of one line, then how wide; lines at the fib ratios across it' },
-  { kind: 'fibfan', icon: 'fibfan', title: 'Fib speed resistance fan — click the start, then the end of the move; lines at the fib cuts of its rise and run' },
-  { kind: 'fibcircles', icon: 'fibcircles', title: 'Fib circles — click the centre, then a point; rings at the fib ratios of the distance' },
-  { kind: 'gannbox', icon: 'gannbox', title: 'Gann box — click opposite corners; cut at the Gann ratios both ways' },
-  { kind: 'gannfan', icon: 'gannfan', title: 'Gann fan — click the start, then the end of the 1×1 line' },
-  { kind: 'fibtime', icon: 'fibtime', title: 'Fib time zone — click the start, then one span; lines 1, 2, 3, 5, 8… spans on' },
-  { kind: 'text', icon: 'text', title: 'Note — click where it goes, then type it' },
-  { kind: 'measure', icon: 'measure', title: 'Measure — click from and to; reports the move, percent and bars' },
-  { kind: 'forecast', icon: 'forecast', title: 'Forecast — click where it starts, then the target; shows the move, percent and bars' },
-  { kind: 'barspattern', icon: 'barspattern', title: 'Bars pattern — click the first bar, the last, then where to lay the copy' },
-  { kind: 'pricerange', icon: 'pricerange', title: 'Price range — click from and to; reports the move and percent' },
-  { kind: 'daterange', icon: 'daterange', title: 'Date range — click from and to; reports the bars between' },
-  { kind: 'long', icon: 'long', title: 'Long position — click the entry; drag its handles to set stop, target and width' },
-  { kind: 'short', icon: 'short', title: 'Short position — click the entry; drag its handles to set stop, target and width' },
-  { kind: 'brush', icon: 'brush', title: 'Brush — drag to draw freehand' },
-  { kind: 'highlighter', icon: 'highlighter', title: 'Highlighter — drag to mark over the candles, wide and see-through' },
-  { kind: 'arrow', icon: 'arrowline', title: 'Arrow — click where it starts, then where it points' },
-  { kind: 'marker', icon: 'marker', title: 'Arrow marker — click where it starts, then where it points; a thick arrow' },
-  { kind: 'markup', icon: 'markup', title: 'Arrow mark up — click under a bar' },
-  { kind: 'markdown', icon: 'markdown', title: 'Arrow mark down — click over a bar' },
-  { kind: 'callout', icon: 'callout', title: 'Callout — click what it is about, then where the note goes, then type it' },
-  { kind: 'pricenote', icon: 'pricenote', title: 'Price note — click the price, then where its tag goes' },
-  { kind: 'pricelabel', icon: 'pricelabel', title: 'Price label — one click; a tag reading the price there' },
-  { kind: 'pin', icon: 'pin', title: 'Pin — one click' },
-  { kind: 'avwap', icon: 'avwap', title: 'Anchored VWAP — click the bar it starts from' },
-  { kind: 'vprofile', icon: 'vprofile', title: 'Fixed range volume profile — click the first time, then the last; the volume at each price between' },
-  { kind: 'signpost', icon: 'signpost', title: 'Signpost — click where it stands, then type its note' },
-  { kind: 'comment', icon: 'comment', title: 'Comment — click where it points, then type it' },
-  { kind: 'flag', icon: 'flag', title: 'Flag — one click' },
+  { kind: '', icon: 'pointer', title: 'Select and pan (Esc): click a drawing to select it, then Delete to remove it' },
+  { kind: 'path', icon: 'path', title: 'Path: click each turn, then Enter or double-click to finish' },
+  { kind: 'trendline', icon: 'trendline', title: 'Trendline: click the two ends; anchored to time and price' },
+  { kind: 'horizontal', icon: 'horizontal', title: 'Horizontal level: one click, drawn edge to edge' },
+  { kind: 'trendray', icon: 'trendray', title: 'Ray: click two points; the line runs on past the second' },
+  { kind: 'infoline', icon: 'infoline', title: 'Info line: click the two ends; shows the move, percent and bars' },
+  { kind: 'extended', icon: 'extended', title: 'Extended line: click two points; the line runs edge to edge' },
+  { kind: 'angle', icon: 'angle', title: 'Trend angle: click the two ends; shows its angle on screen' },
+  { kind: 'ray', icon: 'ray', title: 'Horizontal ray: one click; the level runs on from where you put it' },
+  { kind: 'vertical', icon: 'vertical', title: 'Vertical line: one click, drawn top to bottom' },
+  { kind: 'cross', icon: 'cross', title: 'Crossline: one click; a level and a time through the point' },
+  { kind: 'regression', icon: 'regression', title: 'Regression trend: click the first time, then the last; fits the closes between, with bands two deviations out' },
+  { kind: 'flat', icon: 'flat', title: 'Flat top/bottom: click the two ends of the trendline, then the level' },
+  { kind: 'disjoint', icon: 'disjoint', title: 'Disjoint channel: click the two ends of the first line, then where the second starts' },
+  { kind: 'pitchfork', icon: 'pitchfork', title: 'Pitchfork: click the pivot, then the two swings after it' },
+  { kind: 'schiff', icon: 'schiff', title: 'Schiff pitchfork: click the pivot, then the two swings; starts halfway up the first swing' },
+  { kind: 'mschiff', icon: 'mschiff', title: 'Modified Schiff pitchfork: click the pivot, then the two swings; starts halfway along the first swing' },
+  { kind: 'rect', icon: 'rect', title: 'Zone: click opposite corners' },
+  { kind: 'rotrect', icon: 'rotrect', title: 'Rotated rectangle: click both ends of one side, then how far it reaches' },
+  { kind: 'disk', icon: 'disk', title: 'Circle: click the centre, then a point on the edge' },
+  { kind: 'ellipse', icon: 'ellipse', title: 'Ellipse: click opposite corners of the box it fills' },
+  { kind: 'triangle', icon: 'triangle', title: 'Triangle: click its three corners' },
+  { kind: 'arc', icon: 'arc', title: 'Arc: click both ends, then a point it passes through' },
+  { kind: 'curve', icon: 'curve', title: 'Curve: click both ends, then where it bends towards' },
+  { kind: 'dcurve', icon: 'dcurve', title: 'Double curve: click both ends, then its two bends' },
+  { kind: 'channel', icon: 'channel', title: 'Parallel channel: click the two ends of one line, then where the parallel line runs' },
+  { kind: 'fib', icon: 'fib', title: 'Fib retracement: click the 100% end first, then the 0% end' },
+  { kind: 'fibext', icon: 'fibext', title: 'Trend-based fib extension: click where the move starts and ends, then where to lay it off from' },
+  { kind: 'fibchannel', icon: 'fibchannel', title: 'Fib channel: click the two ends of one line, then how wide; lines at the fib ratios across it' },
+  { kind: 'fibfan', icon: 'fibfan', title: 'Fib speed resistance fan: click the start, then the end of the move; lines at the fib cuts of its rise and run' },
+  { kind: 'fibcircles', icon: 'fibcircles', title: 'Fib circles: click the centre, then a point; rings at the fib ratios of the distance' },
+  { kind: 'gannbox', icon: 'gannbox', title: 'Gann box: click opposite corners; cut at the Gann ratios both ways' },
+  { kind: 'gannfan', icon: 'gannfan', title: 'Gann fan: click the start, then the end of the 1×1 line' },
+  { kind: 'fibtime', icon: 'fibtime', title: 'Fib time zone: click the start, then one span; lines 1, 2, 3, 5, 8… spans on' },
+  { kind: 'text', icon: 'text', title: 'Note: click where it goes, then type it' },
+  { kind: 'measure', icon: 'measure', title: 'Measure: click from and to; reports the move, percent and bars' },
+  { kind: 'forecast', icon: 'forecast', title: 'Forecast: click where it starts, then the target; shows the move, percent and bars' },
+  { kind: 'barspattern', icon: 'barspattern', title: 'Bars pattern: click the first bar, the last, then where to lay the copy' },
+  { kind: 'pricerange', icon: 'pricerange', title: 'Price range: click from and to; reports the move and percent' },
+  { kind: 'daterange', icon: 'daterange', title: 'Date range: click from and to; reports the bars between' },
+  { kind: 'long', icon: 'long', title: 'Long position: click the entry; drag its handles to set stop, target and width' },
+  { kind: 'short', icon: 'short', title: 'Short position: click the entry; drag its handles to set stop, target and width' },
+  { kind: 'brush', icon: 'brush', title: 'Brush: drag to draw freehand' },
+  { kind: 'highlighter', icon: 'highlighter', title: 'Highlighter: drag to mark over the candles, wide and see-through' },
+  { kind: 'arrow', icon: 'arrowline', title: 'Arrow: click where it starts, then where it points' },
+  { kind: 'marker', icon: 'marker', title: 'Arrow marker: click where it starts, then where it points; a thick arrow' },
+  { kind: 'markup', icon: 'markup', title: 'Arrow mark up: click under a bar' },
+  { kind: 'markdown', icon: 'markdown', title: 'Arrow mark down: click over a bar' },
+  { kind: 'callout', icon: 'callout', title: 'Callout: click what it is about, then where the note goes, then type it' },
+  { kind: 'pricenote', icon: 'pricenote', title: 'Price note: click the price, then where its tag goes' },
+  { kind: 'pricelabel', icon: 'pricelabel', title: 'Price label: one click; a tag reading the price there' },
+  { kind: 'pin', icon: 'pin', title: 'Pin: one click' },
+  { kind: 'vprofile', icon: 'vprofile', title: 'Fixed range volume profile: click the first time, then the last; the volume at each price between' },
+  { kind: 'avwap', icon: 'avwap', title: 'Anchored VWAP: click the bar it starts from' },
+  { kind: 'signpost', icon: 'signpost', title: 'Signpost: click where it stands, then type its note' },
+  { kind: 'comment', icon: 'comment', title: 'Comment: click where it points, then type it' },
+  { kind: 'flag', icon: 'flag', title: 'Flag: one click' },
 ];
 
-/** The tool's name with its Alt shortcut: `Trendline (Alt+T) — click the two ends…`. */
+/** The tool's name with its Alt shortcut: `Trendline (Alt+T): click the two ends…`. */
 const toolTip = (t: { kind: string; title: string }): string => {
   const key = Object.entries(TOOL_KEYS).find(([, kind]) => kind === t.kind)?.[0];
   if (!key) return t.title;
-  const [name, ...rest] = t.title.split(' — ');
-  return [`${name} (Alt+${key.slice(3)})`, ...rest].join(' — ');
+  const [name, ...rest] = t.title.split(': ');
+  return [`${name} (Alt+${key.slice(3)})`, ...rest].join(': ');
 };
 
 /** The tools in groups, for the rail's buttons and a phone's sheet (DrawingSheet). */
@@ -90,7 +90,7 @@ export const GROUPS: { name: string; kinds: string[] }[] = [
   { name: 'Arrows', kinds: ['arrow', 'marker', 'markup', 'markdown'] },
   { name: 'Shapes', kinds: ['rect', 'rotrect', 'path', 'disk', 'ellipse', 'triangle', 'arc', 'curve', 'dcurve'] },
   { name: 'Text and notes', kinds: ['text', 'callout', 'comment', 'pricenote', 'pricelabel', 'signpost', 'pin', 'flag'] },
-  { name: 'Volume', kinds: ['avwap', 'vprofile'] },
+  { name: 'Volume', kinds: ['vprofile', 'avwap'] },
   { name: 'Forecasting and measure', kinds: ['long', 'short', 'forecast', 'barspattern', 'measure', 'pricerange', 'daterange'] },
 ];
 
@@ -135,7 +135,7 @@ export const toolKey = (kind: string): string | undefined => {
 };
 
 /** The tool's own name, the words before its description. */
-export const toolName = (kind: string): string => TOOLS.find((t) => t.kind === kind)?.title.split(' — ')[0] ?? kind;
+export const toolName = (kind: string): string => TOOLS.find((t) => t.kind === kind)?.title.split(': ')[0] ?? kind;
 
 /** A phone's starred tools (DrawingSheet), and whether they sit in the chart's bottom bar for one tap. */
 const savedFavs = readJson('drawFavs');
@@ -152,9 +152,9 @@ export const showFavsOnChart = (on: boolean) => {
 };
 
 export const MAGNET_TIP: Record<MagnetMode, string> = {
-  off: 'Magnet off (Alt+G) — click for a weak magnet, or hold Ctrl while drawing for one',
-  weak: 'Weak magnet (Alt+G) — anchors near a bar take its open, high, low or close; elsewhere a whole tick. Click for strong',
-  strong: 'Strong magnet (Alt+G) — anchors always take the nearest open, high, low or close. Click to turn it off',
+  off: 'Magnet off (Alt+G): click for a weak magnet, or hold Ctrl while drawing for one',
+  weak: 'Weak magnet (Alt+G): anchors near a bar take its open, high, low or close; elsewhere a whole tick. Click for strong',
+  strong: 'Strong magnet (Alt+G): anchors always take the nearest open, high, low or close. Click to turn it off',
 };
 
 /** `target`: the chart the undo, delete and clear act on — its own, or the one in use. */
@@ -174,7 +174,7 @@ export function DrawingRail(props: { target: () => ChartController | undefined }
       <button
         classList={{ on: !!layersOpen() && layersOpen() === props.target()?.id }}
         aria-label="Object tree"
-        data-tip="Object tree — every drawing on this market: hide, clone, delete, group"
+        data-tip="Object tree: every drawing on this market (hide, clone, delete, group)"
         onClick={() => setLayersOpen(layersOpen() === props.target()?.id ? null : (props.target()?.id ?? null))}
       >
         <IconTile name="layers" tone="blue" size={16} />
@@ -183,7 +183,7 @@ export function DrawingRail(props: { target: () => ChartController | undefined }
         class="favs"
         classList={{ on: favsOnChart() }}
         aria-pressed={favsOnChart()}
-        data-tip={favsOnChart() ? 'Hide the favourites bar' : 'Show the favourites bar — star tools in the lists to put them in it'}
+        data-tip={favsOnChart() ? 'Hide the favourites bar' : 'Show the favourites bar: star tools in the lists to put them in it'}
         onClick={() => showFavsOnChart(!favsOnChart())}
       >
         <IconTile name="star" tone="amber" size={16} fill={favsOnChart()} />
@@ -238,7 +238,7 @@ function RailGroup(props: { rail: object; group: { name: string; kinds: string[]
       <button
         classList={{ on: props.group.kinds.includes(armedTool()) }}
         disabled={props.offline() !== null}
-        data-tip={props.offline() ? tlf('{0} — unavailable: drawings are saved on the Muara server ({1})', toolName(kind()), props.offline()) : toolTip(tool())}
+        data-tip={props.offline() ? tlf('{0} unavailable: drawings are saved on the Muara server ({1})', toolName(kind()), props.offline()) : toolTip(tool())}
         onClick={() => setArmedTool(armedTool() === kind() ? '' : kind())}
       >
         <IconTile name={tool().icon} tone={toneOfDrawKind(kind())} size={16} />
@@ -381,7 +381,7 @@ export function FavBar() {
           </button>
         )}
       </For>
-      <button class="fx" aria-label={tl('Hide the favourites bar')} data-tip="Hide the favourites bar — the rail's lists show it again" onClick={() => showFavsOnChart(false)}>
+      <button class="fx" aria-label={tl('Hide the favourites bar')} data-tip="Hide the favourites bar (the rail's lists show it again)" onClick={() => showFavsOnChart(false)}>
         <Icon name="close" size={11} />
       </button>
     </div>

@@ -830,10 +830,10 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
         <button class="tb" data-tip="Sizes in dollars or in coins" onClick={() => patch({ unit: props.panel.unit === 'usd' ? 'coins' : 'usd' })}>
           {props.panel.unit === 'usd' ? tl('USD') : tl('Coins')}
         </button>
-        <button class="tb dom-opt" classList={{ on: auto() }} data-tip="Keep the last price in the middle — or double-click the rows" onClick={center}>
+        <button class="tb dom-opt" classList={{ on: auto() }} data-tip="Keep the last price in the middle, or double-click the rows" onClick={center}>
           {tl('Center')}
         </button>
-        <button class="tb dom-opt" classList={{ on: clearOpen() }} data-tip="Clear the volume profile, Bought and Sold, or Pull/Stack — right-click a row to clear above or below it" onClick={() => setClearOpen((v) => !v)}>
+        <button class="tb dom-opt" classList={{ on: clearOpen() }} data-tip="Clear the volume profile, Bought and Sold, or Pull/Stack. Right-click a row to clear above or below it" onClick={() => setClearOpen((v) => !v)}>
           {tl('Clear')}
         </button>
         {/* Kept however narrow: the intervals are only here. */}

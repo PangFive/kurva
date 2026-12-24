@@ -5,7 +5,6 @@
 import { Brand } from '../components/Brand';
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { lazy } from '../lib/lazy';
-import type { Command } from '../components/CommandPalette';
 import { NoteInput } from '../components/NoteInput';
 import { lastPrice, onEngineFailure, send } from '../engine/client';
 import { api } from '../lib/api';
@@ -14,17 +13,17 @@ import { useDismiss } from '../lib/dismiss';
 import { Icon, IconTile } from '../lib/icons';
 import { tabTitle } from '../lib/tab-title';
 import { CHART_THEME, FONT_BOLD, FONT_PX, SCHEME, TEXT_SCALE, UI_THEME } from '../lib/theme';
-import { stepTimeframe, TIMEFRAMES } from '../lib/timeframes';
+import { stepTimeframe } from '../lib/timeframes';
 import { loadMarks } from '../lib/exchanges';
 import { showAlertsPanel, startAlerts, unread } from '../lib/alerts';
 import { Toasts } from '../components/Toasts';
 import { ConfirmDialog } from '../components/ConfirmDialog';
-import { confirmDialog, dialogOpen } from '../lib/dialog';
+import { dialogOpen } from '../lib/dialog';
 import { toast } from '../lib/toasts';
 import { session, takeNotice } from '../lib/owner';
 import { readPref, writePref } from '../lib/prefs';
 import { insertMarket, isSection, visible } from '../lib/watchlist';
-import { editing, loadFormulas, setEditing } from '../lib/formulas';
+import { editing, loadFormulas } from '../lib/formulas';
 import { watchAnnouncements } from '../lib/announcement';
 import { AnnouncementBar } from '../components/AnnouncementBar';
 import { online, tellPresence } from '../lib/presence';
@@ -33,7 +32,7 @@ import { WidgetPage } from '../workspace/WidgetPage';
 import { ChartPanel } from '../panels/ChartPanel';
 
 import { WorkspaceTabs } from '../components/Workspaces';
-import { addPanel, linkLabelOf, newPanel, PANEL_TITLE, PANEL_TYPES, removePanel, tabsOf, TPO_SPLITS, type ChartPanelState, type DropZone, type LayoutNode, type Panel, type PanelType, type WatchlistPanelState } from '../workspace/model';
+import { addPanel, newPanel, tabsOf, type ChartPanelState, type DropZone, type LayoutNode, type Panel, type PanelType, type WatchlistPanelState } from '../workspace/model';
 import {
   detached,
   doc,
@@ -41,10 +40,8 @@ import {
   focusPanel,
   marketOf,
   patchPanel,
-  resetWorkspace,
   saveNow,
   saveState,
-  setPanelLink,
   setPanelMarket,
   setLinkMarket,
   setPanelTimeframe,
@@ -61,7 +58,6 @@ import '../components/bar-tiles.css';
 // Dialogs opened now and then load when first opened: nobody needs them to see a chart.
 const SymbolSearch = lazy(() => import('../components/SymbolSearch').then((m) => ({ default: m.SymbolSearch })));
 const Help = lazy(() => import('../components/Help').then((m) => ({ default: m.Help })));
-const CommandPalette = lazy(() => import('../components/CommandPalette').then((m) => ({ default: m.CommandPalette })));
 const IndicatorPicker = lazy(() => import('../components/IndicatorPicker').then((m) => ({ default: m.IndicatorPicker })));
 const FormulaEditor = lazy(() => import('../components/FormulaEditor').then((m) => ({ default: m.FormulaEditor })));
 const Messenger = lazy(() => import('../components/Messenger').then((m) => ({ default: m.Messenger })));
@@ -93,57 +89,6 @@ function pickMarket(panelId: string | null, market: string, at?: number): void {
   }
 }
 
-function commands(): Command[] {
-  const focus = focusedPanel() ?? targetChart();
-  const list: Command[] = [];
-  if (focus && focus.type !== 'watchlist') {
-    list.push({ group: 'Panel', label: 'Change symbol…', hint: 'a–z', run: () => setOverlay({ kind: 'symbol', panelId: focus.id, initial: '' }) });
-    for (const tf of TIMEFRAMES) list.push({ group: 'Timeframe', label: tf.name, hint: tf.label, run: () => setPanelTimeframe(focus.id, tf.value) });
-  }
-  if (focus?.type === 'chart') {
-    const chart = focus;
-    list.push(
-      { group: 'Chart', label: 'Add indicator…', run: () => setOverlay({ kind: 'indicators', panelId: chart.id }) },
-      { group: 'Chart', label: chart.log ? 'Linear price scale' : 'Logarithmic price scale', run: () => patchPanel(chart.id, { log: !chart.log }) },
-      { group: 'Chart', label: 'Reset chart view', run: () => chartControllers.get(chart.id)?.resetView() },
-      { group: 'Chart', label: 'Show all loaded history', run: () => chartControllers.get(chart.id)?.showRange(null) },
-      { group: 'Chart style', label: 'Candles', run: () => patchPanel(chart.id, { tpo: '' }) },
-      { group: 'Chart style', label: 'TPO settings…', run: () => setOverlay({ kind: 'tpoSettings', panelId: chart.id }) },
-      ...TPO_SPLITS.map((split) => ({ group: 'Chart style', label: `TPO — ${tl(split.label)}`, run: () => patchPanel(chart.id, { tpo: split.value }) })),
-    );
-  }
-  const zones: [DropZone, string][] = [
-    ['center', 'as a tab'],
-    ['right', 'split right'],
-    ['bottom', 'split down'],
-  ];
-  for (const type of PANEL_TYPES) for (const [zone, where] of zones) list.push({ group: 'New panel', label: `${tl(PANEL_TITLE[type])} — ${tl(where)}`, run: () => addNear(type, zone) });
-  if (focus) {
-    list.push({ group: 'Link', label: 'Unlink this panel', run: () => setPanelLink(focus.id, null) });
-    for (const id of Object.keys(doc.links)) list.push({ group: 'Link', label: `Link this panel to ${linkLabelOf(doc.links, id)}`, run: () => setPanelLink(focus.id, id) });
-    list.push({ group: 'Panel', label: `Close ${panelTitle(focus)}`, run: () => update((d) => removePanel(d, focus.id)) });
-  }
-  list.push(
-    { group: 'App', label: 'Settings and colours…', run: () => setOverlay({ kind: 'settings' }) },
-    { group: 'App', label: 'Admin \u2014 recorder, pairs and retention', hint: '#admin', run: openAdmin },
-    { group: 'App', label: 'Frost Script — write an indicator of your own', run: () => setEditing({ panelId: targetChart()?.id }) },
-    { group: 'App', label: 'Keyboard shortcuts', hint: '?', run: () => setOverlay({ kind: 'help' }) },
-    {
-      group: 'App',
-      label: 'Reset workspace to default',
-      run: () => {
-        void confirmDialog({
-          title: tl('Reset workspace'),
-          message: tl('Replace this workspace with the default layout?'),
-          confirmLabel: tl('Reset'),
-          danger: true,
-        }).then((ok) => ok && resetWorkspace());
-      },
-    },
-  );
-  return list;
-}
-
 /**
  * Up and Down walk a watchlist, switching the chart to the next market in it:
  * the focused watchlist, else the one linked with this panel, else any.
@@ -173,11 +118,6 @@ function onKeyDown(e: KeyboardEvent): void {
   // The training view's chart takes the drawing keys; the workspace's wait behind it.
   const training = trainingOpen();
   const inUse = (chart: ChartPanelState | null) => chartControllers.get(training ? TRAINING_CHART : (chart?.id ?? ''));
-  if (!training && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-    e.preventDefault();
-    setOverlay(overlay()?.kind === 'palette' ? null : { kind: 'palette' });
-    return;
-  }
   // Alt + a letter: a drawing tool on the chart in use, or the magnet.
   if (e.altKey && !e.ctrlKey && !e.metaKey && !overlay() && !isTypingTarget(e.target)) {
     // The physical key; some input sources report only the letter.
@@ -237,11 +177,6 @@ function onKeyDown(e: KeyboardEvent): void {
   if (e.key === '?') {
     e.preventDefault();
     setOverlay({ kind: 'help' });
-    return;
-  }
-  if (e.key === '/') {
-    e.preventDefault();
-    setOverlay({ kind: 'palette' });
     return;
   }
   const panel = training ? detached[TRAINING_CHART] : (focusedPanel() ?? targetChart());
@@ -340,7 +275,7 @@ function Clock() {
   const timer = setInterval(() => setNow(Date.now()), 1000);
   onCleanup(() => clearInterval(timer));
   return (
-    <span class="item num" data-tip={tlf('Times are shown in {0} — change it in Settings', timeZone() === LOCAL_ZONE ? tlf('your local time ({0})', deviceZone()) : timeZone())}>
+    <span class="item num" data-tip={tlf('Times are shown in {0}. Change it in Settings', timeZone() === LOCAL_ZONE ? tlf('your local time ({0})', deviceZone()) : timeZone())}>
       <span class="dim">{zoneLabel()}</span>
       <span>{formatClock(now())}</span>
     </span>
@@ -398,7 +333,7 @@ if (typeof window !== 'undefined') {
 /** Muara messenger, open or not: its panel is loaded the first time it is opened. */
 const [messengerOpen, setMessengerOpen] = createSignal(false);
 
-function RightRail() {
+function RightRail(props: { onLayouts(): void }) {
   const focusOrOpen = (type: PanelType) => {
     const existing = Object.values(doc.panels).find((p) => p.type === type);
     if (existing) {
@@ -441,7 +376,7 @@ function RightRail() {
         <IconTile name="gamma" size={14} />
       </button>
       <span class="spacer" />
-      <button class="mx-rr-btn" data-tip="Layouts & split grids" onClick={() => setOverlay({ kind: 'palette' })}>
+      <button class="mx-rr-btn" data-tip="Layouts & split grids" onPointerDown={(e) => e.stopPropagation()} onClick={props.onLayouts}>
         <IconTile name="layout" size={14} />
       </button>
       <button class="mx-rr-btn" data-tip="Chart & UI settings" onClick={() => setOverlay({ kind: 'settings' })}>
@@ -465,7 +400,6 @@ function StatusBar() {
         each={[
           ['a–z', 'symbol'],
           ['← →', 'timeframe'],
-          ['/', 'commands'],
           ['?', 'help'],
         ]}
       >
@@ -486,7 +420,7 @@ function StatusBar() {
       <button
         class="msgr-btn"
         classList={{ on: messengerOpen() }}
-        data-tip="Muara messenger — talk with everyone here"
+        data-tip="Muara messenger: talk with everyone here"
         aria-label={tlf('Muara messenger, {0} online', online())}
         aria-expanded={messengerOpen()}
         onClick={() => setMessengerOpen((v) => !v)}
@@ -496,8 +430,8 @@ function StatusBar() {
         <span class="num">{online() || '·'}</span>
         <span class="lbl">{tl('online')}</span>
       </button>
-      <a class="dc" href="https://discord.gg/zCaWsFpXq4" target="_blank" rel="noopener" data-tip="Muara on Discord — come and talk" aria-label={tl('Muara on Discord')} />
-      <a class="gh" href="https://github.com/muara-terminal/muara" target="_blank" rel="noopener" data-tip="Muara on GitHub — open source, AGPL-3.0" aria-label={tl('Muara on GitHub')} />
+      <a class="dc" href="https://discord.gg/zCaWsFpXq4" target="_blank" rel="noopener" data-tip="Muara on Discord: come and talk" aria-label={tl('Muara on Discord')} />
+      <a class="gh" href="https://github.com/muara-terminal/muara" target="_blank" rel="noopener" data-tip="Muara on GitHub (open source, AGPL-3.0)" aria-label={tl('Muara on GitHub')} />
       <Show when={messengerOpen()}>
         <Messenger onClose={() => setMessengerOpen(false)} />
       </Show>
@@ -541,8 +475,6 @@ function Overlays() {
             const panel = doc.panels[o.panelId];
             return panel?.type === 'chart' ? <FootprintSettings panel={panel} onClose={closeOverlay} /> : null;
           }
-          case 'palette':
-            return <CommandPalette commands={commands()} onClose={closeOverlay} />;
           case 'settings':
             return <Settings onClose={closeOverlay} />;
           case 'help':
@@ -647,7 +579,7 @@ export function App() {
           <button
             class="item icon mx-top-pill"
             classList={{ on: topMenu() === 'layouts' }}
-            data-tip={tlf('Layouts: recommended, your own, and as a file — {0} in use', doc.name)}
+            data-tip={tlf('Layouts: recommended, your own, and as a file ({0} in use)', doc.name)}
             aria-label={tl('Layouts')}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => toggle('layouts')}
@@ -661,9 +593,6 @@ export function App() {
         </span>
         <WorkspaceTabs />
         <span class="spacer" />
-        <button class="item" data-tip="Commands (/ or Ctrl K)" onClick={() => setOverlay({ kind: 'palette' })}>
-          <IconTile name="command" size={12} compact /> <span>{tl('Commands')}</span> <kbd>/</kbd>
-        </button>
         <button class="item" classList={{ on: journalOpen() }} data-tip="Trading journal: every long and short position you draw" onClick={() => (setTrainingOpen(false), setJournalOpen(!journalOpen()))}>
           <IconTile name="journal" size={12} compact /> <span>{tl('Journal')}</span>
         </button>
@@ -703,7 +632,7 @@ export function App() {
         <div class="ws-stage">
           <Layout />
           <Show when={!mobile()}>
-            <RightRail />
+            <RightRail onLayouts={() => toggle('grid')} />
           </Show>
         </div>
         {/* Under the journal or training, which cover it the moment their code has arrived. */}

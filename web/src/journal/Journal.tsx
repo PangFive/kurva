@@ -233,7 +233,7 @@ export function Journal() {
               <div class="jr-empty">
                 <p>{tl('No trades yet.')}</p>
                 <p class="muted">
-                  {tl('Draw a Long or Short position on a chart (Alt+L, Alt+S): it lands here, and price decides how it went — open at the entry, then the target or the stop. Or add one by hand.')}
+                  {tl('Draw a Long or Short position on a chart (Alt+L, Alt+S): it lands here, and price decides how it went (open at the entry, then the target or the stop). Or add one by hand.')}
                 </p>
               </div>
             </Show>
@@ -285,7 +285,7 @@ function SignInFirst(props: { onSignedIn(): void }) {
     <div class="jr-gate">
       <h2>{tl('Sign in with Telegram to keep a journal')}</h2>
       <p class="muted">
-        {tl('Once you are signed in, every Long or Short position you draw on a chart lands here, and price decides how it went — open at the entry, then the target or the stop. The journal is kept with your account, so it follows you to any device you sign in on.')}
+        {tl('Once you are signed in, every Long or Short position you draw on a chart lands here, and price decides how it went (open at the entry, then the target or the stop). The journal is kept with your account, so it follows you to any device you sign in on.')}
       </p>
       <AccountCard onSignedIn={props.onSignedIn} />
     </div>
@@ -1424,7 +1424,7 @@ function AddTrade(props: { onClose: () => void; onAdd: (t: Trade) => void }) {
   const submit = async (e: Event) => {
     e.preventDefault();
     if (!isMarket(market())) {
-      setError('Market is venue:SYMBOL, as a chart names it — binance-perp:BTCUSDT');
+      setError('Market is venue:SYMBOL, as a chart names it (e.g. binance-perp:BTCUSDT)');
       return;
     }
     setBusy(true);

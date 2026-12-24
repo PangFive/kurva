@@ -370,7 +370,7 @@ function Dashboard(props: { onLocked(): void }) {
             </span>
           </div>
           <p class="note dim" style={{ margin: 0 }}>
-            {tl('Records 5-minute options chain snapshots (Deribit, Bybit, OKX) and live Dealer Flow trades into data/options-history/ — completely separate from Order book files.')}
+            {tl('Records 5-minute options chain snapshots (Deribit, Bybit, OKX) and live Dealer Flow trades into data/options-history/, separate from Order book files.')}
           </p>
           <div class="set-row">
             <span class="label">{tl('Active')}</span>
