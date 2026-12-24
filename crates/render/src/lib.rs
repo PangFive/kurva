@@ -12,6 +12,7 @@ mod book_figures;
 pub mod book_sides;
 pub mod book_tape;
 pub mod chart;
+mod chart_styles;
 pub mod color;
 pub mod drawings;
 pub mod footprint;

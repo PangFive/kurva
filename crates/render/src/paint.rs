@@ -247,6 +247,19 @@ impl Frame {
         self.vertex(c.0, c.1, color);
     }
 
+    /// A quad with per-edge vertical gradient: `(a, b)` carry `color_ab`, `(c, d)` carry `color_cd`.
+    pub fn grad_quad(&mut self, a: (f32, f32), b: (f32, f32), c: (f32, f32), d: (f32, f32), color_ab: Color, color_cd: Color) {
+        if color_ab.a == 0 && color_cd.a == 0 {
+            return;
+        }
+        self.vertex(a.0, a.1, color_ab);
+        self.vertex(b.0, b.1, color_ab);
+        self.vertex(d.0, d.1, color_cd);
+        self.vertex(b.0, b.1, color_ab);
+        self.vertex(c.0, c.1, color_cd);
+        self.vertex(d.0, d.1, color_cd);
+    }
+
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: Color) {
         if w <= 0.0 || h <= 0.0 {
             return;

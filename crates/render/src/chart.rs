@@ -3214,6 +3214,21 @@ impl Chart {
         self.live.filter(|_| i == self.candles.len()).map(|l| Bar { time: l.open_time, open: l.open, high: l.high, low: l.low, close: l.close, volume: l.volume, live: true })
     }
 
+    fn price_style(&self) -> crate::chart_styles::PriceStyle {
+        crate::chart_styles::PriceStyle::from_code(self.styles.number("price", "style", 0.0).round() as i32)
+    }
+
+    fn all_price_bars(&self) -> Vec<crate::chart_styles::PriceBar> {
+        let mut out = Vec::with_capacity(self.total_bars());
+        for c in &self.candles {
+            out.push(crate::chart_styles::PriceBar { time: c.open_time, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume, live: false });
+        }
+        if let Some(l) = self.live {
+            out.push(crate::chart_styles::PriceBar { time: l.open_time, open: l.open, high: l.high, low: l.low, close: l.close, volume: l.volume, live: true });
+        }
+        out
+    }
+
     fn plot_width(&self) -> f32 {
         self.panes.first().map_or((self.width - self.axis_width).max(10.0), |p| p.plot.w)
     }
@@ -3422,10 +3437,22 @@ impl Chart {
             }
         };
         if group == Group::Price {
-            for i in i0..=i1 {
-                if let Some(b) = self.bar(i) {
-                    take(b.high);
-                    take(b.low);
+            let style = self.price_style();
+            let custom_ext = if self.tpo().is_none() && !self.footprint_drawn() && style.is_price_based() {
+                let all_bars = self.all_price_bars();
+                crate::chart_styles::transformed_extent(style, &all_bars, i0, i1)
+            } else {
+                None
+            };
+            if let Some((clo, chi)) = custom_ext {
+                take(clo);
+                take(chi);
+            } else {
+                for i in i0..=i1 {
+                    if let Some(b) = self.bar(i) {
+                        take(b.high);
+                        take(b.low);
+                    }
                 }
             }
             // As TPO profiles and footprint columns do not draw the averages, the range
@@ -3995,7 +4022,9 @@ impl Chart {
         self.paint_watermark(f, price.plot);
         // A line through the closes in place of the candles, where the chart asks for one.
         let line = self.styles.of("price", "line");
-        let as_line = !tpo && !foot && line.width.is_some() && !line.off;
+        let price_style = self.price_style();
+        let custom_style = !tpo && !foot && price_style.is_custom();
+        let as_line = !tpo && !foot && !custom_style && line.width.is_some() && !line.off;
         let mut closes = Vec::new();
         // The candles' parts as the chart's settings have them: a body, borders and wicks each with
         // their up and down colours, any of them off; up against the bar before, where asked.
@@ -4003,8 +4032,27 @@ impl Chart {
         let (body_style, wick_up, wick_down, border_up, border_down) = (part("body"), part("wickUp"), part("wickDown"), part("borderUp"), part("borderDown"));
         let by_previous = self.styles.number("price", "prev", 0.0) == 1.0;
         let bordered = border_up.width.is_some() && !border_up.off;
+        if custom_style {
+            let accent = part("accent");
+            let all_bars = self.all_price_bars();
+            let ctx = crate::chart_styles::StyleContext {
+                plot: price.plot,
+                time: &self.time,
+                scale: &price.scale,
+                theme: t,
+                line_color: accent.color.or(line.color).unwrap_or(Color::hex(0x2962ff)),
+                line_width: accent.width.or(line.width).unwrap_or(2.0),
+                body,
+                body_dev,
+                wick,
+                by_previous,
+                i0,
+                i1,
+            };
+            crate::chart_styles::paint_style(f, price_style, &all_bars, &ctx);
+        }
         // A bar past each edge too, so the line runs off the plot rather than stopping short of it.
-        for i in (i0.saturating_sub(usize::from(as_line))..=i1 + usize::from(as_line)).filter(|_| !tpo && !foot) {
+        for i in (i0.saturating_sub(usize::from(as_line))..=i1 + usize::from(as_line)).filter(|_| !tpo && !foot && !custom_style) {
             let Some(b) = self.bar(i) else { continue };
             let s = &price.scale;
             let x = f.snap(self.time.x(i as f64) as f32);

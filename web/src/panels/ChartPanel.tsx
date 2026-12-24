@@ -48,9 +48,9 @@ import { isRatio, parseMarket, symbolOf, venueLabel } from '../lib/markets';
 import { alertState, createAlert, deleteAlert, digitsFor, editAlert, styleAlert, titleOf } from '../lib/alerts';
 import { toast } from '../lib/toasts';
 import { TIMEFRAMES, tfLabel, tfMs, tfName } from '../lib/timeframes';
-import { tabsOf, TPO_SPLITS, tpoFits, type ChartPanelState } from '../workspace/model';
+import { CHART_BAR_STYLES, tabsOf, TPO_SPLITS, tpoFits, type ChartBarStyle, type ChartPanelState } from '../workspace/model';
 import { canSplit, mergeLeft, mergeRight, splitProfile, toggleExpanded } from '../lib/tpo-edits';
-import { behindMaximized, doc, focusedPanelId, focusPanel, marketOf, maximized, patchPanel, setPanelMarket, setPanelTimeframe, setThemeValue, timeframeOf, toggleFavoriteTimeframe, toggleMaximized } from '../workspace/store';
+import { behindMaximized, doc, focusedPanelId, focusPanel, marketOf, maximized, patchPanel, setPanelMarket, setPanelTimeframe, timeframeOf, toggleFavoriteTimeframe, toggleMaximized } from '../workspace/store';
 import { PanelHeadEnd, PanelHeadStart } from '../workspace/panel-chrome';
 import { activePanelIds } from '../workspace/panel-cache';
 import { isPanelInOpenWorkspaces, onPanelClosed } from '../workspace/workspaces';
@@ -514,9 +514,40 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     onCleanup(k.want(market()));
   });
   const footprintOn = () => !props.training && props.panel.footprint === true && footprintable() && !tpoShown() && ((props.panel.footprintHideOn ?? 0) & intervalBit(timeframe())) === 0;
-  const lineOn = () => props.panel.line === true && !tpoShown() && !footprintOn();
+  const PRICE_STYLE_CODES: Record<ChartBarStyle, number> = {
+    candles: 0,
+    ohlc: 1,
+    line: 2,
+    hollow: 3,
+    volumeCandle: 4,
+    lineMarkers: 5,
+    stepLine: 6,
+    area: 7,
+    hlcArea: 8,
+    baseline: 9,
+    columns: 10,
+    highLow: 11,
+    sessionVolume: 12,
+    heikinAshi: 13,
+    renko: 14,
+    lineBreak: 15,
+    kagi: 16,
+    pointFigure: 17,
+    rangeBars: 18,
+  };
+  const barStyle = (): ChartBarStyle => {
+    const raw = props.panel.chartType;
+    if (raw && (CHART_BAR_STYLES as readonly string[]).includes(raw)) return raw;
+    return props.panel.line === true ? 'line' : 'candles';
+  };
+  const lineOn = () => barStyle() === 'line' && !tpoShown() && !footprintOn();
+  const customStyleCode = () => {
+    if (tpoShown() || footprintOn()) return 0;
+    const code = PRICE_STYLE_CODES[barStyle()] ?? 0;
+    return code === 0 || code === 2 ? 0 : code;
+  };
   /** What the chart draws its bars as. TPO is one type: its period is picked in its quick settings. */
-  const chartType = () => (tpoShown() ? 'tpo' : footprintOn() ? 'footprint' : lineOn() ? 'line' : 'candles');
+  const chartType = () => (tpoShown() ? 'tpo' : footprintOn() ? 'footprint' : barStyle());
   const fittingSplits = () => TPO_SPLITS.filter((s) => tpoFits(s.value, timeframe()));
   const chartTypes = (): { value: string; label: string; icon: IconName }[] => [
     { value: 'ohlc', label: 'Bars (OHLC)', icon: 'candles' },
@@ -545,15 +576,9 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   const setChartType = (type: string) => {
     const fits = fittingSplits();
     const tpo = type === 'tpo' ? (fits.find((s) => s.value === readPref('tpoSplit')) ?? fits.find((s) => s.value === '1d') ?? fits[0])?.value ?? '' : '';
-    const isLine = type === 'line' || type === 'lineMarkers' || type === 'stepLine' || type === 'area' || type === 'hlcArea' || type === 'baseline' || type === 'kagi';
-    if (type === 'hollow') {
-      setThemeValue('candleBody', '0');
-      setThemeValue('candleBorder', '1');
-    } else if (type === 'candles') {
-      setThemeValue('candleBody', null);
-      setThemeValue('candleBorder', null);
-    }
-    patchPanel(id, { tpo, footprint: type === 'footprint', line: isLine });
+    const isFootprint = type === 'footprint';
+    const nextStyle: ChartBarStyle = (CHART_BAR_STYLES as readonly string[]).includes(type) ? (type as ChartBarStyle) : barStyle();
+    patchPanel(id, { tpo, footprint: isFootprint, line: nextStyle === 'line', chartType: nextStyle });
     setTypeMenu(null);
   };
   const setTpoSplit = (value: string) => {
@@ -1655,8 +1680,23 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   // The long EMA is no longer a layer: an EMA study of 200 draws it where it is wanted, so the engine's own stays off.
   // Hidden: what the reader switched off, and what is switched off on this interval.
   createEffect(() => send({ t: 'hidden', id: sid, value: [props.panel.hidden, 'ema200', ...offOn(props.panel, timeframe())].filter(Boolean).join(',') }));
-  // The line chart rides with the styles: the engine draws the closes as a line where `price/line` has a width, in the theme's colour.
-  createEffect(() => send({ t: 'studyStyles', id: sid, value: [serializeStyles(props.panel.studyStyles), lineOn() ? `price/line=${doc.theme.line ?? '#2962ff'},2` : '', candleStyles(doc.theme)].filter(Boolean).join(';') }));
+  // The line chart and custom bar styles ride with the styles: `price/line` draws the existing line chart, while `price/style` activates the 17 extended chart types.
+  createEffect(() => {
+    const code = customStyleCode();
+    const accent = doc.theme.line ?? '#2962ff';
+    send({
+      t: 'studyStyles',
+      id: sid,
+      value: [
+        serializeStyles(props.panel.studyStyles),
+        lineOn() ? `price/line=${accent},2` : '',
+        code > 0 ? `price/style=${code};price/accent=${accent},2` : '',
+        candleStyles(doc.theme),
+      ]
+        .filter(Boolean)
+        .join(';'),
+    });
+  });
   createEffect(() => send({ t: 'log', id: sid, value: props.panel.log }));
   createEffect(() => send({ t: 'tpo', id: sid, value: split() ?? '' }));
   createEffect(() => send({ t: 'tpoSettings', id: sid, value: serializeTpo(props.panel.tpoSettings) }));

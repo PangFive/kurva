@@ -127,6 +127,29 @@ interface PanelBase {
   timeframe: string;
 }
 
+export const CHART_BAR_STYLES = [
+  'candles',
+  'ohlc',
+  'hollow',
+  'volumeCandle',
+  'line',
+  'lineMarkers',
+  'stepLine',
+  'area',
+  'hlcArea',
+  'baseline',
+  'columns',
+  'highLow',
+  'sessionVolume',
+  'heikinAshi',
+  'renko',
+  'lineBreak',
+  'kagi',
+  'pointFigure',
+  'rangeBars',
+] as const;
+export type ChartBarStyle = (typeof CHART_BAR_STYLES)[number];
+
 export interface ChartPanelState extends PanelBase {
   type: 'chart';
   /** `rsi:14,ema:50` — the spelling the engine parses. */
@@ -183,8 +206,10 @@ export interface ChartPanelState extends PanelBase {
   legendShut: boolean;
   /** Stoch RSI in a pane of its own rather than in RSI's. */
   pctApart?: boolean;
-  /** A line through the closes in place of the candles. */
+  /** A line through the closes in place of the candles (legacy flag; superseded by `chartType`). */
   line?: boolean;
+  /** Bar-level chart style (candles, ohlc, hollow, area, renko, kagi, etc.). */
+  chartType?: ChartBarStyle;
   /** The strategy tester under the chart, where it has been opened: kept as stored, and read
    *  with every value checked by lib/backtest-state readBacktest before anything uses it. */
   backtest?: unknown;
@@ -535,6 +560,11 @@ function readPanel(id: string, raw: unknown, validLinks: Record<LinkColor, LinkS
     p.legendShut = raw.legendShut === true;
     p.pctApart = raw.pctApart === true;
     p.line = raw.line === true;
+    if (typeof raw.chartType === 'string' && (CHART_BAR_STYLES as readonly string[]).includes(raw.chartType)) {
+      p.chartType = raw.chartType as ChartBarStyle;
+    } else if (p.line) {
+      p.chartType = 'line';
+    }
     p.paneWeights = migrateIds(str(raw.paneWeights, ''));
     // A TPO panel from before TPO was a chart style keeps its weekly split, as
     // does a chart saved while TPO was an on/off switch.
