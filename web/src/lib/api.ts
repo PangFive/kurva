@@ -637,7 +637,8 @@ export const api = {
   here: () => json<{ online: number }>('/api/presence', { method: 'POST' }),
   /** Muara messenger: the messages newer than `after`, those taken down lately, and how many are here. */
   messenger: (after: number) => json<{ messages: MessengerMessage[]; gone: number[]; online: number; accountsOnly?: boolean }>(`/api/messenger?after=${after}`),
-  sendMessage: (text: string) => json<MessengerMessage>('/api/messenger', { method: 'POST', body: { text } }),
+  sendMessage: (text: string, name?: string | null) =>
+    json<MessengerMessage>('/api/messenger', { method: 'POST', body: name ? { text, name } : { text } }),
   reportMessage: (id: number) => send(`/api/messenger/${id}/report`, { method: 'POST' }),
   async health(): Promise<{ ok: boolean; db: boolean }> {
     // Asked once: this is the one read whose job is to tell of a bad moment.

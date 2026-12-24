@@ -13,6 +13,7 @@ mod guard;
 mod idx;
 mod liquidations;
 mod logos;
+mod messenger;
 mod recorded_flow;
 mod recorder;
 mod recorder_engine;
@@ -100,6 +101,7 @@ struct AppState {
     store: Arc<Mutex<StoreData>>,
     admission: Arc<Admission>,
     addr_key: Arc<alerts::AddrKey>,
+    messenger: Arc<messenger::Messenger>,
 }
 
 fn owner_id(headers: &HeaderMap) -> String {
@@ -212,6 +214,7 @@ async fn main() -> anyhow::Result<()> {
     recorder.keep_pruning();
     let admin = start_admin(&recorder, cli.admin_password.clone()).await;
     options.start_background_recorder(Arc::clone(&doh), Arc::clone(&recorder));
+    let messenger = messenger::Messenger::load(&cli.data_dir);
 
     let state = AppState {
         doh,
@@ -231,6 +234,7 @@ async fn main() -> anyhow::Result<()> {
         store,
         admission: Arc::default(),
         addr_key,
+        messenger,
     };
 
     let store_keep = (Arc::clone(&state.store_file), Arc::clone(&state.store));
@@ -267,9 +271,13 @@ async fn start_admin(recorder: &Arc<recorder::Recorder>, password: String) -> Ar
 fn app(state: AppState, data_dir: &std::path::Path, web_dir: &std::path::Path) -> Router {
     let api = Router::new()
         .route("/health", get(health))
-        .route("/presence", post(|| async { Json(json!({ "online": 1 })) }))
+        .route("/presence", post(messenger::presence_ping))
         .route("/announcement", get(|| async { Json(json!({ "announcement": null })) }))
-        .route("/messenger", get(|| async { Json(json!({ "messages": [], "gone": [], "online": 1 })) }).post(messenger_noop))
+        .route(
+            "/messenger",
+            get(messenger::read).post(messenger::send.layer(DefaultBodyLimit::max(messenger::MAX_BODY))),
+        )
+        .route("/messenger/{id}/report", post(messenger::report))
         .route("/catalog", get(catalog_wire))
         .route("/markets", get(markets))
         .route("/history", get(|| async { Json(json!({ "markets": [] })) }))
@@ -626,10 +634,6 @@ async fn cors_and_headers(req: Request, next: Next) -> Response {
 async fn health(State(state): State<AppState>) -> impl IntoResponse {
     let store = if state.store_file.is_failing() { "failing" } else { "ok" };
     Json(json!({ "ok": true, "db": true, "doh": true, "store": store }))
-}
-
-async fn messenger_noop() -> impl IntoResponse {
-    (StatusCode::BAD_REQUEST, Json(json!({ "error": "Local standalone mode" })))
 }
 
 async fn markets(State(state): State<AppState>) -> Response {
@@ -2567,6 +2571,7 @@ pub(crate) mod open_door_tests {
             store: Arc::new(Mutex::new(StoreData::new())),
             admission: Arc::default(),
             addr_key: Arc::new(alerts::AddrKey::load_or_create(dir).unwrap()),
+            messenger: messenger::Messenger::load(dir),
             doh,
             http,
         }

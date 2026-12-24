@@ -430,7 +430,6 @@ function StatusBar() {
         <span class="num">{online() || '·'}</span>
         <span class="lbl">{tl('online')}</span>
       </button>
-      <a class="dc" href="https://discord.gg/zCaWsFpXq4" target="_blank" rel="noopener" data-tip="Muara on Discord: come and talk" aria-label={tl('Muara on Discord')} />
       <a class="gh" href="https://github.com/muara-terminal/muara" target="_blank" rel="noopener" data-tip="Muara on GitHub (open source, AGPL-3.0)" aria-label={tl('Muara on GitHub')} />
       <Show when={messengerOpen()}>
         <Messenger onClose={() => setMessengerOpen(false)} />

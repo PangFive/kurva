@@ -17,8 +17,11 @@ import { Icon } from '../lib/icons';
 import { setPanelMarket, targetChart } from '../workspace/store';
 import { session } from '../lib/owner';
 import { noteOnline, online } from '../lib/presence';
+import { dropPref, readPref, writePref } from '../lib/prefs';
 import { username } from '../lib/username';
 import { tl, tlf } from '../lib/i18n';
+
+const NAME_PREF = 'msgrName';
 
 const EVERY_MS = 2500;
 const MAX_CHARS = 300;
@@ -118,6 +121,9 @@ export function Messenger(props: { onClose(): void }) {
   const [messages, setMessages] = createSignal<MessengerMessage[]>([]);
   const [loaded, setLoaded] = createSignal(false);
   const [text, setText] = createSignal('');
+  const [nick, setNick] = createSignal((readPref(NAME_PREF) ?? '').trim());
+  const [editingNick, setEditingNick] = createSignal(false);
+  const [nickDraft, setNickDraft] = createSignal('');
   const [error, setError] = createSignal<string | null>(null);
   const [sending, setSending] = createSignal(false);
   const [emoji, setEmoji] = createSignal(false);
@@ -176,7 +182,7 @@ export function Messenger(props: { onClose(): void }) {
     setSending(true);
     setError(null);
     try {
-      const m = await api.sendMessage(t);
+      const m = await api.sendMessage(t, as() ? null : nick() || null);
       setText('');
       setEmoji(false);
       take([m], []);
@@ -187,6 +193,25 @@ export function Messenger(props: { onClose(): void }) {
       setSending(false);
       input.focus();
     }
+  };
+
+  const saveNick = () => {
+    const next = nickDraft().trim().replace(/^@/, '');
+    if (!next) {
+      setNick('');
+      dropPref(NAME_PREF);
+      setEditingNick(false);
+      setError(null);
+      return;
+    }
+    if (next.length < 2 || next.length > 20 || !/^[A-Za-z0-9][A-Za-z0-9_ -]*$/.test(next)) {
+      setError('Nickname: 2-20 chars, start with a letter or digit');
+      return;
+    }
+    setNick(next);
+    writePref(NAME_PREF, next);
+    setEditingNick(false);
+    setError(null);
   };
 
   const insert = (e: string) => {
@@ -219,6 +244,7 @@ export function Messenger(props: { onClose(): void }) {
   });
 
   const as = () => (session() && username() ? `@${username()}` : null);
+  const displayAs = () => as() ?? (nick() || null);
   /** A guest, while only accounts may write. */
   const held = () => accountsOnly() && !as();
 
@@ -289,7 +315,7 @@ export function Messenger(props: { onClose(): void }) {
           rows={1}
           maxlength={MAX_CHARS * 2}
           disabled={held()}
-          placeholder={held() ? tl('Only accounts with a username can write for now') : tlf('Write as {0}', as() ?? tl('a guest'))}
+          placeholder={held() ? tl('Only accounts with a username can write for now') : tlf('Write as {0}', displayAs() ?? tl('a guest'))}
           value={text()}
           onInput={(e) => {
             setText(e.currentTarget.value);
@@ -306,10 +332,51 @@ export function Messenger(props: { onClose(): void }) {
           <Icon name="send" size={15} />
         </button>
       </footer>
-      <p class="msgr-hint">
-        {tl('$BTC shows its live price · no links')}
-        <Show when={!as()}>{session() ? ' · choose a username in Settings to write as @name' : ' · sign in with Telegram and choose a username to write as @name'}</Show>
-      </p>
+      <div class="msgr-hint">
+        <span>{tl('$BTC shows its live price · no links')}</span>
+        <Show when={!as()}>
+          <Show
+            when={editingNick()}
+            fallback={
+              <button
+                class="msgr-nick-btn"
+                type="button"
+                data-tip="Set your chat nickname"
+                onClick={() => {
+                  setNickDraft(nick());
+                  setEditingNick(true);
+                }}
+              >
+                {nick() ? `as ${nick()}` : 'Set name'}
+              </button>
+            }
+          >
+            <form
+              class="msgr-nick-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                saveNick();
+              }}
+            >
+              <input
+                type="text"
+                maxlength={20}
+                placeholder="Nickname"
+                value={nickDraft()}
+                autofocus
+                onInput={(e) => setNickDraft(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.stopPropagation();
+                    setEditingNick(false);
+                  }
+                }}
+              />
+              <button type="submit">OK</button>
+            </form>
+          </Show>
+        </Show>
+      </div>
     </section>
   );
 }
