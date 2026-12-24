@@ -288,20 +288,49 @@ export class FlowHistoryFeed {
   /** What the worker was last sent: the history it was packed from, where its first recorded bar went, and where the tape joined. */
   private sent: { version: number; firstOff: number; join: number } | null = null;
 
+  /** Whether cold loads / reconnect gaps seed the forming bar from the feed's latest snapshot. */
+  private readonly seedForming: boolean;
+  /** Armed on cold load, market/TF reset, and reconnect gaps; cleared after the initial fetch. */
+  private canSeedForming: boolean;
+  /** Open time of the currently seeded forming bar, and the server timestamp (`at`) it covers up to. */
+  private seededBar: number | null = null;
+  private seededAt = 0;
+
+  constructor(opts?: { seedForming?: boolean }) {
+    this.seedForming = opts?.seedForming === true;
+    this.canSeedForming = this.seedForming;
+  }
+
   hasHistory(): boolean {
     return this.barsByTime.size > 0;
   }
 
+  /** Whether the newest bar is currently seeded from the feed's forming snapshot (joining live tape at `seededAt`). */
+  private isSeededNewest(): boolean {
+    if (this.seededBar === null || this.seededBar !== this.newest || !Number.isFinite(this.newest)) return false;
+    const close = barCloseMs(this.newest, this.interval);
+    return !this.whole.has(this.newest) && this.latestAt < close + CLOSE_SETTLE_MS && this.seededAt > this.newest;
+  }
+
+  /** The bar open time to exclude from `histPack()` (unseeded forming bar owned solely by live tape), or `undefined`. */
+  private excludedFormingBar(): number | undefined {
+    if (!Number.isFinite(this.newest)) return undefined;
+    if (this.isSeededNewest()) return undefined;
+    const close = barCloseMs(this.newest, this.interval);
+    return this.whole.has(this.newest) || this.latestAt >= close + CLOSE_SETTLE_MS ? undefined : this.newest;
+  }
+
   /**
-   * Where the history ends and the live tape begins. While the feed's newest bar is forming it is that
-   * bar's open: its row is left out of the pack (it is part way through, and trades it holds after the
-   * page asked would count twice against the tape), and the tape holds the bar from its start and every
-   * bar after, an undercount where the page loaded mid-bar, never a double count. Once that bar has
-   * closed and the latest page was read after its row had settled (`CLOSE_SETTLE_MS`), the row is whole:
-   * it is kept and the tape joins at the bar's close. `undefined` with no history.
+   * Where the history ends and the live tape begins. While the feed's newest bar is forming:
+   * - If `seedForming` seeded it on a cold load or post-gap reconnect, the feed row covers `[open, seededAt)`
+   *   and the live tape joins at `seededAt` (so the forming bar has zero empty gap and zero double-count).
+   * - Otherwise (e.g. a subsequent bar that opened while the chart was live), its row is left out of the
+   *   pack and the live tape owns it from `open`.
+   * Once the newest bar has closed and settled (`CLOSE_SETTLE_MS`), the row is whole and the tape joins at `close`.
    */
   joinAt(): number | undefined {
     if (!Number.isFinite(this.newest)) return undefined;
+    if (this.isSeededNewest()) return this.seededAt;
     const close = barCloseMs(this.newest, this.interval);
     // A whole recorded bar is whole whenever it was read.
     return this.whole.has(this.newest) || this.latestAt >= close + CLOSE_SETTLE_MS ? close : this.newest;
@@ -375,13 +404,22 @@ export class FlowHistoryFeed {
     this.retryAt = 0;
   }
 
-  /** Marks the cached `latest` page stale after a live stream reconnect gap so the next `ensure` refetches it. */
-  onGap(): void {
+  /** Internal cache invalidation for scheduled bar-close refreshes (does not re-arm mid-bar seeding). */
+  private markLatestStale(): void {
     this.refreshLatest = true;
     this.gapGen += 1;
     for (const pageKey of [...this.pages.keys()]) {
       if (pageKey.endsWith('|latest')) this.pages.delete(pageKey);
     }
+  }
+
+  /** Marks the cached `latest` page stale after a live stream reconnect gap so the next `ensure` refetches and re-seeds the forming bar. */
+  onGap(): void {
+    this.markLatestStale();
+    this.canSeedForming = this.seedForming;
+    this.seededBar = null;
+    this.seededAt = 0;
+    this.hist = null;
   }
 
   invalidateLatest(): void {
@@ -413,6 +451,9 @@ export class FlowHistoryFeed {
     this.whole.clear();
     this.partials = new WeakSet();
     this.recSince = null;
+    this.canSeedForming = this.seedForming;
+    this.seededBar = null;
+    this.seededAt = 0;
     this.recProbedAt = -Infinity;
     this.recFrom = Infinity;
     this.recReadAt = 0;
@@ -558,9 +599,9 @@ export class FlowHistoryFeed {
     // The bar the tape joined in has closed: its row is read again, past the server's cache, so it is whole.
     // `since` tells the server how new the page must be: one read after it answers every panel, not one each.
     const due = this.due();
-    if (due) this.onGap();
+    if (due) this.markLatestStale();
     const since = due?.since;
-    const forceFresh = this.refreshLatest;
+    const forceFresh = this.refreshLatest || this.canSeedForming;
     if (forceFresh) this.pages.delete(latestKey);
 
     if (this.pages.has(latestKey)) {
@@ -598,8 +639,33 @@ export class FlowHistoryFeed {
         }
         if (this.ingest(json.bars)) {
           anyAdded = true;
-          onPage?.();
         }
+        // On a cold load or post-gap reconnect mid-bar, seed the forming bar from this fresh snapshot
+        // so the chart has zero empty footprint area before the first live WebSocket trade.
+        if (this.canSeedForming && Number.isFinite(this.newest)) {
+          const close = barCloseMs(this.newest, this.interval);
+          const row = this.barsByTime.get(this.newest);
+          if (
+            row &&
+            row.levels.length > 0 &&
+            !this.whole.has(this.newest) &&
+            this.latestAt > this.newest &&
+            this.latestAt < close + CLOSE_SETTLE_MS
+          ) {
+            this.seededBar = this.newest;
+            this.seededAt = Math.min(this.latestAt, close);
+            this.hist = null;
+            this.dirtyFrom = Math.min(this.dirtyFrom, this.newest);
+            anyAdded = true;
+          }
+          this.canSeedForming = false;
+        } else if (this.seededBar !== null && this.seededBar !== this.newest) {
+          this.dirtyFrom = Math.min(this.dirtyFrom, this.seededBar);
+          this.seededBar = null;
+          this.seededAt = 0;
+          this.hist = null;
+        }
+        if (anyAdded) onPage?.();
       } catch {
         this.fail();
         return false;
@@ -726,12 +792,12 @@ export class FlowHistoryFeed {
 
   /** The history's bars packed once, oldest first, each bar's place in the flat and its volume. */
   private histPack(): { flat: Float64Array; bars: { time: number; off: number; len: number; vol: number }[]; grid: number; join: number | undefined } {
-    const forming = this.joinAt();
-    if (this.hist && this.hist.join === forming) return this.hist;
+    const excluded = this.excludedFormingBar();
+    if (this.hist && this.hist.join === excluded) return this.hist;
     let step = Infinity;
     const rows: { time: number; maxD: number; minD: number; rowHeight: number; vol: number; levels: [number, number, number, number, number, number, number][] }[] = [];
     for (const b of this.barsByTime.values()) {
-      if (b.t === forming) continue;
+      if (b.t === excluded) continue;
       const levels: [number, number, number, number, number, number, number][] = [];
       let run = 0;
       let maxD = 0;
@@ -770,7 +836,7 @@ export class FlowHistoryFeed {
       for (const lv of r.levels) for (const v of lv) flat[p++] = v;
       bars.push({ time: r.time, off, len: p - off, vol: r.vol });
     }
-    this.hist = { flat, bars, grid: Number.isFinite(step) ? step : 5, join: forming };
+    this.hist = { flat, bars, grid: Number.isFinite(step) ? step : 5, join: excluded };
     return this.hist;
   }
 
@@ -803,13 +869,15 @@ export class FlowHistoryFeed {
     const at = new Map<number, number>();
     bars.forEach((b, i) => at.set(b.time, i));
     const newest = bars.length ? bars[bars.length - 1]!.time : -Infinity;
-    // From the join on the tape owns the bars: a recording read for them would count against it twice.
+    // From the join (or seeded forming bar open) on, live tape owns/extends the bars:
+    // never let a browser recording overwrite a seeded forming bar and double-count live prints.
     const join = this.joinAt() ?? Infinity;
+    const recCutoff = this.isSeededNewest() ? this.newest : join;
     // The recorded bars that go in, and the history bars they take the place of.
     const picks: { time: number; levels: [number, number, number][]; maxD: number; minD: number }[] = [];
     const replaced = new Set<number>();
     for (const r of recorded ?? []) {
-      if (!r.levels.length || r.time >= join) continue;
+      if (!r.levels.length || r.time >= recCutoff) continue;
       // At the cap the history is held only from its oldest bar: a recorded bar before it would take the label's word back.
       if (this.capped && r.time < this.oldestLoaded) continue;
       const i = at.get(r.time);

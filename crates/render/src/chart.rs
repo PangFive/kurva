@@ -1106,14 +1106,14 @@ impl Chart {
         for ((spec, study), kept) in self.study_specs.iter().zip(self.studies.iter_mut()).zip(self.tails.iter_mut()) {
             let oi = spec.kind == StudyKind::OpenInterest;
             // Sessions, levels and swings stand as the bar opened.
-            let drawn = !(study.boxes.is_empty() && study.segments.is_empty() && study.markers.is_empty());
+            let drawn = !matches!(spec.kind, StudyKind::GarchBands) && !(study.boxes.is_empty() && study.segments.is_empty() && study.markers.is_empty());
             if self.hidden.contains(&study.id) || !reads_bars(spec.kind) || same_bar && (drawn || oi && open_interest_live(spec, study, &self.candles, &inputs)) {
                 continue;
             }
             // CVD is a sum from its anchor, which the last bars alone never agree on, and its
             // candles are no line to splice: one pass over the bars is all it costs. Volume delta
-            // added up is such a sum too.
-            let mut tail = if same_bar && !oi && !matches!(spec.kind, StudyKind::Cvd | StudyKind::VolumeDelta) { *kept } else { n };
+            // added up and GARCH (recursive conditional variance over history) are whole-series passes too.
+            let mut tail = if same_bar && !oi && !matches!(spec.kind, StudyKind::Cvd | StudyKind::VolumeDelta | StudyKind::GarchBands | StudyKind::GarchVol) { *kept } else { n };
             loop {
                 let at = from(tail);
                 let part = compute_study_with(spec, if at == 0 { study_bars(spec.kind, &self.candles, &self.bars) } else { &self.bars[at..] }, &inputs);
@@ -2977,6 +2977,7 @@ impl Chart {
                 "stoch" => Group::Stoch,
                 "macd" => Group::Macd,
                 "atr" => Group::Atr,
+                "garch" => Group::Garch,
                 "delta" => Group::Delta,
                 "cvd" => Group::Cvd,
                 "vol" => Group::Volume,
@@ -3513,6 +3514,9 @@ impl Chart {
                 series(&self.engine.ema12, &mut take);
                 series(&self.engine.ema25, &mut take);
             }
+        }
+        if group == Group::Garch {
+            take(0.0);
         }
         // VWAP levels are labels at the edge: a year's, far off, would squeeze the bars.
         for (_, study) in self.visible_studies().filter(|(_, s)| self.pane_group(s) == group && s.kind != StudyKind::VwapLevels) {
@@ -4432,7 +4436,7 @@ impl Chart {
                     Tone::Ink(ink) => Color::parse(ink).unwrap_or(t.text),
                     Tone::Rgba(v) => Color::rgba(v),
                 });
-                let radius = if m.text.is_empty() { 5.0 } else { 2.5 };
+                let radius = if m.plot == "shock" { 3.0 } else if m.text.is_empty() { 5.0 } else { 2.5 };
                 let y = if m.above { pane.scale.y(c.high) as f32 - 3.0 - 2.0 * radius } else { pane.scale.y(c.low) as f32 + 3.0 + 2.0 * radius };
                 if m.hollow {
                     f.ring(x, y, radius, 1.5, color);
@@ -4723,10 +4727,18 @@ impl Chart {
             let ticks = ticks::price_ticks(&pane.scale, 30.0);
             let decimals = match pane.group {
                 Group::Price => p,
-                Group::Pct | Group::Stoch => 2,
+                Group::Pct | Group::Stoch | Group::Garch => 2,
                 _ => ticks::step_decimals(&ticks).max(2),
             };
-            let label = |v: f64| if matches!(pane.group, Group::Oi | Group::Delta | Group::Cvd | Group::Volume) || matches!(pane.group, Group::Formula(_) | Group::Feed(_)) && v.abs() >= 1e4 { format_compact(v) } else { format_price(v, Some(decimals)) };
+            let label = |v: f64| {
+                if pane.group == Group::Garch {
+                    format!("{}%", format_price(v, Some(decimals)))
+                } else if matches!(pane.group, Group::Oi | Group::Delta | Group::Cvd | Group::Volume) || matches!(pane.group, Group::Formula(_) | Group::Feed(_)) && v.abs() >= 1e4 {
+                    format_compact(v)
+                } else {
+                    format_price(v, Some(decimals))
+                }
+            };
             for v in ticks {
                 let y = pane.scale.y(v) as f32;
                 let near_badge = badges.iter().any(|b| b.pane == pi && (b.y - y).abs() < badge_h);
@@ -5385,6 +5397,7 @@ impl Chart {
     fn format_value(&self, group: Group, v: f64) -> String {
         match group {
             Group::Price => format_price(v, Some(self.precision())),
+            Group::Garch => format!("{}%", format_price(v, Some(2))),
             Group::Oi | Group::Delta | Group::Cvd | Group::Volume => format_compact(v),
             // A formula's own pane holds whatever it works out: decimals by its size, read with no logarithm.
             // Ten thousand and up as 85.34K, 420.8M, 1.49B: a CVD in dollars runs to ten digits.

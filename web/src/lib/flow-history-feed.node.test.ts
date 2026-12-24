@@ -826,3 +826,44 @@ test('a pair not recorded reads the feed as before', async () => {
   assert.equal(recordedReads().length, 0);
   assert.equal(feed.pack().count, PAGE_BARS - 1);
 });
+
+test('seedForming seeds the forming bar on cold load & reconnect gap without double-counting on subsequent live bars', async () => {
+  reset();
+  const market = 'bybit-perp:BTCUSDT';
+  const feed = new FlowHistoryFeed({ seedForming: true });
+  let now = NEWEST + 120_000; // 2 minutes into the 5m bar
+  feed.clock = () => now;
+
+  // 1. Cold mid-bar load: requests fresh=1, packs the forming bar, joins live tape at `latestAt` (not bar open).
+  assert.equal(await feed.ensure(market, '5m'), true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.url.searchParams.get('fresh'), '1');
+  assert.equal(feed.joinAt(), now, 'live tape joins at snapshot timestamp so [open, at) is seeded with zero overlap');
+  const firstPack = feed.pack([{ time: NEWEST, levels: [[100, 99, 99]] }]);
+  assert.equal(firstPack.count, PAGE_BARS, 'forming bar is included in packed footprint');
+  assert.ok(packedTimes(firstPack.flat).includes(NEWEST), 'forming bar is present');
+  assert.notEqual(packedBuys(firstPack.flat).get(NEWEST), 99, 'browser recording never overwrites seeded forming bar');
+
+  // 2. Paging older history while still in the same forming bar preserves the seeded bar and its join timestamp.
+  const olderTarget = NEWEST - PAGE_BARS * STEP - STEP;
+  assert.equal(await feed.ensure(market, '5m', olderTarget), true);
+  assert.equal(feed.joinAt(), now, 'join timestamp stays pinned while paging older bars');
+  assert.ok(packedTimes(feed.pack().flat).includes(NEWEST));
+
+  // 3. Bar closes and settles: finalized bar becomes whole, next bar opened live is NOT seeded (owned by live tape).
+  FEED_NEWEST = NEWEST + STEP;
+  now = NEWEST + STEP + CLOSE_SETTLE_MS;
+  assert.equal(feed.latestDue(), true);
+  assert.equal(await feed.ensure(market, '5m'), true);
+  assert.equal(feed.joinAt(), NEWEST + STEP, 'next bar opened live stays owned by live tape from its open');
+  const afterClose = feed.pack();
+  assert.ok(packedTimes(afterClose.flat).includes(NEWEST), 'closed bar is finalized whole');
+  assert.ok(!packedTimes(afterClose.flat).includes(NEWEST + STEP), 'live-opened forming bar is not seeded');
+
+  // 4. After a WebSocket gap mid-bar (e.g. phone wake/reconnect), onGap() re-arms seeding for the new forming bar.
+  now = NEWEST + STEP + 150_000;
+  feed.onGap();
+  assert.equal(await feed.ensure(market, '5m'), true);
+  assert.equal(feed.joinAt(), now, 'post-gap forming bar is re-seeded up to reconnect snapshot time');
+  assert.ok(packedTimes(feed.pack().flat).includes(NEWEST + STEP), 'post-gap forming bar is packed immediately');
+});

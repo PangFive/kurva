@@ -32,6 +32,8 @@ const STUDIES: Record<string, Described> = {
   bb: { name: 'Bollinger Bands', category: 'Volatility', keywords: 'deviation squeeze', about: 'An SMA with a band at N standard deviations, shaded between them. Narrow bands mark the quiet before an expansion.' },
   keltner: { name: 'Keltner Channels', category: 'Volatility', keywords: 'kc atr bands channel squeeze', about: 'An EMA with a band at a multiple of ATR, shaded between them. Smoother than Bollinger Bands, as it follows range rather than closes.' },
   atr: { name: 'Average True Range', category: 'Volatility', keywords: 'stop distance', about: 'Average range of a bar, in the instrument’s own price units. A stop distance, not a direction.' },
+  garchbands: { name: 'GARCH Volatility Bands', category: 'Volatility', keywords: 'garch volatility clustering bands stop loss position sizing risk regime ewma mle shock', about: 'Forecast ±kσ price envelope from GARCH(1,1) volatility clustering (σ² = ω + α·ε² + β·σ²), with shock breakout markers, regime tag, and dynamic stop/position sizing readout.' },
+  garchvol: { name: 'GARCH Volatility', category: 'Volatility', keywords: 'garch volatility clustering sigma normal half-life shock regime risk position sizing ewma mle', about: 'Conditional 1-step-ahead volatility σ (%) from GARCH(1,1), long-run normal σ∞, |r| shock bars, half-life, regime classifier, and risk-based position sizing.' },
   keylevels: { name: 'Historical Key Levels', category: 'Levels and structure', keywords: 'weekly monthly yearly open monday high low', about: 'Weekly, monthly and yearly opens plus Monday’s high and low: the prices the week is measured against.' },
   vpvr: { name: 'Volume Profile, Visible Range', category: 'Levels and structure', keywords: 'vp vrvp vpvr poc value area vah val', about: 'Volume by price over the bars on screen, split by whether each bar closed up or down, with its point of control and value area. It redraws as you scroll. Each bar’s volume is spread evenly over its range, so the levels are zones.' },
   swingmap: { name: 'Range Swing Structure Map', category: 'Levels and structure', keywords: 'pivot zigzag hh hl lh ll market structure', about: 'Zigzag of confirmed pivots tagged HH/HL/LH/LL, with each leg’s move and duration, and the averages across the window.' },
@@ -310,7 +312,7 @@ export function anotherId(def: StudyDefinition, active: readonly string[], start
   const first = def.params[0];
   if (!first || def.kind === 'oi' || def.kind === 'vpvr') return null;
   const rest = start.slice(1);
-  const values = def.kind === 'vwap' ? [1, 2, 3] : def.kind === 'volumedelta' ? [0, 1] : def.kind === 'cvd' ? [0, 1, 2, 3, 5, 4] : def.kind === 'ema' || def.kind === 'sma' ? ANOTHER_AVERAGE : [2, 3, 4, 5, 6, 7, 8].map((k) => first.default * k);
+  const values = def.kind === 'vwap' ? [1, 2, 3] : def.kind === 'volumedelta' ? [0, 1] : def.kind === 'cvd' ? [0, 1, 2, 3, 5, 4] : def.kind === 'garchbands' || def.kind === 'garchvol' ? [0, 1, 2] : def.kind === 'ema' || def.kind === 'sma' ? ANOTHER_AVERAGE : [2, 3, 4, 5, 6, 7, 8].map((k) => first.default * k);
   for (const v of values) {
     const id = studyId(def, [v, ...rest]);
     if (v <= first.max && !active.includes(id)) return id;
@@ -396,6 +398,23 @@ const OI_LABELS: Record<(typeof OI_VENUES)[number], string> = {
 const PARAMS: Record<string, Record<string, ParamUi>> = {
   bb: { mult: { label: 'Multiplier', hint: 'Standard deviations from the average to each band' } },
   keltner: { mult: { label: 'Multiplier', hint: 'ATRs from the average to each band' }, atr: { label: 'ATR length' } },
+  garchbands: {
+    mode: { label: 'Estimation model', options: ['Auto (MLE)', 'EWMA (λ=0.94)', 'Manual (α, β)'], hint: 'Auto fits (ω, α, β) via Quasi-MLE on the chart’s bars; EWMA uses RiskMetrics λ=0.94; Manual uses your α and β with variance targeting' },
+    mult: { label: 'Stop multiplier (k·σ)', hint: 'Width of the ±kσ forecast envelope and planned stop distance (e.g. 2σ)' },
+    risk: { label: 'Risk per trade ($)', hint: 'Planned dollar loss at the k·σ stop; sizes the position inversely with volatility (N = R ÷ d)' },
+    alpha: { label: 'Manual α (shock weight)', hint: 'Used in Manual mode: how strongly the latest squared shock lifts next-bar variance' },
+    beta: { label: 'Manual β (memory)', hint: 'Used in Manual mode: how slowly volatility fades back to normal (α + β closer to 1 = longer memory)' },
+    seasonality: { label: 'Intraday session normalization', toggle: true, hint: 'Adjusts for UTC hour-of-day volatility patterns on timeframes below 4h so regular session opens do not trigger false shocks' },
+    shocks: { label: 'Shock breakout markers', toggle: true, hint: 'Marks bars whose |return| exceeded the k·σ forecast envelope' },
+  },
+  garchvol: {
+    mode: { label: 'Estimation model', options: ['Auto (MLE)', 'EWMA (λ=0.94)', 'Manual (α, β)'], hint: 'Auto fits (ω, α, β) via Quasi-MLE on the chart’s bars; EWMA uses RiskMetrics λ=0.94; Manual uses your α and β with variance targeting' },
+    mult: { label: 'Shock & stop threshold (k·σ)', hint: 'Highlights |r| bars above k·σ in red and computes planned stop distance d = k·σ' },
+    risk: { label: 'Risk per trade ($)', hint: 'Planned dollar loss at the k·σ stop; computes notional and coin size (N = R ÷ d)' },
+    alpha: { label: 'Manual α (shock weight)', hint: 'Used in Manual mode: reaction to the latest squared return shock' },
+    beta: { label: 'Manual β (memory)', hint: 'Used in Manual mode: persistence carried from the previous bar’s variance' },
+    seasonality: { label: 'Intraday session normalization', toggle: true, hint: 'Adjusts for UTC hour-of-day volatility patterns on timeframes below 4h' },
+  },
   ichimoku: { conversion: { label: 'Conversion length' }, base: { label: 'Base length' }, span: { label: 'Leading span B length' }, shift: { label: 'Displacement', hint: 'How far the spans run ahead and price runs behind, counting the current bar: 26 moves them 25 bars' } },
   vpvr: {
     profileType: { label: 'Profile type', options: ['Volume', 'Bid / Ask', 'Delta', 'Delta + Total volume'] },
@@ -609,6 +628,8 @@ export const otherOwners = (kind: string): readonly string[] => (kind === 'rsi' 
 /** Written under the inputs, where the description does not say it. */
 export const NOTES: Record<string, string> = {
   oi: 'Recorded by the Muara server every 15 seconds. Binance and Bybit are backfilled for the last month and OKX for five days. Before a venue’s own record begins, it is estimated at the share it held when it began.',
+  garchbands: 'Volatility clustering forecasts move magnitude, not direction (~50:50 up/down). Use it for stop width and position sizing; GARCH reacts after the first shock, not before it.',
+  garchvol: 'GARCH(1,1) models σ²(t+1) = ω + α·ε²(t) + β·σ²(t). Red bars mark shocks exceeding k·σ; the dashed line is long-run normal volatility σ∞. Regime combines σ/σ∞ with efficiency ratio.',
 };
 
 // ---------------------------------------------------------------- styles
@@ -621,12 +642,16 @@ const LABELS: Record<string, Record<string, string>> = {
   volumedelta: { histogram: 'Delta, above zero', cvd: 'Cumulative delta' },
   cvd: { cvd: 'CVD', ema: 'EMA of CVD' },
   ichimoku: { conversion: 'Conversion line', base: 'Base line', lagging: 'Lagging span', leadA: 'Leading span A', leadB: 'Leading span B' },
+  garchbands: { upper: 'Upper band (+kσ)', basis: 'Anchor (prev close)', lower: 'Lower band (−kσ)' },
+  garchvol: { ret: '|r| return bars (%)', normal: 'Long-run normal σ∞ (%)', sigma: 'GARCH volatility σ (%)' },
 };
 
 const LINE_STYLE: Record<string, Record<string, Partial<StylePlot>>> = {
   macd: { histogram: { theme: 'bull', alpha: '80', noWidth: true } },
   volumedelta: { histogram: { theme: 'bull', alpha: '80', noWidth: true } },
   vwap: { vwap: { pattern: '2' }, prevVwap: { noWidth: true }, prevVah: { noWidth: true }, prevVal: { noWidth: true } },
+  garchbands: { basis: { pattern: '2' } },
+  garchvol: { ret: { noWidth: true, noPattern: true }, normal: { pattern: '1' } },
 };
 
 /** `rgba(r,g,b,a)`, as the engine writes a colour, in the spelling the colour field takes. */
@@ -658,6 +683,16 @@ export function studyPlots(id: string, lines: readonly StudyLine[]): StylePlot[]
     out.splice(at < 0 ? out.length : at, 0, ...fills.filter(([n]) => out.some((p) => p.key === `upper${n}`)).map(([n, label, color]): StylePlot => ({ key: `fill${n}`, label, color, noWidth: true })));
   }
   if (kind === 'bb' || kind === 'keltner') out.push({ key: 'fill', label: 'Background', color: '#2196f31a', noWidth: true });
+  if (kind === 'garchbands') {
+    out.push(
+      { key: 'fill', label: 'Envelope shading', color: '#5b93ff1f', noWidth: true },
+      { key: 'shock', label: 'Shock markers', color: '#ff5a50', noWidth: true, noPattern: true },
+      { key: 'stats', label: 'Sizing & regime readout', onlyToggle: true },
+    );
+  }
+  if (kind === 'garchvol') {
+    out.push({ key: 'stats', label: 'Sizing & regime readout', onlyToggle: true });
+  }
   if (kind === 'gex') {
     out.push(
       { owner: 'gex', key: 'call', label: 'Call Wall', color: '#f97316', noWidth: true, noPattern: true },

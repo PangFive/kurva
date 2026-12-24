@@ -12,6 +12,7 @@
 pub mod big_traders;
 pub mod cross;
 pub mod flow;
+pub mod garch;
 pub mod live_flow;
 pub mod momentum;
 pub mod moon;
@@ -27,6 +28,7 @@ pub type Series = Vec<Option<f64>>;
 
 pub use cross::{cross_over, cross_under};
 pub use flow::bar_delta;
+pub use garch::{garch, GarchConfig, GarchMode, GarchOutput, GarchRegime};
 pub use momentum::{macd, rsi, stoch_rsi, Macd, StochRsi};
 pub use pivots::{pivot_highs, pivot_lows, Pivot};
 pub use series::{change, combine, ema, exp_smooth, highest, lowest, rma, sma, stdev};

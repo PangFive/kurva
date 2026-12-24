@@ -18,6 +18,10 @@ pub enum StudyKind {
     Macd,
     Atr,
     Keltner,
+    /// GARCH(1,1) ±kσ forecast bands on price with shock markers and sizing readout.
+    GarchBands,
+    /// GARCH(1,1) conditional volatility (σ %), normal level (σ∞), |r| shock bars, and sizing readout.
+    GarchVol,
     Ichimoku,
     Sessions,
     Moon,
@@ -141,6 +145,8 @@ impl StudyKind {
             Self::Macd => "macd",
             Self::Atr => "atr",
             Self::Keltner => "keltner",
+            Self::GarchBands => "garchbands",
+            Self::GarchVol => "garchvol",
             Self::Ichimoku => "ichimoku",
             Self::Sessions => "sessions",
             Self::Moon => "moon",
@@ -300,6 +306,8 @@ pub enum Group {
     Stoch,
     Macd,
     Atr,
+    /// GARCH conditional volatility in percent, in a pane of its own (0% floor).
+    Garch,
     /// Open interest: its own pane, in coins or dollars.
     Oi,
     /// Bought less sold, in coins.
@@ -338,6 +346,7 @@ impl Group {
             Self::Stoch => "stoch",
             Self::Macd => "macd",
             Self::Atr => "atr",
+            Self::Garch => "garch",
             Self::Oi => "oi",
             Self::Delta => "delta",
             Self::Cvd => "cvd",
@@ -411,7 +420,7 @@ pub const FORMULA_COLORS: [(&str, &str, &str); 12] = [
 /// follows it, and a user's own pick for a slot moves every line that uses it.
 pub const LINE_PALETTE: [&str; 6] = ["#ff9800", "#29b6f6", "#b388ff", "#26a69a", "#f06292", "#ffeb3b"];
 
-pub static STUDIES: [StudyDefinition; 79] = [
+pub static STUDIES: [StudyDefinition; 81] = [
     StudyDefinition { kind: StudyKind::Ema, short: "EMA", group: Group::Price, params: &[p("length", 50, 2, 1000)] },
     StudyDefinition { kind: StudyKind::Sma, short: "SMA", group: Group::Price, params: &[p("length", 50, 2, 1000)] },
     StudyDefinition { kind: StudyKind::Bb, short: "BB", group: Group::Price, params: &[p("length", 20, 2, 1000), x("mult", 2.0, 0.1)] },
@@ -447,6 +456,35 @@ pub static STUDIES: [StudyDefinition; 79] = [
     // `source` 0 Footprint (fallback OHLCV), 1 Candles only; `vwap` 0 Off, 1 On; `labels` 0 Off, 1 On; `lineReach` 0 Profile only, 1 Full chart, 2 Off.
     StudyDefinition { kind: StudyKind::VisibleProfile, short: "VPVR", group: Group::Price, params: &[p("rows", 200, 5, 400), p("va", 70, 1, 100), p("width", 14, 5, 90), p("side", 0, 0, 2), p("profileType", 3, 0, 3), p("style", 3, 0, 3), p("envelope", 1, 0, 1), p("rowTicks", 0, 0, 100_000), p("source", 0, 0, 1), p("vwap", 0, 0, 1), p("labels", 0, 0, 1), p("lineReach", 0, 0, 2)] },
     StudyDefinition { kind: StudyKind::Atr, short: "ATR", group: Group::Atr, params: &[p("length", 14, 2, 1000)] },
+    // `mode`: 0 Auto MLE, 1 EWMA (0.94), 2 Manual (α, β); `mult`: stop k·σ; `risk`: USD risk;
+    // `alpha` & `beta`: manual GARCH weights; `seasonality`: intraday UTC hour normalization (<4h); `shocks`: markers.
+    StudyDefinition {
+        kind: StudyKind::GarchBands,
+        short: "GARCH Bands",
+        group: Group::Price,
+        params: &[
+            p("mode", 0, 0, 2),
+            StudyParam { name: "mult", default: 2.0, min: 0.5, max: 6.0, step: 0.1 },
+            StudyParam { name: "risk", default: 100.0, min: 1.0, max: 1_000_000.0, step: 10.0 },
+            StudyParam { name: "alpha", default: 0.10, min: 0.01, max: 0.45, step: 0.01 },
+            StudyParam { name: "beta", default: 0.88, min: 0.10, max: 0.98, step: 0.01 },
+            p("seasonality", 1, 0, 1),
+            p("shocks", 1, 0, 1),
+        ],
+    },
+    StudyDefinition {
+        kind: StudyKind::GarchVol,
+        short: "GARCH Vol",
+        group: Group::Garch,
+        params: &[
+            p("mode", 0, 0, 2),
+            StudyParam { name: "mult", default: 2.0, min: 0.5, max: 6.0, step: 0.1 },
+            StudyParam { name: "risk", default: 100.0, min: 1.0, max: 1_000_000.0, step: 10.0 },
+            StudyParam { name: "alpha", default: 0.10, min: 0.01, max: 0.45, step: 0.01 },
+            StudyParam { name: "beta", default: 0.88, min: 0.10, max: 0.98, step: 0.01 },
+            p("seasonality", 1, 0, 1),
+        ],
+    },
     // `venues` is a bit per venue in the server's order; `measure` 0 coins, 1 dollars; `view` 0 candles, 1 line.
     StudyDefinition { kind: StudyKind::OpenInterest, short: "Aggregated OI", group: Group::Oi, params: &[p("venues", OI_ALL_VENUES, 1, OI_ALL_VENUES), p("measure", 0, 0, 1), p("view", 0, 0, 1)] },
     // CoinGlass Legend's series, each in a pane of its own, fetched by the server.
@@ -693,6 +731,14 @@ impl StudySpec {
         if self.kind == StudyKind::VisibleProfile {
             let ticks = self.param(7);
             return if ticks == 0 { format!("{short} Auto") } else { format!("{short} {ticks}t") };
+        }
+        if self.kind == StudyKind::GarchBands {
+            let mode = indicators::GarchMode::from_index(self.param(0)).short();
+            return format!("{short} {mode} ±{}σ", plain(self.number(1)));
+        }
+        if self.kind == StudyKind::GarchVol {
+            let mode = indicators::GarchMode::from_index(self.param(0)).short();
+            return format!("{short} {mode} {}σ", plain(self.number(1)));
         }
         if self.kind.is_overlay_feed() {
             return short.to_string();
@@ -1077,6 +1123,8 @@ pub fn compute_study_with(spec: &StudySpec, candles: &[Candle], inputs: &StudyIn
             (study.lines, study.stats) = feed_series(def.kind, candles, inputs);
         }
         StudyKind::Atr => study.lines.push(StudyLine::line("atr", label, indicators::atr(candles, param(0)))),
+        StudyKind::GarchBands => (study.lines, study.fills, study.markers, study.stats) = garch_bands_study(candles, spec),
+        StudyKind::GarchVol => (study.lines, study.stats) = garch_vol_study(candles, spec),
         StudyKind::KeyLevels => (study.lines, study.segments) = key_levels(candles, inputs.days),
         StudyKind::Avwap => study.lines = anchored_vwap(candles),
         StudyKind::VwapLevels => (study.lines, study.stats) = vwap_levels(inputs, param(0), param(1) == 1, spec.number(2)),
@@ -1330,6 +1378,137 @@ fn moon_marks(candles: &[Candle]) -> Vec<StudyMarker> {
             StudyMarker { time: candles[i].open_time, above: full, text: String::new(), tone: Tone::Ink(ink), plot, hollow: !full }
         })
         .collect()
+}
+
+fn garch_config(spec: &StudySpec) -> indicators::GarchConfig {
+    indicators::GarchConfig {
+        mode: indicators::GarchMode::from_index(spec.param(0)),
+        mult: spec.number(1),
+        risk_usd: spec.number(2),
+        alpha: spec.number(3),
+        beta: spec.number(4),
+        seasonality: spec.param(5) == 1,
+    }
+}
+
+fn fmt_garch_price(v: f64) -> String {
+    if v >= 1000.0 {
+        fixed(v, 1)
+    } else if v >= 10.0 {
+        fixed(v, 2)
+    } else if v >= 0.1 {
+        fixed(v, 4)
+    } else {
+        fixed(v, 6)
+    }
+}
+
+fn fmt_garch_usd(v: f64) -> String {
+    if v >= 1_000_000.0 {
+        format!("{}M", fixed(v / 1_000_000.0, 2))
+    } else if v >= 10_000.0 {
+        format!("{}k", fixed(v / 1_000.0, 1))
+    } else if v >= 100.0 {
+        fixed(v, 0)
+    } else {
+        fixed(v, 2)
+    }
+}
+
+fn fmt_garch_units(v: f64) -> String {
+    if v >= 100.0 {
+        fixed(v, 1)
+    } else if v >= 1.0 {
+        fixed(v, 2)
+    } else if v >= 0.01 {
+        fixed(v, 4)
+    } else {
+        fixed(v, 6)
+    }
+}
+
+fn garch_bands_study(candles: &[Candle], spec: &StudySpec) -> (Vec<StudyLine>, Vec<StudyFill>, Vec<StudyMarker>, Vec<(&'static str, String)>) {
+    let cfg = garch_config(spec);
+    let show_shocks = spec.param(6) == 1;
+    let out = indicators::garch(candles, cfg);
+    let lines = vec![
+        StudyLine { width: 1.2, ..StudyLine::inked("upper", "Upper", out.upper, "#5b93ff") },
+        StudyLine { pattern: Pattern::Dotted, badge: false, ..StudyLine::inked("basis", "Anchor", out.basis, "#64748b") },
+        StudyLine { width: 1.2, ..StudyLine::inked("lower", "Lower", out.lower, "#5b93ff") },
+    ];
+    let fills = vec![StudyFill::between("upper", "lower", "fill", "#5b93ff1f")];
+    let mut markers = Vec::new();
+    if show_shocks {
+        for i in 1..candles.len() {
+            if out.shock[i] {
+                let up = candles[i].close >= candles[i - 1].close;
+                markers.push(StudyMarker {
+                    time: candles[i].open_time,
+                    above: up,
+                    text: String::new(),
+                    tone: Tone::Ink("#ff5a50"),
+                    plot: "shock",
+                    hollow: false,
+                });
+            }
+        }
+    }
+    let mut stats = Vec::new();
+    if out.sigma_next > 0.0 {
+        stats.push(("Regime", format!("{} ({}×)", out.regime.as_str(), fixed(out.regime_ratio, 2))));
+        stats.push(("σ", format!("{}%", fixed(out.sigma_next, 2))));
+        stats.push(("Stop", format!("{}% (L {} · S {})", fixed(out.stop_pct, 2), fmt_garch_price(out.long_stop), fmt_garch_price(out.short_stop))));
+        stats.push(("Size", format!("${} ({} u)", fmt_garch_usd(out.notional_usd), fmt_garch_units(out.units))));
+    }
+    (lines, fills, markers, stats)
+}
+
+fn garch_vol_study(candles: &[Candle], spec: &StudySpec) -> (Vec<StudyLine>, Vec<(&'static str, String)>) {
+    let cfg = garch_config(spec);
+    let out = indicators::garch(candles, cfg);
+    let bar_rgba: Vec<u32> = out
+        .shock
+        .iter()
+        .map(|&is_shock| if is_shock { 0xff5a_50cc } else { 0x6474_8b58 })
+        .collect();
+    let lines = vec![
+        StudyLine {
+            kind: LineType::Histogram,
+            color: Some("#64748b"),
+            badge: false,
+            bar_rgba: Some(bar_rgba),
+            ..StudyLine::line("ret", "|r| %", out.abs_return)
+        },
+        StudyLine {
+            pattern: Pattern::Dashed,
+            width: 1.2,
+            ..StudyLine::inked("normal", "σ∞", out.normal, "#ffb400")
+        },
+        StudyLine {
+            width: 1.8,
+            ..StudyLine::inked("sigma", "σ", out.sigma, "#5b93ff")
+        },
+    ];
+    let mut stats = Vec::new();
+    if out.sigma_next > 0.0 {
+        stats.push(("Regime", format!("{} ({}×)", out.regime.as_str(), fixed(out.regime_ratio, 2))));
+        stats.push(("σ next", format!("{}%", fixed(out.sigma_next, 2))));
+        stats.push(("σ∞", format!("{}%", fixed(out.sigma_long_run, 2))));
+        if cfg.mode == indicators::GarchMode::Ewma {
+            stats.push(("Model", "EWMA 0.94".to_string()));
+        } else {
+            stats.push(("α/β", format!("{}/{}", fixed(out.alpha, 2), fixed(out.beta, 2))));
+        }
+        if let Some(hl) = out.half_life {
+            stats.push(("Half-life", format!("{}b", fixed(hl, 1))));
+        }
+        stats.push(("Stop", format!("{}%", fixed(out.stop_pct, 2))));
+        stats.push(("Size", format!("${} ({} u)", fmt_garch_usd(out.notional_usd), fmt_garch_units(out.units))));
+        if out.seasonality_applied {
+            stats.push(("Session", "UTC norm".to_string()));
+        }
+    }
+    (lines, stats)
 }
 
 /// A bar's delta where the exchange reports its market buyers, else none: delta

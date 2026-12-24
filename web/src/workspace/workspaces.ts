@@ -542,7 +542,7 @@ function lookOf(layout: Layout): Look {
   if (!chart) return {};
   const kinds = chart.studies.split(',').filter(Boolean).map((s) => s.split(':')[0]!);
   const heat = [...(kinds.includes('liqheat') ? (['liq'] as const) : []), ...(kinds.includes('bookheat') ? (['book'] as const) : [])];
-  const overlays = ['ema', 'sma', 'vwap', 'avwap', 'bb', 'keltner', 'ichimoku'];
+  const overlays = ['ema', 'sma', 'vwap', 'avwap', 'bb', 'keltner', 'ichimoku', 'garchbands'];
   const lines = kinds.filter((k) => overlays.includes(k)).length;
   const subs = kinds.filter((k) => !overlays.includes(k) && !['liqheat', 'bookheat', 'vpvr', 'flow', 'bigtraders', 'volbubbles', 'keylevels', 'gex', 'sessions', 'moon', 'swingmap', 'vwaplevels', 'sessiontpo'].includes(k));
   return {

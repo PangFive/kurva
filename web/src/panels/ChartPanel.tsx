@@ -864,7 +864,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       const from = Date.now() - recorderSettings().days * 86_400_000;
       let flowHistory = panelFlowFeeds.get(id);
       if (!flowHistory) {
-        flowHistory = new FlowHistoryFeed();
+        flowHistory = new FlowHistoryFeed({ seedForming: true });
         panelFlowFeeds.set(id, flowHistory);
       }
       let dropped = false;
