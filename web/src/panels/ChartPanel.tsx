@@ -21,13 +21,12 @@ import { captureChart } from '../lib/capture';
 import { demoRate, forceFlatRenderer } from '../lib/demo';
 import { flowMarks, watchFlowMarks } from '../lib/flow-marks';
 import { watchBigTrades, type BigTradesWatch } from '../lib/big-trades-feed';
-import { fetchFootprint, flatten, foldMinutes, footprintUnitPatch, fromHours, recordedMarkets, withFootprintUnit, type Levels } from '../lib/footprint';
+import { fetchFootprint, flatten, foldMinutes, fromHours, recordedMarkets, withFootprintUnit, type Levels } from '../lib/footprint';
 import { formulaOf, formulaRuns } from '../lib/formulas';
 import { replayFootprint, REPLAY_SPEEDS, REPLAY_STEPS } from '../lib/replay';
 import { recordable, recorderSettings } from '../lib/fp-settings';
 /** The recorder, the trade streams and the minute book: a chunk of its own, loaded when a chart needs one (lib/fp-kit). */
 type FpKit = typeof import('../lib/fp-kit');
-import { FOOTPRINT_EXTRAS, FOOTPRINT_MODES } from '../workspace/model';
 import { intervalBit, offOn } from '../lib/study-visibility';
 import { useDismiss } from '../lib/dismiss';
 import { confirmDialog } from '../lib/dialog';
@@ -39,6 +38,7 @@ import { readPref, writePref } from '../lib/prefs';
 import { candleStyles } from '../lib/theme';
 import { ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
 import { WatchlistToggle } from '../components/WatchlistToggle';
+import { FootprintQuick } from '../components/FootprintQuick';
 import { HeatmapQuick } from '../components/HeatmapQuick';
 import { liquidationVenues } from '../lib/liquidation-venues';
 import { formatAlertTime, formatClock, formatDateTime, formatFileTime, timeZone, zoneLabel } from '../lib/timezone';
@@ -335,9 +335,6 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   useDismiss(tpoMenu, () => setTpoMenu(null));
   const [typeMenu, setTypeMenu] = createSignal<number | null>(null);
   useDismiss(typeMenu, () => setTypeMenu(null));
-  /** A folded toolbar's footprint options, open at this x in it. */
-  const [footprintMenu, setFootprintMenu] = createSignal<number | null>(null);
-  useDismiss(footprintMenu, () => setFootprintMenu(null));
   useDismiss(menu, () => setMenu(null));
   useDismiss(alertMenu, () => setAlertMenu(null));
   useDismiss(tfMenu, () => setTfMenu(null));
@@ -1721,7 +1718,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         props.panel.footprintStats,
         props.panel.footprintProfile,
         props.panel.footprintStatsRow ?? '',
-        props.panel.footprintSignals ?? false,
+        props.panel.footprintSignals !== false,
         props.panel.footprintNakedPoc ?? false,
         props.panel.footprintSignalKinds ?? 23,
       ]
@@ -2431,7 +2428,6 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       for (let i = 1; i <= TOOLBAR_FOLDS; i += 1) bar.classList.toggle(`fold${i}`, i <= n);
       if (bar.scrollWidth <= bar.clientWidth) break;
     }
-    if (folds < 3) setFootprintMenu(null);
     fitKey = toolbarKey();
   };
   // What the last fit saw: the bar's width, how wide its content ran, and how much it holds. Observers and
@@ -2473,62 +2469,6 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       () => queueFit(true),
       { defer: true },
     ),
-  );
-  /** A footprint's options: on the toolbar while there is room, else in a menu under a button. */
-  const footprintOptions = () => (
-    <>
-      <select
-        class="tb"
-        value={props.panel.footprintMode}
-        data-tip="How a level reads: the two sides apart, their difference, or everything that traded there"
-        onChange={(e) => patchPanel(id, { footprintMode: e.currentTarget.value })}
-      >
-        <For each={FOOTPRINT_MODES}>
-          {(m) => (
-            <option value={m.value} selected={props.panel.footprintMode === m.value}>
-              {tl(m.label)}
-            </option>
-          )}
-        </For>
-      </select>
-      <select
-        class="tb"
-        value={props.panel.footprintUnit}
-        data-tip="Counted in coins, dollars, or trade count"
-        onChange={(e) => patchPanel(id, footprintUnitPatch(props.panel.footprintConfig, e.currentTarget.value))}
-      >
-        <option value="coins" selected={props.panel.footprintUnit === 'coins'}>
-          {tl('Coins')}
-        </option>
-        <option value="usd" selected={props.panel.footprintUnit === 'usd'}>
-          USD
-        </option>
-        <option value="trades" selected={props.panel.footprintUnit === 'trades'}>
-          Trades
-        </option>
-      </select>
-      <For each={FOOTPRINT_EXTRAS}>
-        {(extra) => (
-          <button class="tb" classList={{ on: props.panel[extra.key] }} data-tip={extra.tip} onClick={() => patchPanel(id, { [extra.key]: !props.panel[extra.key] })}>
-            {tl(extra.label)}
-          </button>
-        )}
-      </For>
-      <input
-        class="box num"
-        style={{ width: '58px' }}
-        data-tip={tlf('Ticks a row covers. Empty fits the rows to the zoom so every row carries its number. One tick is {0}', recorded().get(market()) ?? 1)}
-        value={props.panel.footprintTicks || ''}
-        placeholder={tl('auto')}
-        onChange={(e) => {
-          const ticks = Number(e.currentTarget.value);
-          patchPanel(id, { footprintTicks: Number.isFinite(ticks) && ticks >= 0 ? Math.min(1_000, Math.round(ticks)) : 0 });
-        }}
-      />
-      <button class="tb" data-tip="Footprint settings (Inputs, Style, Visibility)" onClick={() => setOverlay({ kind: 'footprintSettings', panelId: id })}>
-        {tl('Settings')}
-      </button>
-    </>
   );
   const isMaximized = () => tabsOf(doc.root, id)?.panels.includes(maximized() ?? '') === true;
   const symbolPill = () => (
@@ -2640,19 +2580,11 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         </button>
         </Show>
         <Show when={footprintOn()}>
-          <span class="fp-inline">{footprintOptions()}</span>
-          <button
-            class="tb fp-fold"
-            data-tip="The footprint's options"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              const left = e.currentTarget.offsetLeft - bar.scrollLeft;
-              setFootprintMenu((v) => (v === null ? left : null));
-            }}
-          >
-            <span>{tl('Options')}</span>
-            <Icon name="chevron" size={10} />
-          </button>
+          <FootprintQuick
+            panel={props.panel}
+            tickSize={recorded().get(market()) ?? 1}
+            onOpenSettings={() => setOverlay({ kind: 'footprintSettings', panelId: id })}
+          />
         </Show>
         <Show when={tpoShown()}>
           <button
@@ -2730,14 +2662,6 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         <LiveBadge market={market()} live={status().live} relayed={status().relayed} latency={status().latency} historyRelayed={status().historyRelayed} price={price()} replay={replaying()} />
         <PanelHeadEnd panelId={id} />
       </div>
-
-      <Show when={footprintMenu()} keyed>
-        {(left) => (
-          <div class="menu fp-menu" ref={fitMenu} style={{ left: `${left}px`, top: 'var(--bar-chart)' }} onPointerDown={(e) => e.stopPropagation()}>
-            <div class="group">{footprintOptions()}</div>
-          </div>
-        )}
-      </Show>
 
       <Show when={typeMenu()} keyed>
         {(left) => (

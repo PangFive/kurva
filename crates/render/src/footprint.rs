@@ -913,6 +913,19 @@ fn table(f: &mut Frame, view: &View<'_>, all: &[(f64, &Bar)], shown: &[(f32, &Ba
         .collect();
     let loudest_volume = figures.iter().map(|v| v.3).fold(0.0_f64, f64::max);
     let loudest_delta = figures.iter().map(|v| (v.1 - v.2).abs()).fold(0.0_f64, f64::max);
+    // Uniform pinned left column for row labels so every row aligns cleanly and
+    // scrolling bar figures never collide with or paint on top of the row names.
+    let show_labels = row >= 10.0;
+    let label_size = 11.0_f32.min((row - 2.0).max(8.0));
+    let max_chars = names.iter().map(|n| n.chars().count()).max().unwrap_or(6) as f32;
+    let label_w = if show_labels {
+        (max_chars * char_share(view) * label_size + 18.0).ceil().clamp(66.0, (view.plot.w * 0.35).max(66.0))
+    } else {
+        0.0
+    };
+    let label_clip = Rect { x: view.plot.x, y: top, w: label_w, h: view.table };
+    let data_x = view.plot.x + label_w;
+    let data_clip = Rect { x: data_x, y: top, w: (view.plot.right() - data_x).max(0.0), h: view.table };
     let written = view.bar_spacing >= 44.0;
     for &(x, buy, sell, volume, running, trades, avg) in &figures {
         let delta = buy - sell;
@@ -931,6 +944,14 @@ fn table(f: &mut Frame, view: &View<'_>, all: &[(f64, &Bar)], shown: &[(f32, &Ba
             })
             .collect();
         let (left, width) = (x - view.bar_spacing / 2.0 + 1.0, view.bar_spacing - 2.0);
+        let c_left = left.max(data_x);
+        let c_right = (left + width).min(view.plot.right());
+        if c_right <= c_left {
+            continue;
+        }
+        let vis_w = c_right - c_left;
+        let center_x = left + width / 2.0;
+        let draw_text = written && center_x >= data_x + 4.0 && vis_w >= 20.0;
         for (r, (text, sign, share)) in cells.into_iter().enumerate() {
             let y = top + r as f32 * row;
             let color = match sign {
@@ -940,23 +961,27 @@ fn table(f: &mut Frame, view: &View<'_>, all: &[(f64, &Bar)], shown: &[(f32, &Ba
             };
             let alpha = ((0.08 + 0.42 * share.min(1.0)) * 255.0) as u8;
             let fill = color.with_alpha(alpha);
-            f.rect(left, y + 1.0, width, (row - 2.0).max(1.0), fill);
-            if written {
+            f.rect(c_left, y + 1.0, vis_w, (row - 2.0).max(1.0), fill);
+            if draw_text {
                 if let Some(size) = fitted_up_to(view, &text, width, row, 11.0) {
                     let ink = cell_ink(fill.over(t.background), t.text);
-                    f.text(left + width / 2.0, y + row / 2.0, text, ink, Align::Center, Baseline::Middle, size, None, Some(view.plot));
+                    f.text(center_x, y + row / 2.0, text, ink, Align::Center, Baseline::Middle, size, None, Some(data_clip));
                     f.weigh_last(500);
                 }
             }
         }
     }
-    // The names, in boxes over the left edge.
-    if row >= NUMBER_HEIGHT {
+    // Pinned left label column: opaque background, clean vertical separator, aligned row names.
+    if show_labels {
+        f.rect(view.plot.x, top + 1.0, label_w, (view.table - 1.0).max(0.0), t.background);
+        f.vline(data_x, top, view.plot.bottom(), 1.0, t.border);
         for (r, name) in names.iter().enumerate() {
             let y = top + r as f32 * row;
-            let wide = name.chars().count() as f32 * char_share(view) * 11.0 + 12.0;
-            f.rect(view.plot.x, y + 1.0, wide, (row - 2.0).max(1.0), t.background.with_alpha(235));
-            f.text(view.plot.x + 6.0, y + row / 2.0, (*name).to_string(), t.text.with_alpha(200), Align::Left, Baseline::Middle, 11.0_f32.min(row - 2.0), None, Some(view.plot));
+            if r > 0 {
+                f.hline(view.plot.x, data_x, y, 1.0, t.border.with_alpha(95));
+            }
+            f.text(view.plot.x + 8.0, y + row / 2.0, (*name).to_string(), t.text.with_alpha(230), Align::Left, Baseline::Middle, label_size, None, Some(label_clip));
+            f.weigh_last(500);
         }
     }
 }
@@ -1500,7 +1525,7 @@ mod tests {
         let view = View { plot, bar_spacing: 80.0, table, char_width: 6.0, theme: &theme, x: &x, y: &y };
         let bar = Bar { levels: vec![(98.0, 7.0, 1.0), (99.0, 6.0, 1.0), (100.0, 5.0, 1.0), (101.0, 4.0, 1.0), (102.0, 3.0, 1.0)], ..Default::default() };
         paint(&mut f, &view, &[(0.0, &bar)], Options { mode: Mode::Total, value_area: false, stats: true, profile: true }, 1.0);
-        let table_text = |t: &&crate::paint::TextCmd| t.clip == Some(plot);
+        let table_text = |t: &&crate::paint::TextCmd| t.clip.is_some_and(|c| (c.y - top).abs() < 0.5 && (c.bottom() - plot.bottom()).abs() < 0.5);
         assert_eq!(f.texts.iter().filter(table_text).count(), TABLE_ROWS.len() * 2, "a name and a figure a row, in the table");
         for text in f.texts.iter().filter(|t| !table_text(t)) {
             assert_eq!(text.clip.map(|c| c.bottom()), Some(top), "{} stops at the table", text.text);
@@ -1510,6 +1535,42 @@ mod tests {
         let written: Vec<&str> = f.texts.iter().filter(|t| !table_text(t)).map(|t| t.text.as_str()).collect();
         assert!(!written.contains(&"8.00") && !written.contains(&"7.00"), "{written:?}");
         assert!(written.contains(&"5.00"), "the rows above it still are: {written:?}");
+    }
+
+    #[test]
+    fn table_labels_align_in_pinned_column_and_never_overlap_cells() {
+        let theme = Theme::default();
+        let plot = Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 };
+        let table = table_height(TABLE_ROW, plot.h);
+        let mut f = Frame::default();
+        f.begin(400.0, 300.0, 1.0, theme.background);
+        // Bar 0 sits directly underneath the left label gutter; Bar 1 sits safely to its right.
+        let x = |l: f64| 20.0 + l as f32 * 140.0;
+        let y = |p: f64| 180.0 - (p as f32 - 99.0) * 40.0;
+        let view = View { plot, bar_spacing: 80.0, table, char_width: 6.0, theme: &theme, x: &x, y: &y };
+        let b = bar();
+        paint(&mut f, &view, &[(0.0, &b), (1.0, &b)], Options { mode: Mode::Delta, value_area: false, stats: true, profile: false }, 1.0);
+
+        let labels: Vec<&crate::paint::TextCmd> = f.texts.iter().filter(|t| TABLE_ROWS.contains(&t.text.as_str())).collect();
+        assert_eq!(labels.len(), TABLE_ROWS.len());
+        let first_clip = labels[0].clip.expect("labels share a uniform pinned column clip");
+        for l in &labels {
+            assert_eq!(l.x, labels[0].x, "every row label starts at the same x");
+            assert_eq!(l.clip, Some(first_clip), "every row label shares identical column width");
+        }
+        // Data cells in the table must be clipped strictly to the right of the label column.
+        let top = plot.bottom() - table;
+        let cell_texts: Vec<&crate::paint::TextCmd> = f
+            .texts
+            .iter()
+            .filter(|t| t.y >= top && !TABLE_ROWS.contains(&t.text.as_str()))
+            .collect();
+        assert_eq!(cell_texts.len(), TABLE_ROWS.len(), "bar 0 under the gutter is suppressed; bar 1 is shown");
+        for c in &cell_texts {
+            let clip = c.clip.expect("cell text has data clip");
+            assert!(clip.x >= first_clip.right() - 0.1, "cell clip starts at or right of label column");
+            assert!(c.x >= first_clip.right(), "cell text never overlaps label column");
+        }
     }
 
     #[test]

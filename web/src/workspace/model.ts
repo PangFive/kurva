@@ -420,13 +420,13 @@ export function newPanel(type: PanelType, from?: Partial<Pick<PanelBase, 'link' 
   const base = { id: uid(type), link: from?.link ?? null, market: from?.market ?? DEFAULT_MARKET, timeframe: from?.timeframe ?? DEFAULT_TIMEFRAME };
   switch (type) {
     case 'chart':
-      return { ...base, type, studies: DEFAULT_STUDIES, hidden: 'ribbon,volume,liquidations', removed: 'ribbon,volume,liquidations', studyStyles: {}, log: false, paneWeights: '', tpo: '', footprint: false, footprintMode: 'ba', footprintUnit: 'coins', footprintTicks: 0, footprintValueArea: false, footprintStats: true, footprintProfile: false, tpoSettings: {}, tpoEdits: '', legendShut: false, heatScale: HEAT_SCALE };
+      return { ...base, type, studies: DEFAULT_STUDIES, hidden: 'ribbon,volume,liquidations', removed: 'ribbon,volume,liquidations', studyStyles: {}, log: false, paneWeights: '', tpo: '', footprint: false, footprintMode: 'ba', footprintUnit: 'coins', footprintTicks: 0, footprintValueArea: false, footprintStats: true, footprintProfile: false, footprintSignals: true, tpoSettings: {}, tpoEdits: '', legendShut: false, heatScale: HEAT_SCALE };
     case 'watchlist':
       return { ...base, type, markets: [...DEFAULT_WATCHLIST], collapsed: [], flags: {} };
     case 'tpo':
       // Profiles read cleanest bare, as MMT draws them: no studies under them,
       // and daily profiles of 30-minute brackets, the usual daily TPO.
-      return { ...base, timeframe: from?.timeframe ?? '30m', id: uid('chart'), type: 'chart', studies: '', hidden: '', removed: '', studyStyles: {}, log: false, paneWeights: '', tpo: '1d', footprint: false, footprintMode: 'delta', footprintUnit: 'coins', footprintTicks: 0, footprintValueArea: false, footprintStats: true, footprintProfile: false, tpoSettings: {}, tpoEdits: '', legendShut: false, heatScale: HEAT_SCALE };
+      return { ...base, timeframe: from?.timeframe ?? '30m', id: uid('chart'), type: 'chart', studies: '', hidden: '', removed: '', studyStyles: {}, log: false, paneWeights: '', tpo: '1d', footprint: false, footprintMode: 'delta', footprintUnit: 'coins', footprintTicks: 0, footprintValueArea: false, footprintStats: true, footprintProfile: false, footprintSignals: true, tpoSettings: {}, tpoEdits: '', legendShut: false, heatScale: HEAT_SCALE };
     case 'values':
       return { ...base, type, basis: 'volume' };
     case 'liquidations':

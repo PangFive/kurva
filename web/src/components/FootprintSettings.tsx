@@ -262,9 +262,9 @@ export function FootprintSettings(props: { panel: ChartPanelState; onClose(): vo
           {toggle('POC migration', cfg().pocMig, (pocMig) => update({ pocMig }))}
           {toggle('Naked POCs', props.panel.footprintNakedPoc === true, (on) => patchPanel(props.panel.id, { footprintNakedPoc: on }))}
           {toggle('Large-trade cells', cfg().large, (large) => update({ large }))}
-          {toggle('Signals', props.panel.footprintSignals === true, (on) => patchPanel(props.panel.id, { footprintSignals: on }))}
+          {toggle('Signals', props.panel.footprintSignals !== false, (on) => patchPanel(props.panel.id, { footprintSignals: on }))}
         </div>
-        <Show when={props.panel.footprintSignals === true}>
+        <Show when={props.panel.footprintSignals !== false}>
           <div class="isd-grid">
             <For each={SIGNAL_KINDS}>{(k) => toggle(k.label, (kinds() & k.bit) !== 0, (on) => setKind(k.bit, on))}</For>
           </div>
