@@ -2365,7 +2365,7 @@ impl Chart {
         if x < 0.0 || x >= pane.plot.w || y < pane.plot.y || y > pane.plot.bottom() {
             return String::new();
         }
-        let in_book_profile = x >= pane.plot.right() - pane.plot.w * 0.13 - 8.0;
+        let in_book_profile = x >= pane.plot.right() - pane.plot.w * crate::heatmap::PROFILE_SHARE - 8.0;
         let price = pane.scale.price(f64::from(y));
         let slot = self.time.logical(f64::from(x)).round() as i64;
         // Past the last bar there is no history to read, only the book's tape.
@@ -2374,6 +2374,18 @@ impl Chart {
         let latest_time = self.times.last().copied().map(|t| t as i64).or(time).unwrap_or(0);
         let (bar_close, bar_pct) = self.bars_close_pct(slot.min(self.bars.len() as i64 - 1));
         let x_of = |t: i64| time_to_logical(&self.times, t as f64).map(|l| self.time.x(l) as f32);
+
+        // Compact grid radii shared across Order Book, Liquidation, and Options heatmaps
+        // (capped at 5 columns max: rc <= 2):
+        // Small = 3x3, Medium (default) = 5x5, Large = 5x7, Extra large = 5x9.
+        let magnifier_radii = |size: usize| -> (usize, usize) {
+            match size {
+                0 => (1, 1),
+                2 => (2, 3),
+                3 => (2, 4),
+                _ => (2, 2),
+            }
+        };
 
         let try_book_or_liq = |layer: usize, kind: StudyKind, name: &str, require_mag: bool| -> Option<String> {
             if in_book_profile {
@@ -2393,12 +2405,7 @@ impl Chart {
             }
             let mag_idx = if kind == StudyKind::BookHeat { 14 } else { 12 };
             let mag_size = spec.params.get(mag_idx).copied().unwrap_or(1.0) as usize;
-            let (rc, rr) = match mag_size {
-                0 => (1, 1),
-                2 => (3, 4),
-                3 => (4, 5),
-                _ => (2, 3),
-            };
+            let (rc, rr) = magnifier_radii(mag_size);
             let taped = (layer == 1).then(|| crate::book_tape::hit(pane.plot, &x_of, self.time.bar_spacing as f32, grid, &s, &self.book_tape, self.newest_span(), x, price, rc, rr)).flatten();
             let found = match taped {
                 Some(hit) => Some((hit.matrix, if grid.max > 0.0 { grid.max } else { hit.max }, hit.live)),
@@ -2467,7 +2474,8 @@ impl Chart {
                     }
                 }
             }
-            self.options_heatmap.matrix_json(price, Some(ht), cur_price, latest_time, bar_close, bar_pct, s, 2, 3)
+            let (rc, rr) = magnifier_radii(usize::from(s.magnifier_size));
+            self.options_heatmap.matrix_json(price, Some(ht), cur_price, latest_time, bar_close, bar_pct, s, rc, rr)
         };
 
         for require_mag in [true, false] {
@@ -4222,10 +4230,20 @@ impl Chart {
                     let x_of = |t: i64| time_to_logical(&self.times, t as f64).map(|l| self.time.x(l) as f32);
                     let y = |p: f64| price.scale.y(p) as f32;
                     let now_ms = pinned.as_ref().map_or_else(|| self.wall_now_ms(), |(_, _, t)| *t);
-                    // A character at the tag's size, a touch wider for its weight.
-                    let char_width = self.char_width * 10.5 / self.theme.font_px.max(1.0) * 1.05;
+                    // A character at the tag's size; `walls::paint` accounts for proportional glyph widths.
+                    let char_width = self.char_width * 10.5 / self.theme.font_px.max(1.0);
+                    let has_right_profile = (s.profile && s.show != 1)
+                        || self.shown_spec(StudyKind::LiqHeat).is_some_and(|ls| {
+                            let ls = Self::heatmap_settings(ls);
+                            ls.profile && ls.show != 1 && !self.heatmaps[0].is_empty()
+                        });
+                    let right_inset = if has_right_profile {
+                        price.plot.w * crate::heatmap::PROFILE_SHARE + 4.0
+                    } else {
+                        0.0
+                    };
                     f.clip(Some(price.plot));
-                    *self.wall_boxes.borrow_mut() = crate::walls::paint(f, price.plot, &x_of, &y, grid.step, active_profile.as_ref(), &walls, char_width, self.selected_wall, now_ms);
+                    *self.wall_boxes.borrow_mut() = crate::walls::paint(f, price.plot, &x_of, &y, grid.step, active_profile.as_ref(), &walls, char_width, self.selected_wall, now_ms, right_inset);
                     f.clip(None);
                     if let Some((wp, _)) = self.selected_wall {
                         let (band_lo, band_hi) = crate::walls::band_for(wp, grid.step, active_profile.as_ref());

@@ -121,7 +121,7 @@ const arrow = (time: number, at: number, buy: boolean, color: string): Shape => 
   kind: buy ? 'markup' : 'markdown',
   points: [{ time, price: at }],
   label: null,
-  style: { color, atBar: true },
+  style: { color, atBar: true, shareKind: 'fill' },
 });
 
 /** A line a drag acts on: what it is, for whom, and what ChartPanel does when it is let go. */
@@ -164,7 +164,7 @@ function build(index: Map<string, string[]>): Record<string, Shape[]> {
   for (const [key, d] of Object.entries(drafts())) {
     const markets = index.get(`${d.account.venue}-perp|${d.coin}`);
     if (!markets) continue;
-    const list = d.lines.filter((l) => l.price > 0).map((l) => handle(level(l.price, l.label ? `Preview · ${l.label}` : '', tone[l.tone], 'dashed', 1), { live: 'draft', draft: key, field: l.field ?? '' }));
+    const list = d.lines.filter((l) => l.price > 0).map((l) => handle(level(l.price, l.label ? `Preview · ${l.label}` : '', tone[l.tone], 'dashed', 1), { live: 'draft', draft: key, field: l.field ?? '', shareKind: 'order' }));
     for (const m of markets) (out[m] ??= []).push(...list);
   }
   return out;
@@ -190,10 +190,10 @@ function shapesOf(
     // The mark, from what the position is up or down: the account's own exchange's price, not the chart's.
     const mark = p.entry + p.pnl / p.size;
     // Only what matters at a glance: the side, the size, how it stands. The price is on the axis.
-    out.push(handle(level(p.entry, `${p.size > 0 ? 'Long' : 'Short'} ${coins(p.size, dec)} · ${usd(p.pnl, true)} (${pct(p.roe)})${c.who}`, tone, 'dashed', 1.5), { live: 'entry', account: a.id, coin, mark, long: p.size > 0 ? 1 : 0, entry: p.entry, size: p.size, margin: p.margin }));
+    out.push(handle(level(p.entry, `${p.size > 0 ? 'Long' : 'Short'} ${coins(p.size, dec)} · ${usd(p.pnl, true)} (${pct(p.roe)})${c.who}`, tone, 'dashed', 1.5), { live: 'entry', shareKind: 'position', account: a.id, coin, mark, long: p.size > 0 ? 1 : 0, entry: p.entry, size: p.size, margin: p.margin }));
     const liq = liqOf(a, p);
     // Where it is anywhere near: a line far off the chart only squeezes its scale.
-    if (liq && liq > 0 && Math.abs(liq - p.entry) / p.entry < 0.5) out.push(level(liq, `Liq.${p.liquidation ? '' : ' est.'}${c.who}`, c.warn, 'dashed'));
+    if (liq && liq > 0 && Math.abs(liq - p.entry) / p.entry < 0.5) out.push(handle(level(liq, `Liq.${p.liquidation ? '' : ' est.'}${c.who}`, c.warn, 'dashed'), { shareKind: 'position' }));
   }
 
   for (const o of s.orders.filter((x) => x.coin === coin)) {
@@ -202,8 +202,8 @@ function shapesOf(
     if (isExit(o) || o.trigger !== null) {
       const tp = /take profit/i.test(o.kind);
       const label = o.reduceOnly ? `${tp ? 'TP' : 'SL'} ${coins(o.size, dec)}` : `Stop ${o.buy ? 'buy' : 'sell'} ${coins(o.size, dec)}`;
-      out.push(handle(level(at, `${label}${c.who}`, o.reduceOnly ? (tp ? c.bull : c.bear) : o.buy ? c.bull : c.bear, 'dotted'), { live: 'order', account: a.id, coin, oid: String(o.oid) }));
-    } else out.push(handle(level(at, `${o.buy ? 'Buy' : 'Sell'} ${coins(o.size, dec)}${c.who}`, o.buy ? c.bull : c.bear, 'dashed'), { live: 'order', account: a.id, coin, oid: String(o.oid) }));
+      out.push(handle(level(at, `${label}${c.who}`, o.reduceOnly ? (tp ? c.bull : c.bear) : o.buy ? c.bull : c.bear, 'dotted'), { live: 'order', shareKind: 'order', account: a.id, coin, oid: String(o.oid) }));
+    } else out.push(handle(level(at, `${o.buy ? 'Buy' : 'Sell'} ${coins(o.size, dec)}${c.who}`, o.buy ? c.bull : c.bear, 'dashed'), { live: 'order', shareKind: 'order', account: a.id, coin, oid: String(o.oid) }));
   }
 
   const book = trade.books()[placeOf(a)]?.[coin];
@@ -214,7 +214,7 @@ function shapesOf(
     const done = `${coins(x.filled, dec)} / ${coins(sp.size, dec)}`;
     if (sp.kind === 'when') {
       // A price it waits for, on this coin: a line at the level.
-      for (const k of sp.conditions) if (k.kind === 'price' && k.coin === coin) out.push(level(k.value, `When ${k.above ? 'over' : 'under'}: ${side} ${coins(sp.size, dec)}${c.who}`, c.accent, 'dotted'));
+      for (const k of sp.conditions) if (k.kind === 'price' && k.coin === coin) out.push(handle(level(k.value, `When ${k.above ? 'over' : 'under'}: ${side} ${coins(sp.size, dec)}${c.who}`, c.accent, 'dotted'), { shareKind: 'order' }));
       continue;
     }
     // Where it has got: at what it filled at so far, or where it is working (a chase's price), or the book's middle.
@@ -224,10 +224,10 @@ function shapesOf(
     const end = sp.kind === 'twap' ? x.started + sp.minutes * 60_000 : sp.kind === 'chase' && sp.minutes > 0 ? x.started + sp.minutes * 60_000 : ahead;
     const avg = x.avg > 0 ? ` · avg ${price(x.avg)}` : '';
     // Its time on the chart, from its start to its end: how far through it is, where it filled.
-    out.push(span(x.started, Math.max(end, c.now), at, `${KIND[sp.kind] ?? sp.kind} ${side} ${done}${avg} · ${x.detail}${c.who}`, c.accent, 'solid', 2));
+    out.push(handle(span(x.started, Math.max(end, c.now), at, `${KIND[sp.kind] ?? sp.kind} ${side} ${done}${avg} · ${x.detail}${c.who}`, c.accent, 'solid', 2), { shareKind: 'order' }));
     if (sp.kind === 'twap' && sp.bounds) {
-      out.push(span(x.started, end, sp.bounds.low, `TWAP low ${price(sp.bounds.low)}`, c.accent, 'dotted'));
-      out.push(span(x.started, end, sp.bounds.high, `TWAP high ${price(sp.bounds.high)}`, c.accent, 'dotted'));
+      out.push(handle(span(x.started, end, sp.bounds.low, `TWAP low ${price(sp.bounds.low)}`, c.accent, 'dotted'), { shareKind: 'order' }));
+      out.push(handle(span(x.started, end, sp.bounds.high, `TWAP high ${price(sp.bounds.high)}`, c.accent, 'dotted'), { shareKind: 'order' }));
     }
   }
   return out;

@@ -275,20 +275,41 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
       else localStorage.setItem('muara.wl.detailHeight', String(h));
     } catch {}
   };
-  const onSplitDown = (e: PointerEvent) => {
-    if (e.button !== 0 || !detailOpen()) return;
-    e.preventDefault();
+  let headDragged = false;
+  const startDetailResize = (e: PointerEvent, fromHead: boolean) => {
+    if ((e.pointerType === 'mouse' && e.button !== 0) || !detailOpen()) return;
+    if (!fromHead) e.preventDefault();
+    const target = e.currentTarget as HTMLElement | null;
+    const pid = e.pointerId;
+    try { target?.setPointerCapture(pid); } catch {}
     const y0 = e.clientY;
     const h0 = detailBodyRef?.offsetHeight ?? detailHeight() ?? 300;
-    const maxH = Math.max(120, (panelRoot?.clientHeight ?? 680) - 180);
-    setSplitDrag(true);
+    const maxH = Math.max(140, (panelRoot?.clientHeight ?? 680) - 140);
+    let active = !fromHead;
+    if (active) setSplitDrag(true);
     const onMove = (ev: PointerEvent) => {
-      const next = Math.round(Math.min(maxH, Math.max(60, h0 + (y0 - ev.clientY))));
+      if (ev.pointerId !== pid) return;
+      const dy = y0 - ev.clientY;
+      if (!active) {
+        if (Math.abs(dy) < 5) return;
+        active = true;
+        setSplitDrag(true);
+      }
+      ev.preventDefault();
+      const next = Math.round(Math.min(maxH, Math.max(60, h0 + dy)));
       setDetailHeight(next);
     };
-    const onUp = () => {
-      setSplitDrag(false);
-      saveDetailHeight(detailHeight());
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
+      try { target?.releasePointerCapture(pid); } catch {}
+      if (active) {
+        setSplitDrag(false);
+        saveDetailHeight(detailHeight());
+        if (fromHead) {
+          headDragged = true;
+          setTimeout(() => (headDragged = false), 80);
+        }
+      }
       removeEventListener('pointermove', onMove);
       removeEventListener('pointerup', onUp);
       removeEventListener('pointercancel', onUp);
@@ -297,6 +318,8 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
     addEventListener('pointerup', onUp);
     addEventListener('pointercancel', onUp);
   };
+  const onSplitDown = (e: PointerEvent) => startDetailResize(e, false);
+  const onDetailHeadDown = (e: PointerEvent) => startDetailResize(e, true);
 
   // The card's lower half, as the reference's: the pair's liquidations over 24
   // hours, its returns from a week to a year, and its technical rating on the
@@ -758,7 +781,7 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
           const posPct = Math.max(0, Math.min(100, ((d().lastPrice - d().low24h) / span) * 100));
           const dec = digits(detailMarket(), d().lastPrice);
           return (
-            <div class="mx-detail" classList={{ shut: !detailOpen() }}>
+            <div class="mx-detail" classList={{ shut: !detailOpen(), sized: detailHeight() != null }}>
               <Show when={detailOpen()}>
                 <div
                   class="mx-detail-split"
@@ -770,7 +793,15 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
                   onDblClick={() => saveDetailHeight(null)}
                 />
               </Show>
-              <button class="mx-detail-head" onClick={toggleDetailOpen}>
+              <button
+                class="mx-detail-head"
+                classList={{ dragging: splitDrag() }}
+                onPointerDown={onDetailHeadDown}
+                onClick={() => {
+                  if (headDragged) return;
+                  toggleDetailOpen();
+                }}
+              >
                 {(() => {
                   const coin = baseCoin(detailMarket());
                   return <Logo src={coinLogoOf(coin)} label={coin} size={18} />;
@@ -788,6 +819,7 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
               <Show when={detailOpen()}>
                 <div
                   class="mx-detail-body"
+                  classList={{ sized: detailHeight() != null }}
                   ref={detailBodyRef}
                   style={detailHeight() != null ? { height: `${detailHeight()}px` } : undefined}
                 >

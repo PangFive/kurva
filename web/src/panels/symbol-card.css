@@ -23,8 +23,10 @@
 .sc-verdict > span { font-size: .625rem; white-space: nowrap; }
 
 
-/* The card holds at most a little over half the panel and scrolls inside, so
-   the list above keeps rows to scroll through, as the reference keeps them. */
+/* The card holds at most a little over half the panel by default and scrolls inside,
+   so the list above keeps rows to scroll through; once the user drags it, allow it up
+   to almost the full panel while keeping the header + at least one row visible. */
 .wl .mx-detail { display: flex; flex-direction: column; flex: 0 0 auto; min-height: 0; max-height: 58%; }
+.wl .mx-detail.sized { max-height: calc(100% - 112px); }
 .wl .mx-detail-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.wl .wl-list, .wl .mkl { flex: 1 1 0; min-height: 96px; }
+.wl .wl-list, .wl .mkl { flex: 1 1 0; min-height: 48px; }

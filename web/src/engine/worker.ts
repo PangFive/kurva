@@ -15,7 +15,7 @@ import { concatCols, emptyCols, formingRows, intervalMs, lowerBound, openSeries,
 import type { RatioSeries } from './ratio';
 import { lacksUtcOf, marketInterval } from './intervals';
 import { nativeOf } from '../lib/native';
-import type { CallName, Calls, ChartEvent, ChartStatus, DailyBars, FormulaRun, FromWorker, IndicatorValues, PointerKind, StrategyDrawing, StudyDefinition, ToWorker } from './protocol';
+import type { CallName, Calls, ChartEvent, ChartStatus, DailyBars, DrawingShape, FormulaRun, FromWorker, IndicatorValues, PointerKind, StrategyDrawing, StudyDefinition, ToWorker } from './protocol';
 import { followLiquidations } from '../lib/liquidation-feed';
 import { serverTicker } from '../lib/liquidation-venues';
 import { coinOf, oiVenues, OpenInterestFeed } from './open-interest';
@@ -509,6 +509,8 @@ class Slot {
 
   /** The size it is drawn at, which a capture draws again larger. */
   private shown = { width: 0, height: 0, dpr: 1 };
+  /** Last drawings handed to the engine, so capture can temporarily omit fills/positions/orders without flickering. */
+  lastDrawings: DrawingShape[] = [];
 
   resize(width: number, height: number, dpr: number): void {
     this.shown = { width, height, dpr };
@@ -1855,17 +1857,39 @@ const MAX_CAPTURE_SCALE = 6;
  * pixels across. Nothing on screen changes: the engine goes back to the size it
  * was at the moment it is done.
  */
-async function captureCall({ id, wide, mark }: Calls['capture']['args']): Promise<Calls['capture']['result']> {
+async function captureCall({ id, wide, mark, hide }: Calls['capture']['args']): Promise<Calls['capture']['result']> {
   const slot = slots.get(id);
   if (!slot) throw new Error('that chart is not open');
   const { width, height, dpr } = slot.size();
   if (!(width > 0 && height > 0)) throw new Error('that chart has no size yet');
-  const scale = Math.min(MAX_CAPTURE_SCALE, Math.max(1, wide / (width * dpr)));
+  const byWidth = wide / (width * dpr);
+  const byHeight = wide / (height * dpr);
+  const scale = Math.min(MAX_CAPTURE_SCALE, Math.max(1, Math.min(byWidth, byHeight)));
   const [w, h] = [Math.round(width * dpr * scale), Math.round(height * dpr * scale)];
   const shapes = new OffscreenCanvas(w, h);
   const labels = new OffscreenCanvas(w, h);
   slot.flushLive();
-  slot.engine.draw_into(shapes, labels, scale, Date.now(), mark ?? true);
+  const hideAny = Boolean(hide && (hide.fills || hide.positions || hide.orders) && slot.lastDrawings.length > 0);
+  if (hideAny && hide) {
+    const filtered = slot.lastDrawings.filter((d) => {
+      const sk = d.style?.shareKind;
+      const liveTag = d.style?.live;
+      const isOverlay = d.id !== null && d.id <= -2_000_000;
+      const isFill = sk === 'fill' || (isOverlay && (d.kind === 'markup' || d.kind === 'markdown'));
+      const isPosition = sk === 'position' || liveTag === 'entry';
+      const isOrder = sk === 'order' || liveTag === 'order' || liveTag === 'draft';
+      if (hide.fills && isFill) return false;
+      if (hide.positions && isPosition) return false;
+      if (hide.orders && isOrder) return false;
+      return true;
+    });
+    slot.engine.set_drawings(filtered);
+  }
+  try {
+    slot.engine.draw_into(shapes, labels, scale, Date.now(), mark ?? true);
+  } finally {
+    if (hideAny) slot.engine.set_drawings(slot.lastDrawings);
+  }
   const out = new OffscreenCanvas(w, h);
   const ctx = out.getContext('2d');
   if (!ctx) throw new Error('this browser will not draw the picture');
@@ -2062,6 +2086,7 @@ function handle(msg: ToWorker): void {
       slot.engine.set_magnet(msg.value);
       break;
     case 'drawings': {
+      slot.lastDrawings = msg.list;
       slot.engine.set_drawings(msg.list);
       const vpTimes = msg.list
         .filter((d) => d.kind === 'vprofile')

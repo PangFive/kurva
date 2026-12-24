@@ -734,7 +734,7 @@ pub struct View<'a> {
 }
 
 /// How wide the density profile is, as a share of the plot.
-const PROFILE_SHARE: f32 = 0.13;
+pub const PROFILE_SHARE: f32 = 0.13;
 
 /// Shades a gradient is cut into: past the eight bits a colour has, more is not seen.
 const SHADES: usize = 1024;
@@ -1018,6 +1018,10 @@ pub fn paint_with(f: &mut Frame, view: &View<'_>, grid: &Grid, s: Settings, rast
     // Where the tape takes over the newest column, still forming.
     let cut = tape.filter(|_| s.show != 2).and_then(|(tape, newest)| book_tape::split(view.x_of, view.bar_spacing, grid, &s, tape, newest)).map(|split| split.x);
     cut.hash(&mut hash);
+    // Keep GPU and CPU raster cache keys distinct so offscreen CPU screenshots
+    // (`draw_into`, which flips `gpu_heatmaps` to false) never reuse a GPU frame's
+    // key whose CPU `raster.pixels` buffer was left empty.
+    f.gpu_heatmaps.hash(&mut hash);
     let key = hash.finish();
     let shown = |span: Span| span.to as f32 >= plot.x && span.from as f32 <= plot.right();
 
@@ -1047,7 +1051,7 @@ pub fn paint_with(f: &mut Frame, view: &View<'_>, grid: &Grid, s: Settings, rast
             key,
         );
     } else {
-        if raster.key != key || raster.rows.len() != grid.prices.len() {
+        if raster.key != key || raster.rows.len() != grid.prices.len() || (s.show != 2 && raster.pixels.is_empty()) {
             raster.key = key;
             raster.rows.clear();
             raster.rows.resize(grid.prices.len(), 0.0);
@@ -2068,6 +2072,54 @@ mod tests {
         assert_eq!(f2.heatmaps[0].data_key, key1, "slider/gamma/palette changes reuse the cached RG32F tile");
         assert_ne!(f2.heatmaps[0].lut_key, f1.heatmaps[0].lut_key, "palette/opacity change refreshes the LUT");
         assert!((f2.heatmaps[0].gamma - 0.6).abs() < 1e-6);
+    }
+
+    #[test]
+    fn gpu_frame_then_cpu_capture_emits_image() {
+        let cols: Vec<(i64, Vec<(f64, f64)>)> = (0..12)
+            .map(|c| {
+                let t = 1_700_000_000_000 + c * 60_000;
+                (t, vec![(99.0, 40.0), (100.0, 90.0), (101.0, 65.0)])
+            })
+            .collect();
+        let grid = Grid::from_columns(&cols, 1.0);
+        let plot = Rect { x: 0.0, y: 0.0, w: 240.0, h: 120.0 };
+        let times = grid.times.clone();
+        let x = |t: i64| {
+            let i = times.partition_point(|v| *v < t) as f32;
+            Some(10.0 + i * 18.0)
+        };
+        let y = |p: f64| (120.0 * (102.0 - p) / 4.0) as f32;
+        let view = View {
+            plot,
+            x_of: &x,
+            y: &y,
+            bar_spacing: 18.0,
+            sides: Some((100.0, Color::hex(0x00c805), Color::hex(0xef4d01))),
+            background: BACKDROP,
+            close_at: None,
+            mid_at: None,
+            hover: None,
+            profile: None,
+        };
+        let mut raster = Raster::default();
+
+        // 1. Live WebGL2 frame populates raster.key via paint_gpu while leaving CPU raster.pixels empty.
+        let mut f_gpu = Frame::default();
+        f_gpu.begin(240.0, 120.0, 1.0, Color::hex(0x101116));
+        f_gpu.gpu_heatmaps = true;
+        paint(&mut f_gpu, &view, &grid, Settings::default(), &mut raster, 42);
+        assert!(!f_gpu.heatmaps.is_empty(), "GPU frame should emit HeatmapCmd");
+        assert!(f_gpu.images.is_empty(), "GPU frame should not emit CPU ImageCmd");
+
+        // 2. Immediate screenshot frame (`draw_into`) flips gpu_heatmaps=false with identical viewport & grid.
+        let mut f_cpu = Frame::default();
+        f_cpu.begin(240.0, 120.0, 2.0, Color::hex(0x101116));
+        f_cpu.gpu_heatmaps = false;
+        paint(&mut f_cpu, &view, &grid, Settings::default(), &mut raster, 42);
+        assert!(f_cpu.heatmaps.is_empty(), "CPU capture frame should not emit HeatmapCmd");
+        assert!(!f_cpu.images.is_empty(), "CPU capture frame must rasterize and emit ImageCmd");
+        assert!(f_cpu.images[0].pixels.iter().any(|&px| (px >> 24) > 0), "CPU capture image must contain visible heatmap pixels");
     }
 
     /// Every gradient's table over the backgrounds in PALETTE_BACKS, one JSON line each,

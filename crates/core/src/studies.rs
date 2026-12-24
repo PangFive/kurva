@@ -508,7 +508,7 @@ pub static STUDIES: [StudyDefinition; 79] = [
     // `basis` 0..1 (OI, Dealer flow); `palette` 0..10 (Classic..Ember); `sensitivity` 0..100; `opacity` 20..100;
     // `style` 0 Volumetric / 1 Classic; `magnifier`, `nodes`, `zeroLine`; `venues` bitmask (1 Deribit, 2 Bybit, 4 OKX, 8 Binance);
     // `nodePct` 0 Off / 1 Focus / 2 Top; `lowNodes` 0 Show / 1 Dim / 2 Fade.
-    StudyDefinition { kind: StudyKind::OptionsHeat, short: "Options Heatmap", group: Group::Price, params: &[p("metric", 0, 0, 7), p("expiry", 0, 0, 3), p("basis", 0, 0, 1), p("palette", 10, 0, 10), p("sensitivity", 16, 0, 100), p("opacity", 85, 20, 100), p("style", 0, 0, 1), p("magnifier", 0, 0, 1), p("nodes", 1, 0, 1), p("zeroLine", 0, 0, 1), p("venues", 7, 1, 15), p("nodePct", 1, 0, 2), p("lowNodes", 0, 0, 2)] },
+    StudyDefinition { kind: StudyKind::OptionsHeat, short: "Options Heatmap", group: Group::Price, params: &[p("metric", 0, 0, 7), p("expiry", 0, 0, 3), p("basis", 0, 0, 1), p("palette", 10, 0, 10), p("sensitivity", 16, 0, 100), p("opacity", 85, 20, 100), p("style", 0, 0, 1), p("magnifier", 0, 0, 1), p("nodes", 1, 0, 1), p("zeroLine", 0, 0, 1), p("venues", 7, 1, 15), p("nodePct", 1, 0, 2), p("lowNodes", 0, 0, 2), p("magnifierSize", 1, 0, 3)] },
     // `source` 0 Derive and Deribit, 1 Derive, 2 Deribit; how many call and put walls.
     StudyDefinition { kind: StudyKind::Gex, short: "GEX Levels", group: Group::Price, params: &[p("source", 3, 0, 7), p("calls", 2, 1, 5), p("puts", 3, 1, 5), p("show", 7, 0, 7), p("label", 0, 0, 1), p("width", 1, 1, 4), p("asset", 0, 0, 12), p("maxDist", 0, 0, 100)] },
     StudyDefinition { kind: StudyKind::SessionTpo, short: "Session TPO", group: Group::Price, params: &[p("period", 0, 0, 2), p("sessions", 10, 1, 60), p("rowTicks", 0, 0, 1_000_000), p("rowsTarget", 100, 20, 400), p("valueArea", 70, 30, 95), p("block", 0, 0, 6), p("blockColour", 0, 0, 1), p("lines", 1, 0, 1), p("reach", 0, 0, 2), p("side", 2, 0, 2), p("source", 0, 0, 1), p("sideWidth", 18, 3, 80), p("sideLines", 1, 0, 1), p("sideReach", 0, 0, 1), p("labels", 1, 0, 1), p("gap", 1, 0, 1), p("opacity", 100, 10, 100), p("tooltip", 1, 0, 1)] },
@@ -657,6 +657,7 @@ impl StudySpec {
             StudyKind::Vwap | StudyKind::VisibleProfile => 4,
             StudyKind::BookHeat => 16,
             StudyKind::LiqHeat => 14,
+            StudyKind::OptionsHeat => 13,
             _ => n,
         };
         while n > kept && defaults.get(n - 1).is_some_and(|d| d.default == self.params[n - 1]) {

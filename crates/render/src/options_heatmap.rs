@@ -44,6 +44,7 @@ pub struct OptionsSettings {
     pub venues: u8,
     pub node_pct: u8,
     pub low_nodes: u8,
+    pub magnifier_size: u8,
 }
 
 impl OptionsSettings {
@@ -63,6 +64,7 @@ impl OptionsSettings {
             venues: (p(10, 7.0).round() as i64).clamp(1, 15) as u8,
             node_pct: (p(11, 1.0).round() as i64).clamp(0, 2) as u8,
             low_nodes: (p(12, 0.0).round() as i64).clamp(0, 2) as u8,
+            magnifier_size: (p(13, 1.0).round() as i64).clamp(0, 3) as u8,
         }
     }
 }
@@ -473,44 +475,60 @@ pub fn paint_surface(
     let signed = s.metric.is_signed();
 
     if !f.gpu_heatmaps {
-        // Headless/CPU fallback for tests & software mode.
+        // Headless/CPU fallback for tests & 2D offscreen screenshots (`draw_into`):
+        // mirrors GPU low-node attenuation, gamma=2.0 (classic), and volumetric
+        // capped band height + ink scaling so captured PNGs match live WebGL2.
         let row_h = quad_h / n_rows as f32;
+        let low_alpha = match s.low_nodes {
+            1 => 0.25f32,
+            2 => 0.08f32,
+            _ => 1.0f32,
+        };
+        let draw_cell = |f: &mut Frame, x: f32, w: f32, r: u32, v: f32, col_max: f32| {
+            let mut mag = v.abs();
+            if s.low_nodes > 0 && col_max > 0.0 && mag < 0.15 * col_max {
+                mag *= low_alpha;
+            }
+            let norm = (mag / ceiling).clamp(0.0, 1.0);
+            if norm < 0.015 {
+                return;
+            }
+            let cy = quad_y + (n_rows - 1 - r as usize) as f32 * row_h;
+            let (shaded, h, ink) = if s.volumetric && row_h >= 2.0 {
+                let max_half = (row_h * 0.5).min(14.0);
+                let min_half = 1.0f32.max(max_half * 0.12);
+                let half_h = min_half + (max_half - min_half) * norm.powf(1.5);
+                let bead_ink = 0.30 + 0.70 * norm;
+                (norm, half_h * 2.0, bead_ink)
+            } else {
+                (norm.powf(2.0), row_h, 1.0)
+            };
+            let signed_t = if !signed || v >= 0.0 { shaded } else { -shaded };
+            let rgb = s.palette.sample_rgb(signed_t);
+            let alpha_t = shaded.powf(0.55);
+            let alpha = (alpha_t * s.opacity * ink * 255.0).round().clamp(0.0, 255.0) as u8;
+            if alpha == 0 {
+                return;
+            }
+            let y_draw = cy + (row_h - h) * 0.5;
+            f.rect(x, y_draw, w.max(1.0), h, Color { r: rgb[0], g: rgb[1], b: rgb[2], a: alpha });
+        };
+
         if let Some((bf_x, bf_w)) = backfill_span {
+            let cmax = grid.col_max.first().copied().unwrap_or(0.0);
             for &(_, r, v) in grid.column_cells(0) {
-                let norm = (v.abs() / ceiling).clamp(0.0, 1.0);
-                if norm < 0.02 {
-                    continue;
-                }
-                let signed_t = if !signed || v >= 0.0 { norm } else { -norm };
-                let rgb = s.palette.sample_rgb(signed_t);
-                let alpha = (norm.powf(0.65) * s.opacity * 255.0).round().clamp(0.0, 255.0) as u8;
-                let cy = quad_y + (n_rows - 1 - r as usize) as f32 * row_h;
-                let h = if s.volumetric { (row_h * (0.25 + 0.75 * norm.powf(1.5))).max(1.0) } else { row_h };
-                let y_draw = cy + (row_h - h) * 0.5;
-                f.rect(bf_x, y_draw, bf_w.max(1.0), h, Color { r: rgb[0], g: rgb[1], b: rgb[2], a: alpha });
+                draw_cell(f, bf_x, bf_w, r, v, cmax);
             }
         }
         if let Some((quad_x, quad_w)) = main_span {
             let col_w = quad_w / n_cols as f32;
             for &(c, r, v) in &grid.cells {
-                let norm = (v.abs() / ceiling).clamp(0.0, 1.0);
-                if norm < 0.02 {
+                let cx = quad_x + c as f32 * col_w;
+                if cx + col_w < plot.x || cx > plot.right() {
                     continue;
                 }
-                let signed_t = if !signed || v >= 0.0 { norm } else { -norm };
-                let rgb = s.palette.sample_rgb(signed_t);
-                let alpha = (norm.powf(0.65) * s.opacity * 255.0).round().clamp(0.0, 255.0) as u8;
-                let cx = quad_x + c as f32 * col_w;
-                let cy = quad_y + (n_rows - 1 - r as usize) as f32 * row_h;
-                let h = if s.volumetric { (row_h * (0.25 + 0.75 * norm.powf(1.5))).max(1.0) } else { row_h };
-                let y_draw = cy + (row_h - h) * 0.5;
-                f.rect(
-                    cx,
-                    y_draw,
-                    col_w.max(1.0),
-                    h,
-                    Color { r: rgb[0], g: rgb[1], b: rgb[2], a: alpha },
-                );
+                let cmax = grid.col_max.get(c as usize).copied().unwrap_or(0.0);
+                draw_cell(f, cx, col_w, r, v, cmax);
             }
         }
         return;
@@ -888,6 +906,7 @@ mod tests {
             venues: 7,
             node_pct: 1,
             low_nodes: 0,
+            magnifier_size: 1,
         };
         let raw = grid
             .matrix_json(60.0, Some(1_700_000_300_000), 58.0, 1_700_000_300_000, 58.0, 0.5, s, 2, 3)
@@ -955,6 +974,7 @@ mod tests {
             venues: 7,
             node_pct: 1,
             low_nodes: 0,
+            magnifier_size: 1,
         };
         paint_surface(&mut frame, &view, &grid, settings, &mut raster, 1);
         // History starts at x0 = 95 > plot.x = 0, so a 1-col left backfill [0..95] + 2-col main [95..125] emit.

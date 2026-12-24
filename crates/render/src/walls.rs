@@ -342,8 +342,24 @@ pub fn band_for(price: f64, grid_step: f64, profile: Option<&Profile>) -> (f64, 
     fallback
 }
 
-/// The tags, at the plot's right edge at each wall's own price: biggest first,
-/// at most seven, none within 17 px of one already placed. Returns drawn `(rect, price, side)`.
+/// Approximate proportional width of a wall tag string (`"Bid wall 19.54M"`, `"up 8m"`),
+/// where `char_width` is the monospace digit width at `TAG_TEXT` px.
+fn tag_text_width(text: &str, char_width: f32) -> f32 {
+    text.chars()
+        .map(|c| match c {
+            'i' | 'l' | 'I' | '.' | ':' | ' ' => char_width * 0.50,
+            '1' | 't' | 'f' | 'r' => char_width * 0.75,
+            'M' | 'W' | 'w' => char_width * 1.15,
+            'a'..='z' => char_width * 0.90,
+            _ => char_width * 1.02,
+        })
+        .sum()
+}
+
+/// The tags, at the plot's right edge (or left of `right_inset` when the
+/// right-edge order book profile is shown) at each wall's own price: biggest
+/// first, at most seven, none within 17 px of one already placed. Returns drawn
+/// `(rect, price, side)`.
 #[allow(clippy::too_many_arguments)]
 pub fn paint(
     f: &mut Frame,
@@ -356,8 +372,10 @@ pub fn paint(
     char_width: f32,
     selected: Option<(f64, Side)>,
     now_ms: i64,
+    right_inset: f32,
 ) -> Vec<(Rect, f64, Side)> {
-    let right = plot.right() - 4.0;
+    let inset = right_inset.max(0.0);
+    let right = (plot.right() - inset - 4.0).max(plot.x + 4.0);
     let (top, bottom) = (plot.y + 8.0, plot.bottom() - 8.0);
     let mut placed: Vec<f32> = Vec::new();
     let mut drawn = Vec::new();
@@ -380,8 +398,8 @@ pub fn paint(
         };
         let is_sel = selected.is_some_and(|(sp, ss)| ss == wall.side && (sp - wall.price).abs() <= step.max(1e-6) * 0.6);
         let text = format!("{name}{}", amount(wall.usd));
-        let width = text.chars().count() as f32 * char_width + 16.0;
-        let x = right - width;
+        let width = (tag_text_width(&text, char_width) + 16.0).ceil();
+        let x = (right - width).max(plot.x + 4.0);
         let box_top = y - TAG_HEIGHT / 2.0;
         if is_sel {
             // Dashed yellow horizontal line across the full plot.
@@ -392,20 +410,24 @@ pub fn paint(
                 dx += 9.0;
             }
             // Highlight box from `wall.since` to the right edge at the exact orderbook bar height, with `up 8m` badge above it.
-            let start_x = x_of(wall.since).unwrap_or(x - 56.0).clamp(plot.x + 4.0, x - 28.0);
+            let max_start = (x - 28.0).max(plot.x + 4.0);
+            let start_x = x_of(wall.since).unwrap_or(x - 56.0).clamp(plot.x + 4.0, max_start);
             let span_w = (plot.right() - start_x).max(40.0);
             f.rect(start_x, band_top, span_w, band_h, SELECTED_YELLOW.with_alpha(30));
             f.stroke_rect(start_x, band_top, span_w, band_h, 1.2, SELECTED_YELLOW);
             let up_txt = age_label(wall.since, now_ms);
-            let up_w = up_txt.chars().count() as f32 * char_width + 12.0;
+            let up_w = (tag_text_width(&up_txt, char_width) + 12.0).ceil();
             let badge_anchor = if start_x + up_w > x - 2.0 { band_top.min(box_top) } else { band_top };
             let up_y = (badge_anchor - 18.0).max(plot.y + 2.0);
             f.rect(start_x, up_y, up_w, 16.0, SELECTED_YELLOW);
-            f.text(start_x + 6.0, up_y + 8.5, up_txt, SELECTED_DARK, Align::Left, Baseline::Middle, TAG_TEXT, None, Some(plot));
+            f.text(start_x + up_w * 0.5, up_y + 8.5, up_txt, SELECTED_DARK, Align::Center, Baseline::Middle, TAG_TEXT, None, Some(plot));
+        } else if inset > 0.0 && x + width + 4.0 < plot.right() {
+            // Subtle leader connecting the offset tag across the profile to its price level.
+            f.dashed_line(x + width + 1.0, y, plot.right(), y, 1.0, color.with_alpha(95), 2.0, 3.0);
         }
         let border_c = if is_sel { SELECTED_YELLOW } else { color };
         rounded_pill(f, x, box_top, width, TAG_HEIGHT, TAG_RADIUS, if is_sel { BOX_SELECTED } else { BOX }, border_c, if is_sel { 1.8 } else { 1.4 });
-        f.text(x + 8.0, y + 0.5, text, color, Align::Left, Baseline::Middle, TAG_TEXT, None, Some(plot));
+        f.text(x + width * 0.5, y + 0.5, text, color, Align::Center, Baseline::Middle, TAG_TEXT, None, Some(plot));
         drawn.push((Rect { x, y: box_top, w: width, h: TAG_HEIGHT }, wall.price, wall.side));
     }
     drawn
@@ -523,7 +545,7 @@ mod tests {
         let mut f = Frame::default();
         f.begin(400.0, 400.0, 1.0, Color::hex(0x000000));
         let x_of = |_: i64| None;
-        let drawn = paint(&mut f, plot, &x_of, &y, 10.0, None, &walls, 6.0, None, 60_000);
+        let drawn = paint(&mut f, plot, &x_of, &y, 10.0, None, &walls, 6.0, None, 60_000, 0.0);
         assert_eq!(drawn.len(), 7, "seven at most");
         assert_eq!(drawn[0].1, 99_000.0, "the biggest first");
         assert!(f.texts.iter().any(|t| t.text == "Bid wall 20.00M"), "{:?}", f.texts.iter().map(|t| &t.text).collect::<Vec<_>>());
@@ -532,7 +554,32 @@ mod tests {
         let close = [Wall { side: Side::Bid, price: 99_000.0, usd: 2e6, since: 0 }, Wall { side: Side::Bid, price: 99_025.0, usd: 1e6, since: 0 }];
         let mut f = Frame::default();
         f.begin(400.0, 400.0, 1.0, Color::hex(0x000000));
-        assert_eq!(paint(&mut f, plot, &x_of, &y, 10.0, None, &close, 6.0, None, 60_000).len(), 1);
+        assert_eq!(paint(&mut f, plot, &x_of, &y, 10.0, None, &close, 6.0, None, 60_000, 0.0).len(), 1);
+    }
+
+    #[test]
+    fn wall_tags_clear_the_right_edge_profile_when_inset_is_set() {
+        let plot = Rect { x: 0.0, y: 0.0, w: 320.0, h: 400.0 };
+        let y = |p: f64| 360.0 - (p - 99_000.0) as f32 * 0.2;
+        let x_of = |_: i64| Some(60.0);
+        let wall = [Wall { side: Side::Ask, price: 99_500.0, usd: 11_670_000.0, since: 0 }];
+        let profile_room = plot.w * crate::heatmap::PROFILE_SHARE;
+        let inset = profile_room + 4.0;
+        let mut f = Frame::default();
+        f.begin(320.0, 400.0, 1.0, Color::hex(0x000000));
+        let drawn = paint(&mut f, plot, &x_of, &y, 10.0, None, &wall, 6.0, None, 60_000, inset);
+        assert_eq!(drawn.len(), 1);
+        let r = drawn[0].0;
+        assert!(r.right() <= plot.right() - profile_room - 7.5, "pill right {} should sit left of profile edge {}", r.right(), plot.right() - profile_room);
+        assert!(r.x >= plot.x + 4.0, "pill x {} should stay inside plot", r.x);
+
+        // Ultra-narrow plot with selected wall never panics and stays inside plot.
+        let narrow = Rect { x: 0.0, y: 0.0, w: 110.0, h: 400.0 };
+        let mut f2 = Frame::default();
+        f2.begin(110.0, 400.0, 1.0, Color::hex(0x000000));
+        let drawn_narrow = paint(&mut f2, narrow, &x_of, &y, 10.0, None, &wall, 6.0, Some((99_500.0, Side::Ask)), 60_000, narrow.w * crate::heatmap::PROFILE_SHARE + 4.0);
+        assert_eq!(drawn_narrow.len(), 1);
+        assert!(drawn_narrow[0].0.x >= narrow.x + 4.0);
     }
 
     #[test]
@@ -555,7 +602,7 @@ mod tests {
         let mut f = Frame::default();
         f.begin(400.0, 400.0, 1.0, Color::hex(0x000000));
         let x_of = |_: i64| Some(80.0);
-        let drawn = paint(&mut f, plot, &x_of, &y, 0.10, Some(&profile), &wall, 6.0, Some((62.50, Side::Ask)), 61_000);
+        let drawn = paint(&mut f, plot, &x_of, &y, 0.10, Some(&profile), &wall, 6.0, Some((62.50, Side::Ask)), 61_000, 0.0);
         assert_eq!(drawn.len(), 1);
         let expected_top = y(62.60);
         let expected_h = y(62.55) - y(62.60);

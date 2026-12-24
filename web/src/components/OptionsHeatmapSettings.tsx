@@ -73,6 +73,7 @@ export function OptionsHeatmapSettings(props: {
   const venues = () => Math.round(val(10, 7));
   const nodePct = () => Math.round(val(11, 1));
   const lowNodes = () => Math.round(val(12, 0));
+  const magSize = () => Math.round(val(13, 1));
 
   const toggleVenue = (bit: number) => {
     const cur = venues();
@@ -329,6 +330,25 @@ export function OptionsHeatmapSettings(props: {
             </button>
           </Show>
         </div>
+        <Show when={magnifier()}>
+          <div class="opt-row-head">
+            <span class="opt-sublabel">{tl('Magnifier size')}</span>
+            <div class="opt-seg opt-seg-sm">
+              <button type="button" class="opt-seg-btn" classList={{ on: magSize() === 0 }} onClick={() => props.onSet(13, 0)}>
+                {tl('Small')}
+              </button>
+              <button type="button" class="opt-seg-btn" classList={{ on: magSize() === 1 }} onClick={() => props.onSet(13, 1)}>
+                {tl('Medium')}
+              </button>
+              <button type="button" class="opt-seg-btn" classList={{ on: magSize() === 2 }} onClick={() => props.onSet(13, 2)}>
+                {tl('Large')}
+              </button>
+              <button type="button" class="opt-seg-btn" classList={{ on: magSize() === 3 }} onClick={() => props.onSet(13, 3)}>
+                {tl('XL')}
+              </button>
+            </div>
+          </div>
+        </Show>
       </div>
 
       <div class="opt-sec">

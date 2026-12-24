@@ -17,7 +17,7 @@ import { workspaceScope } from '../lib/workspace-scope';
 import type { DrawingPatch } from '../components/DrawingSettings';
 import { defaultStyle, engineKind, rememberLook, visibleOn, type Style } from '../lib/drawing-style';
 import { before, DrawingHistory, type DrawingChange, type DrawingRef, type Step } from '../lib/drawing-history';
-import { captureChart } from '../lib/capture';
+import { CAPTURE_WIDE, captureChart, captureRawChart, compositeChartBlob, loadSharePrefs, type CaptureTitle, type RawChartShot, type SharePrefs } from '../lib/capture';
 import { demoRate, forceFlatRenderer } from '../lib/demo';
 import { flowMarks, watchFlowMarks } from '../lib/flow-marks';
 import { watchBigTrades, type BigTradesWatch } from '../lib/big-trades-feed';
@@ -66,6 +66,7 @@ const DrawingToolbar = lazy(() => import('../components/DrawingToolbar').then((m
 const LayersPanel = lazy(() => import('../components/LayersPanel').then((m) => ({ default: m.LayersPanel })));
 const DrawingSheet = lazy(() => import('../components/DrawingSheet').then((m) => ({ default: m.DrawingSheet })));
 const StrategyTester = lazy(() => import('../components/StrategyTester').then((m) => ({ default: m.StrategyTester })));
+const ShareModal = lazy(() => import('../components/ShareModal').then((m) => ({ default: m.ShareModal })));
 
 
 /** What each click is for, in order — on a position tool the order is the meaning. */
@@ -1256,8 +1257,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   };
   const magnifierSize = () => {
     const spec = activeHeatmapLayer();
-    if (!spec || spec.kind === 'optheat') return 'md';
-    const idx = spec.kind === 'bookheat' ? 14 : 12;
+    if (!spec) return 'md';
+    const idx = spec.kind === 'bookheat' ? 14 : spec.kind === 'optheat' ? 13 : 12;
     return (['sm', 'md', 'lg', 'xl'] as const)[Math.round(spec.params[idx] ?? 1)] ?? 'md';
   };
   /** Live order book feed for the liquidity heatmap's right-edge profile (Auto or Live book) and its live tape. */
@@ -2144,21 +2145,160 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     }
   }
 
-  /** A picture of this chart, to the clipboard — or to a file when `save`. */
-  const capture = (save: boolean) => {
+  type ShareSession = {
+    market: string;
+    symbol: string;
+    timeframe: string;
+    tfLabel: string;
+    fileName: string;
+    render: (prefs: SharePrefs) => Promise<Blob>;
+    dispose: () => void;
+  };
+
+  const [shareSession, setShareSession] = createSignal<ShareSession | null>(null);
+
+  const closeShare = () => {
+    const prev = untrack(shareSession);
+    if (prev) prev.dispose();
+    setShareSession(null);
+  };
+  onCleanup(closeShare);
+
+  const captureTitle = (watermark = true): CaptureTitle => {
     const l = legend();
     const at = replayAt();
     const tpo = split() ? ` · TPO ${tl(TPO_SPLITS.find((t) => t.value === split())?.label)}` : '';
-    const title = {
+    return {
       symbol: symbolOf(market()),
+      timeframe: tfLabel(timeframe()),
+      venue: venueLabel(market()),
       detail: `${tfLabel(timeframe())}${tpo} · ${venueLabel(market())}`,
       ohlc: l?.ohlc ?? '',
       change: l?.change ?? '',
       up: l?.up !== false,
       time: `${at === null ? '' : 'Replay · '}${formatAlertTime(at ?? Date.now())} ${zoneLabel(timeZone())}`,
       mark: l?.mark ? { x: l.mark.x, y: l.mark.y } : undefined,
+      watermark,
     };
-    captureChart(sid, `Muara ${symbolOf(market())} ${tfLabel(timeframe())} ${formatFileTime(Date.now())}.png`, title, save);
+  };
+
+  const captureFileName = () => `Muara ${symbolOf(market())} ${tfLabel(timeframe())} ${formatFileTime(Date.now())}.png`;
+
+  /**
+   * Freeze the exact chart frame, price, OHLC, and timestamp at click time and open the Share modal,
+   * or quick-save directly to a 4K PNG when `quick` (Shift+click / Shift+Alt+K).
+   */
+  const capture = (quick: boolean) => {
+    if (quick) {
+      captureChart(sid, captureFileName(), captureTitle(true), false);
+      return;
+    }
+    closeShare();
+
+    // Snapshot all metadata synchronously at click instant so nothing drifts while previewing or exporting.
+    const frozenMarket = market();
+    const frozenSymbol = symbolOf(frozenMarket);
+    const frozenTf = timeframe();
+    const frozenTfLabel = tfLabel(frozenTf);
+    const frozenFileName = captureFileName();
+    const frozenTitleBase = captureTitle(true);
+
+    // Detect which overlay categories actually exist on this chart right now so toggling absent
+    // categories reuses the exact same frozen 4K bitmap with zero worker calls.
+    const overlays = [
+      ...(traded()?.parts ?? []),
+      ...(props.training?.overlay() ?? liveShapes()[frozenMarket] ?? []),
+    ];
+    let hasFills = false;
+    let hasPositions = false;
+    let hasOrders = false;
+    for (const d of overlays) {
+      const sk = d.style?.shareKind;
+      const liveTag = d.style?.live;
+      if (sk === 'fill' || d.kind === 'markup' || d.kind === 'markdown') hasFills = true;
+      if (sk === 'position' || liveTag === 'entry') hasPositions = true;
+      if (sk === 'order' || liveTag === 'order' || liveTag === 'draft') hasOrders = true;
+    }
+
+    let disposed = false;
+    const rawCache = new Map<string, Promise<RawChartShot>>();
+    const blobCache = new Map<string, Promise<Blob>>();
+    const settledShots: RawChartShot[] = [];
+
+    const maskFor = (p: SharePrefs) => {
+      const fills = hasFills && !p.fills;
+      const positions = hasPositions && !p.positions;
+      const orders = hasOrders && !p.orders;
+      return { key: `${fills ? 1 : 0}${positions ? 1 : 0}${orders ? 1 : 0}`, hide: { fills, positions, orders } };
+    };
+
+    const getRaw = (p: SharePrefs): Promise<RawChartShot> => {
+      const { key, hide } = maskFor(p);
+      let pending = rawCache.get(key);
+      if (!pending) {
+        pending = captureRawChart(sid, CAPTURE_WIDE, hide).then(
+          (shot) => {
+            if (disposed) {
+              shot.picture.close();
+              throw new Error('share session closed');
+            }
+            settledShots.push(shot);
+            return shot;
+          },
+          (err) => {
+            rawCache.delete(key);
+            throw err;
+          },
+        );
+        rawCache.set(key, pending);
+      }
+      return pending;
+    };
+
+    const render = (p: SharePrefs): Promise<Blob> => {
+      const { key } = maskFor(p);
+      const blobKey = `${p.watermark ? 1 : 0}:${key}`;
+      let pending = blobCache.get(blobKey);
+      if (!pending) {
+        pending = getRaw(p)
+          .then((shot) => {
+            if (disposed) throw new Error('share session closed');
+            return compositeChartBlob(shot, { ...frozenTitleBase, watermark: p.watermark }, false);
+          })
+          .catch((err) => {
+            blobCache.delete(blobKey);
+            throw err;
+          });
+        blobCache.set(blobKey, pending);
+      }
+      return pending;
+    };
+
+    // Start capturing immediately at click time (before ShareModal even finishes lazy-loading).
+    const initPrefs = loadSharePrefs();
+    void render(initPrefs).catch(() => {});
+    // If the chart has active trade overlays, also freeze the clean (overlays-hidden) variant at click time.
+    if (hasFills || hasPositions || hasOrders) {
+      const cleanPrefs: SharePrefs = { watermark: initPrefs.watermark, fills: false, positions: false, orders: false };
+      if (maskFor(cleanPrefs).key !== maskFor(initPrefs).key) void getRaw(cleanPrefs).catch(() => {});
+    }
+
+    setShareSession({
+      market: frozenMarket,
+      symbol: frozenSymbol,
+      timeframe: frozenTf,
+      tfLabel: frozenTfLabel,
+      fileName: frozenFileName,
+      render,
+      dispose: () => {
+        if (disposed) return;
+        disposed = true;
+        for (const shot of settledShots) shot.picture.close();
+        settledShots.length = 0;
+        rawCache.clear();
+        blobCache.clear();
+      },
+    });
   };
 
   const undo = () => {
@@ -2651,8 +2791,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         <span class="spacer" />
         <button
           class="tb"
-          data-tip="Save a 4K PNG of this chart (also copied when allowed) · Alt+K (hold Shift to skip copy)"
-          aria-label={tl('Copy a picture of this chart')}
+          data-tip="Share this view · Alt+K (Shift+click for quick 4K PNG)"
+          aria-label={tl('Share this view')}
           onClick={(e) => capture(e.shiftKey)}
         >
           <IconTile name="camera" size={12} compact />
@@ -3025,20 +3165,19 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                 const hh = String(d.getHours()).padStart(2, '0');
                 const mm = String(d.getMinutes()).padStart(2, '0');
                 if (!full) return `${hh}:${mm}`;
-                const yyyy = d.getFullYear();
                 const mo = String(d.getMonth() + 1).padStart(2, '0');
                 const dd = String(d.getDate()).padStart(2, '0');
-                return `${yyyy}-${mo}-${dd} ${hh}:${mm}`;
+                return `${mo}-${dd} ${hh}:${mm}`;
               };
               const fmtAgo = (curMs: number, latestMs?: number) => {
-                if (!latestMs || latestMs <= curMs) return 'latest bar';
+                if (!latestMs || latestMs <= curMs) return 'latest';
                 const mins = Math.round((latestMs - curMs) / 60000);
                 const d = Math.floor(mins / 1440);
                 const h = Math.floor((mins % 1440) / 60);
                 const mnt = mins % 60;
-                if (d > 0) return `${d}d ${h}h before latest`;
-                if (h > 0) return `${h}h ${mnt}m before latest`;
-                return `${mnt}m before latest`;
+                if (d > 0) return `${d}d ${h}h ago`;
+                if (h > 0) return `${h}h ${mnt}m ago`;
+                return `${mnt}m ago`;
               };
               const isBrightHex = (hex?: string) => {
                 if (!hex || hex.length < 7) return false;
@@ -3055,13 +3194,22 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
               // What the engine adds beside the typed matrix: each row's distance from the price, and a cell off the live tape.
               const extra = () => m().data as { pctFromPrice?: number[]; source?: string };
               const fromPrice = () => extra().pctFromPrice?.[m().data.row];
+              const cardPos = () => {
+                const sz = magnifierSize();
+                const [estW, estH] = sz === 'sm' ? [170, 118] : sz === 'lg' ? [285, 195] : sz === 'xl' ? [315, 245] : [260, 152];
+                const bw = box?.clientWidth ?? 400;
+                const bh = box?.clientHeight ?? 300;
+                const rightX = m().x + 14;
+                const leftX = m().x - estW - 14;
+                const rawX = rightX + estW <= bw - 8 ? rightX : leftX >= 8 ? leftX : bw - estW - 8;
+                const x = Math.min(Math.max(8, rawX), Math.max(8, bw - estW - 8));
+                const y = Math.min(Math.max(8, m().y - Math.round(estH * 0.45)), Math.max(8, bh - estH - 8));
+                return { left: `${x}px`, top: `${y}px` };
+              };
               return (
                 <div
-                  class={`mx-matrix-card mx-matrix-${magnifierSize()}`}
-                  style={{
-                    left: `${Math.min(Math.max(8, m().x + 18), Math.max(8, (box?.clientWidth ?? 400) - 340))}px`,
-                    top: `${Math.min(Math.max(8, m().y - 80), Math.max(8, (box?.clientHeight ?? 300) - 240))}px`,
-                  }}
+                  class={`mx-matrix-card mx-matrix-hm mx-matrix-${magnifierSize()}`}
+                  style={cardPos()}
                 >
                   <div class="mx-matrix-head">
                     <div class="mx-matrix-head-col">
@@ -3076,14 +3224,16 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                     <div class="mx-matrix-head-col right">
                       <Show when={barClose() > 0}>
                         <span class="mx-matrix-ohlc" classList={{ up: barPct() >= 0, down: barPct() < 0 }}>
-                          C {formatPrice(barClose(), 1)} {barPct() >= 0 ? '+' : ''}
+                          {formatPrice(barClose(), 1)} {barPct() >= 0 ? '+' : ''}
                           {barPct().toFixed(2)}%
                         </span>
                       </Show>
-                      <span class="mx-matrix-step">↕ {formatPrice(m().data.step, 1)}</span>
-                      <Show when={fromPrice() !== undefined}>
-                        <span class="mx-matrix-step">{tlf('{0} from price', `${fromPrice()! >= 0 ? '+' : ''}${fromPrice()!.toFixed(2)}%`)}</span>
-                      </Show>
+                      <span class="mx-matrix-step">
+                        ↕{formatPrice(m().data.step, 1)}
+                        <Show when={fromPrice() !== undefined}>
+                          {` · ${fromPrice()! >= 0 ? '+' : ''}${fromPrice()!.toFixed(2)}%`}
+                        </Show>
+                      </span>
                     </div>
                   </div>
                   <div class="mx-matrix-grid" style={{ 'grid-template-columns': `repeat(${cols()}, 1fr) auto` }}>
@@ -3659,6 +3809,19 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       </Show>
       <Show when={drawSheet()}>
         <DrawingSheet target={() => (controllersChanged(), chartControllers.get(id))} onClose={() => setDrawSheet(false)} />
+      </Show>
+      <Show when={shareSession()}>
+        {(session) => (
+          <ShareModal
+            market={session().market}
+            symbol={session().symbol}
+            timeframe={session().timeframe}
+            tfLabel={session().tfLabel}
+            fileName={session().fileName}
+            render={session().render}
+            onClose={closeShare}
+          />
+        )}
       </Show>
       <div
         class="rangebar"

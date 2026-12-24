@@ -449,8 +449,16 @@ export interface Calls {
   daily: { args: { market: string; days: number }; result: DailyBars };
   /** A picture of one chart as it stands, `wide` pixels across at most. */
   /** The chart drawn again `wide` across, and how many of its pixels make one of the page's. */
-  /** `mark: false` leaves the Muara mark out: for a page of Muara's own, where it would only repeat. */
-  capture: { args: { id: string; wide: number; mark?: boolean }; result: { picture: ImageBitmap; px: number } };
+  /** `mark: false` leaves the Muara mark out: for a page of Muara's own, where it would only repeat. `hide` temporarily omits live trade layers for Share screenshots without touching the live chart. */
+  capture: {
+    args: {
+      id: string;
+      wide: number;
+      mark?: boolean;
+      hide?: { fills?: boolean; positions?: boolean; orders?: boolean };
+    };
+    result: { picture: ImageBitmap; px: number };
+  };
   /** Fetch a market's history before a chart asks for it. */
   prefetch: { args: { market: string; timeframe: string }; result: null };
   /** Each bar's lower-timeframe bars, for a backtest to read which of its high and low came first; null where not read. */

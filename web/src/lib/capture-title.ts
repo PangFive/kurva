@@ -1,13 +1,10 @@
 /**
- * A chart picture's title, in its top-left corner where the legend stands on
- * screen: the market, its timeframe and exchange, the bar's prices, and when
- * the picture was taken — a picture passed on says what it is of. Drawn on
- * the page, in its own font and colours, and only then made a PNG. Loaded
- * with the first picture.
+ * Composites a clean header and bottom-left OpenMarket-style symbol watermark
+ * onto a chart screenshot captured from the engine worker, then encodes PNG.
  */
 import type { CaptureTitle } from './capture';
 
-/** A theme colour as the canvas can take it: the variable worked out on an element. */
+/** Resolve a CSS custom property into a canvas-ready colour string. */
 function themed(name: string, fallback: string): string {
   const probe = document.createElement('span');
   probe.style.color = `var(${name}, ${fallback})`;
@@ -17,95 +14,186 @@ function themed(name: string, fallback: string): string {
   return color || fallback;
 }
 
-/** The owl, as the live chart shows it; none if it will not load. */
-async function owl(): Promise<HTMLImageElement | null> {
-  const img = new Image();
-  img.src = '/muara-logo.png?v=6';
-  return img.decode().then(() => img, () => null);
+/** Muara's M-wave mark, cached after first decode. */
+let cachedMark: Promise<HTMLImageElement | null> | null = null;
+function loadMark(): Promise<HTMLImageElement | null> {
+  if (!cachedMark) {
+    cachedMark = new Promise((resolve) => {
+      const img = new Image();
+      img.src = '/muara-logo.png?v=6';
+      img.decode().then(() => resolve(img), () => resolve(null));
+    });
+  }
+  return cachedMark;
 }
 
-export async function titled({ picture, px }: { picture: ImageBitmap; px: number }, title: CaptureTitle): Promise<Blob> {
-  const mark = title.mark ? await owl() : null;
+export async function titled(
+  { picture, px }: { picture: ImageBitmap; px: number },
+  title: CaptureTitle,
+  closeBitmap = true,
+): Promise<Blob> {
+  const mark = await loadMark();
   const canvas = document.createElement('canvas');
   canvas.width = picture.width;
   canvas.height = picture.height;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('this browser will not draw the picture');
   ctx.drawImage(picture, 0, 0);
-  picture.close();
+  const cssW = picture.width / px;
+  const cssH = picture.height / px;
+  if (closeBitmap) picture.close();
+
   ctx.scale(px, px);
-  const family = getComputedStyle(document.body).fontFamily || 'monospace';
-  const text = themed('--text', '#dbdbdb');
-  // Muted and dim are the text over the surface, as the page mixes them: drawn faded over the box.
-  type Run = { text: string; size: number; bold?: boolean; color: string; alpha?: number };
+  const family = getComputedStyle(document.body).fontFamily || 'Inter, system-ui, sans-serif';
+  const uiFamily = `'Inter', 'Segoe UI', system-ui, ${family}`;
+  const text = themed('--text', '#ededf0');
+  const isLight = document.documentElement.dataset.scheme === 'light';
+
+  // ---- Top-left clean borderless header (OpenMarket-style, no heavy card box) ----
+  type Run = { text: string; size: number; weight?: number; color: string; alpha?: number };
   const lines: Run[][] = [
     [
-      { text: title.symbol, size: 15, bold: true, color: text },
-      { text: `  ${title.detail}`, size: 12, color: text, alpha: 0.6 },
+      { text: title.symbol, size: 14, weight: 700, color: text, alpha: 0.94 },
+      { text: `  ${title.detail}`, size: 11.5, weight: 500, color: text, alpha: 0.56 },
     ],
     ...(title.ohlc
       ? [
           [
-            { text: title.ohlc, size: 11.5, color: text, alpha: 0.6 },
-            { text: ` ${title.change}`, size: 11.5, color: themed(title.up ? '--bull' : '--bear', title.up ? '#22ab94' : '#f23645') },
+            { text: title.ohlc, size: 11, weight: 400, color: text, alpha: 0.52 },
+            { text: ` ${title.change}`, size: 11, weight: 500, color: themed(title.up ? '--bull' : '--bear', title.up ? '#22ab94' : '#f23645'), alpha: 0.92 },
           ],
         ]
       : []),
-    [{ text: title.time, size: 11, color: text, alpha: 0.42 }],
+    [{ text: title.time, size: 10.5, weight: 400, color: text, alpha: 0.38 }],
   ];
-  const font = (run: Run) => `${run.bold ? 700 : 400} ${run.size}px ${family}`;
-  const heights = lines.map((line) => Math.max(...line.map((r) => r.size)) * 1.35);
-  const width = Math.max(
-    ...lines.map((line) =>
-      line.reduce((sum, run) => {
-        ctx.font = font(run);
-        return sum + ctx.measureText(run.text).width;
-      }, 0),
-    ),
-  );
-  const [x, y, padX, padY] = [8, 8, 10, 7];
-  const box = { w: width + padX * 2, h: heights.reduce((a, b) => a + b, 0) + padY * 2 };
-  ctx.beginPath();
-  ctx.roundRect(x, y, box.w, box.h, 5);
-  ctx.globalAlpha = 0.9;
-  ctx.fillStyle = themed('--surface', '#171717');
-  ctx.fill();
-  ctx.globalAlpha = 1;
-  ctx.lineWidth = 1;
-  ctx.strokeStyle = themed('--border', '#2e2e2e');
-  ctx.stroke();
+
+  ctx.save();
   ctx.textBaseline = 'middle';
-  let top = y + padY;
-  lines.forEach((line, i) => {
-    let left = x + padX;
-    const middle = top + heights[i]! / 2;
+  ctx.textAlign = 'left';
+  ctx.shadowColor = isLight ? 'rgba(255,255,255,0.75)' : 'rgba(0,0,0,0.72)';
+  ctx.shadowBlur = 4;
+  ctx.shadowOffsetY = 1;
+
+  let top = 12;
+  for (const line of lines) {
+    const lineH = Math.max(...line.map((r) => r.size)) * 1.38;
+    let left = 12;
+    const middle = top + lineH / 2;
     for (const run of line) {
-      ctx.font = font(run);
+      ctx.font = `${run.weight ?? 400} ${run.size}px ${uiFamily}`;
       ctx.fillStyle = run.color;
       ctx.globalAlpha = run.alpha ?? 1;
       ctx.fillText(run.text, left, middle);
       left += ctx.measureText(run.text).width;
     }
-    top += heights[i]!;
-  });
-  // The owl, where the live chart has it (the engine leaves it out of the picture), and the name beside it.
-  ctx.globalAlpha = 1;
-  if (mark && title.mark) signed(ctx, mark, title.mark.x, title.mark.y, family, text);
-  return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('the picture was not made'))), 'image/png'));
+    top += lineH;
+  }
+  ctx.restore();
+
+  // ---- Bottom-left brand mark + OpenMarket-style symbol watermark ----
+  // Anchor inside the bottom-left of the price pane (just above the time axis).
+  const markX = title.mark ? title.mark.x : 12;
+  const markY = title.mark ? title.mark.y : Math.max(48, cssH - 60);
+  const logoSize = 24;
+  const logoCenterY = markY + 17;
+
+  if (title.watermark !== false) {
+    drawBottomLeftWatermark(ctx, {
+      x: markX + (mark ? logoSize + 14 : 4),
+      baselineY: markY + 30,
+      maxWidth: Math.max(120, cssW - markX - 140),
+      symbol: title.symbol,
+      timeframe: title.timeframe,
+      venue: title.venue,
+      family: uiFamily,
+      color: text,
+      isLight,
+    });
+  }
+
+  if (mark) {
+    ctx.save();
+    ctx.globalAlpha = 0.92;
+    const lx = markX + 2;
+    const ly = logoCenterY - logoSize / 2;
+    ctx.beginPath();
+    ctx.roundRect(lx, ly, logoSize, logoSize, 6);
+    ctx.clip();
+    ctx.drawImage(mark, lx, ly, logoSize, logoSize);
+    ctx.restore();
+  }
+
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('the picture was not made'))), 'image/png'),
+  );
 }
 
-/** The wordmark's size in a picture, in CSS pixels. */
-const NAME_PX = 13;
-
-/** The mark in the 34px box the live chart gives it, and Muara to its right as the top bar writes it. */
-function signed(ctx: CanvasRenderingContext2D, mark: HTMLImageElement, x: number, y: number, family: string, color: string): void {
-  const size = 26;
-  const middle = y + 17;
-  ctx.drawImage(mark, x + 4, middle - size / 2, size, size);
-  const left = x + 38;
-  ctx.textBaseline = 'middle';
+/**
+ * OpenMarket-style bottom-left symbol watermark:
+ * faint uppercase venue/asset caption above, big bold semi-transparent symbol
+ * with timeframe beside it sitting neatly along the bottom-left plot edge.
+ */
+function drawBottomLeftWatermark(
+  ctx: CanvasRenderingContext2D,
+  o: {
+    x: number;
+    baselineY: number;
+    maxWidth: number;
+    symbol: string;
+    timeframe: string;
+    venue: string;
+    family: string;
+    color: string;
+    isLight: boolean;
+  },
+): void {
+  ctx.save();
   ctx.textAlign = 'left';
-  ctx.font = `700 ${NAME_PX}px Inter, 'Segoe UI', system-ui, ${family}`;
-  ctx.fillStyle = color;
-  ctx.fillText('Muara', left, middle);
+  ctx.textBaseline = 'alphabetic';
+
+  // Fit symbol + timeframe smoothly inside available width.
+  let symPx = Math.max(26, Math.min(48, Math.round(o.maxWidth * 0.085)));
+  let tfPx = Math.round(symPx * 0.48);
+  const gap = Math.round(symPx * 0.28);
+
+  const measurePair = () => {
+    ctx.font = `700 ${symPx}px ${o.family}`;
+    const sw = ctx.measureText(o.symbol).width;
+    ctx.font = `500 ${tfPx}px ${o.family}`;
+    const tw = o.timeframe ? ctx.measureText(o.timeframe).width : 0;
+    return { sw, tw, total: sw + (tw ? gap + tw : 0) };
+  };
+
+  let m = measurePair();
+  if (m.total > o.maxWidth && m.total > 0) {
+    const shrink = o.maxWidth / m.total;
+    symPx = Math.max(18, Math.floor(symPx * shrink));
+    tfPx = Math.max(11, Math.round(symPx * 0.48));
+    m = measurePair();
+  }
+
+  // Subtle venue caption just above the big symbol.
+  if (o.venue) {
+    const subPx = Math.max(9.5, Math.min(12, Math.round(symPx * 0.26)));
+    ctx.font = `600 ${subPx}px ${o.family}`;
+    ctx.fillStyle = o.color;
+    ctx.globalAlpha = o.isLight ? 0.18 : 0.2;
+    ctx.fillText(o.venue.toUpperCase(), o.x, o.baselineY - symPx * 0.86);
+  }
+
+  // Big faded symbol.
+  ctx.font = `700 ${symPx}px ${o.family}`;
+  ctx.fillStyle = o.color;
+  ctx.globalAlpha = o.isLight ? 0.11 : 0.13;
+  ctx.fillText(o.symbol, o.x, o.baselineY);
+
+  // Timeframe right beside the symbol.
+  if (o.timeframe) {
+    ctx.font = `500 ${tfPx}px ${o.family}`;
+    ctx.fillStyle = o.color;
+    ctx.globalAlpha = o.isLight ? 0.15 : 0.17;
+    ctx.fillText(o.timeframe, o.x + m.sw + gap, o.baselineY - Math.round(symPx * 0.06));
+  }
+
+  ctx.restore();
 }
