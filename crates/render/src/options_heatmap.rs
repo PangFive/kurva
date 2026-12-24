@@ -781,13 +781,8 @@ pub fn paint_overlays(
         }
     }
 
-    // 3. Bottom-right Colourbar Legend (`-M  0  +M` + metric label).
-    paint_colourbar(f, plot, s, ceiling, (view.font - 1.5).max(9.0));
-
-    // 4. Bottom-left `Options Net GEX  Above +$X  Below -$Y` readout pill.
-    // On narrow viewports (mobile / split pane) lift above the bottom row so it never collides
-    // with the bottom-right Colourbar legend or the bottom-left watermark.
-    if s.metric.is_signed() {
+    // 3. Unified bottom-right Colourbar Legend (`-M  0  +M`, metric label, and compact `▲ / ▼` above/below net readout).
+    let above_below = if s.metric.is_signed() {
         let spot = if grid.spot > 0.0 { grid.spot } else { view.spot_fallback };
         if spot > 0.0 {
             let summary = if (grid.spot - spot).abs() < 1e-6 {
@@ -795,40 +790,64 @@ pub fn paint_overlays(
             } else {
                 classify_nodes(&grid.latest_levels, spot)
             };
-            let above = s.metric.format_value(summary.above_net);
-            let below = s.metric.format_value(summary.below_net);
-            let basis_suffix = if s.basis == OptionBasis::DealerFlow {
-                if view.dealer_pct >= 1.0 {
-                    format!("  · {:.0}% dealer", view.dealer_pct.clamp(0.0, 100.0))
-                } else {
-                    "  · OI fallback".to_string()
-                }
-            } else {
-                String::new()
-            };
-            let full_label = format!("Options {}  Above {}  Below {}{}", s.metric.label(), above, below, basis_suffix);
-            let fs = (view.font - 1.0).max(9.5);
-            let colourbar_left = plot.right() - 154.0;
-            let est_w = full_label.len() as f32 * fs * 0.60 + 12.0;
-            let (lx, ly, label) = if plot.x + 54.0 + est_w <= colourbar_left - 8.0 {
-                (plot.x + 54.0, plot.bottom() - 18.0, full_label)
-            } else {
-                let compact = format!("{}  Above {}  Below {}{}", s.metric.label(), above, below, basis_suffix);
-                (plot.x + 8.0, (plot.bottom() - 58.0).max(plot.y + 16.0), compact)
-            };
-            f.text(lx, ly, label, TEXT_MUTED, Align::Left, Baseline::Middle, fs, Some(PILL_BG), Some(plot));
+            Some((summary.above_net, summary.below_net))
+        } else {
+            None
         }
-    }
+    } else {
+        None
+    };
+    let dealer_suffix = if s.basis == OptionBasis::DealerFlow {
+        if view.dealer_pct >= 1.0 {
+            format!(" · {:.0}%", view.dealer_pct.clamp(0.0, 100.0))
+        } else {
+            " · OI".to_string()
+        }
+    } else {
+        String::new()
+    };
+    paint_colourbar(
+        f,
+        plot,
+        s,
+        ceiling,
+        (view.font - 1.5).max(9.0),
+        above_below,
+        &dealer_suffix,
+        pos_col,
+        neg_col,
+    );
 
     tags
 }
 
-fn paint_colourbar(f: &mut Frame, plot: Rect, s: OptionsSettings, ceiling: f32, font: f32) {
-    let bar_w = 128.0f32;
-    let bar_h = 8.0f32;
+#[allow(clippy::too_many_arguments)]
+fn paint_colourbar(
+    f: &mut Frame,
+    plot: Rect,
+    s: OptionsSettings,
+    ceiling: f32,
+    font: f32,
+    above_below: Option<(f64, f64)>,
+    dealer_suffix: &str,
+    pos_col: Color,
+    neg_col: Color,
+) {
     let pad = 8.0f32;
+    let ab_row = above_below.map(|(above, below)| {
+        let a_str = format!("▲ {}", s.metric.format_value(above));
+        let b_str = format!("▼ {}", s.metric.format_value(below));
+        let a_col = if above >= 0.0 { pos_col } else { neg_col };
+        let b_col = if below >= 0.0 { pos_col } else { neg_col };
+        (a_str, a_col, b_str, b_col)
+    });
+    let min_ab_w = ab_row
+        .as_ref()
+        .map_or(0.0, |(a, _, b, _)| (a.chars().count() + b.chars().count()) as f32 * font * 0.58 + 14.0);
+    let bar_w = 132.0f32.max(min_ab_w).min((plot.w - pad * 2.0 - 20.0).max(112.0));
+    let bar_h = 7.0f32;
     let box_w = bar_w + pad * 2.0;
-    let box_h = 40.0f32;
+    let box_h = if ab_row.is_some() { 56.0f32 } else { 40.0f32 };
     let bx = plot.right() - box_w - 10.0;
     let by = plot.bottom() - box_h - 10.0;
     if bx <= plot.x + 20.0 || by <= plot.y + 20.0 {
@@ -853,7 +872,7 @@ fn paint_colourbar(f: &mut Frame, plot: Rect, s: OptionsSettings, ceiling: f32, 
         );
     }
 
-    let num_y = by + 21.0;
+    let num_y = by + 19.5;
     let c = f64::from(ceiling);
     if signed {
         let neg_lbl = s.metric.format_value(-c);
@@ -867,10 +886,15 @@ fn paint_colourbar(f: &mut Frame, plot: Rect, s: OptionsSettings, ceiling: f32, 
         f.text(bx + box_w - pad, num_y, hi_lbl, TEXT_BRIGHT, Align::Right, Baseline::Middle, font, None, Some(plot));
     }
 
+    let metric_lbl = if dealer_suffix.is_empty() {
+        s.metric.label().to_string()
+    } else {
+        format!("{}{}", s.metric.label(), dealer_suffix)
+    };
     f.text(
         bx + box_w * 0.5,
-        by + 32.5,
-        s.metric.label().to_string(),
+        by + 30.5,
+        metric_lbl,
         TEXT_MUTED,
         Align::Center,
         Baseline::Middle,
@@ -878,6 +902,14 @@ fn paint_colourbar(f: &mut Frame, plot: Rect, s: OptionsSettings, ceiling: f32, 
         None,
         Some(plot),
     );
+
+    if let Some((a_str, a_col, b_str, b_col)) = ab_row {
+        f.hline(bx + pad, bx + box_w - pad, by + 37.5, 1.0, PILL_BORDER);
+        let ab_y = by + 46.5;
+        let ab_font = (font - 0.2).max(8.8);
+        f.text(bx + pad, ab_y, a_str, a_col, Align::Left, Baseline::Middle, ab_font, None, Some(plot));
+        f.text(bx + box_w - pad, ab_y, b_str, b_col, Align::Right, Baseline::Middle, ab_font, None, Some(plot));
+    }
 }
 
 #[cfg(test)]
@@ -997,7 +1029,7 @@ mod tests {
         let tags = paint_overlays(&mut frame, &view, &grid, settings, &[]);
         assert!(!tags.is_empty());
 
-        // Narrow mobile viewport lifts Above/Below readout above the bottom-right colourbar (no overlap).
+        // Narrow mobile viewport renders compact coloured ▲/▼ Above/Below readout inside the bottom-right colourbar card.
         let mut mobile_frame = Frame::default();
         mobile_frame.begin(320.0, 500.0, 1.0, PILL_BG);
         let mobile_view = View {
@@ -1005,12 +1037,13 @@ mod tests {
             ..view
         };
         let _ = paint_overlays(&mut mobile_frame, &mobile_view, &grid, settings, &[]);
-        let readout = mobile_frame
-            .texts
-            .iter()
-            .find(|t| t.text.contains("Above") && t.text.contains("Below"))
-            .expect("mobile Above/Below readout");
-        // Colourbar sits at y = 500 - 40 - 10 = 450; readout must sit above it.
-        assert!(readout.y < 450.0, "expected mobile readout above colourbar, got y={}", readout.y);
+        assert!(
+            !mobile_frame.texts.iter().any(|t| t.text.contains("Above") || t.text.contains("Below")),
+            "old verbose bottom-left Above/Below readout must be replaced by compact ▲/▼ inside colourbar",
+        );
+        let up = mobile_frame.texts.iter().find(|t| t.text.starts_with("▲ ")).expect("compact ▲ above readout");
+        let dn = mobile_frame.texts.iter().find(|t| t.text.starts_with("▼ ")).expect("compact ▼ below readout");
+        assert_ne!(up.color, dn.color, "positive above and negative below must use distinct sign colours");
+        assert!(up.x < dn.x && (up.y - dn.y).abs() < 1.0 && up.y > 434.0 && up.y < 490.0);
     }
 }
