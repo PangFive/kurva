@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use muara_core::options_math::{
-    aggregate_column_with_basis, ExpiryFilter, OptionBasis, OptionContract, OptionMetric,
+    aggregate_column_with_dealer_map, ExpiryFilter, OptionBasis, OptionContract, OptionMetric,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -475,7 +475,7 @@ impl OptionsStore {
                 }
             }
             let rx = store.rec_tx.subscribe();
-            store.flow.spawn(doh, rx);
+            store.flow.spawn(store.http.clone(), doh, rx);
 
             // Warm initial sample shortly after boot so new deploys record immediately.
             tokio::select! {
@@ -1134,11 +1134,10 @@ impl OptionsStore {
             by_bar.insert(bar_t, rec);
         }
 
-        let (dealer_inv_map, time_cov) = if basis == OptionBasis::DealerFlow {
-            let (m, cov) = self.flow.snapshot_for_asset(&asset, now).await;
-            (Some(m), cov)
+        let dealer_inv_map = if basis == OptionBasis::DealerFlow {
+            Some(self.flow.snapshot_for_asset(&asset, now).await)
         } else {
-            (None, 0.0)
+            None
         };
 
         let mut columns: Vec<(i64, Vec<(f64, f64)>)> = Vec::with_capacity(by_bar.len());
@@ -1157,7 +1156,7 @@ impl OptionsStore {
             if rec.spot > 0.0 {
                 latest_spot = rec.spot;
             }
-            let (levels, dpct) = aggregate_column_with_basis(
+            let (levels, dpct) = aggregate_column_with_dealer_map(
                 &combined,
                 rec.spot,
                 rec.t,
@@ -1165,7 +1164,6 @@ impl OptionsStore {
                 expiry,
                 basis,
                 dealer_inv_map.as_ref(),
-                time_cov,
             );
             if !levels.is_empty() {
                 latest_dealer_pct = dpct;

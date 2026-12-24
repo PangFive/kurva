@@ -200,8 +200,16 @@ impl OptionBasis {
     }
 }
 
+/// Per-contract dealer flow state: net signed maker inventory in coins and
+/// lifetime tape coverage (`0.0..=1.0`, i.e. `observed_span / contract_age`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DealerFlowEntry {
+    pub inv: f64,
+    pub coverage: f64,
+}
+
 /// Canonical contract key `(expiry_ms, strike_micros, is_call)` used to join live chains
-/// with accumulated WebSocket trade-flow dealer inventory.
+/// with accumulated WebSocket/historical trade-flow dealer inventory.
 #[inline]
 pub fn contract_flow_key(expiry_ms: i64, strike: f64, is_call: bool) -> (i64, i64, bool) {
     (expiry_ms, (strike * 1_000_000.0).round() as i64, is_call)
@@ -352,9 +360,8 @@ pub fn aggregate_column(
     .0
 }
 
-/// Aggregate raw option contracts with selectable `OptionBasis` (`OpenInterest` or `DealerFlow`).
-/// Returns `(levels, dealer_pct)` where `dealer_pct` in `0.0..=100.0` is the share of total `|GEX|`
-/// signed via reconciled dealer inventory (`coverage >= 0.6`).
+/// Aggregate raw option contracts with selectable `OptionBasis` (`OpenInterest` or `DealerFlow`)
+/// using one shared `time_coverage` across all contracts (legacy convenience wrapper).
 pub fn aggregate_column_with_basis(
     contracts: &[OptionContract],
     spot: f64,
@@ -365,29 +372,50 @@ pub fn aggregate_column_with_basis(
     dealer_inv: Option<&std::collections::HashMap<(i64, i64, bool), f64>>,
     time_coverage: f64,
 ) -> (Vec<(f64, f64)>, f64) {
+    let entries: Option<std::collections::HashMap<(i64, i64, bool), DealerFlowEntry>> = dealer_inv.map(|m| {
+        m.iter()
+            .map(|(&k, &inv)| (k, DealerFlowEntry { inv, coverage: time_coverage }))
+            .collect()
+    });
+    aggregate_column_with_dealer_map(contracts, spot, as_of_ms, metric, expiry, basis, entries.as_ref())
+}
+
+/// Aggregate raw option contracts with selectable `OptionBasis` and per-contract
+/// `(inv, coverage)` dealer flow entries.
+///
+/// Reconciles dealer inventory against total combined OI per `(expiry, strike, is_call)`
+/// so multi-venue snapshots never double-count inventory and un-backfilled long-dated
+/// contracts stay safely on naive OI rather than flipping sign on partial closing flow.
+pub fn aggregate_column_with_dealer_map(
+    contracts: &[OptionContract],
+    spot: f64,
+    as_of_ms: i64,
+    metric: OptionMetric,
+    expiry: ExpiryFilter,
+    basis: OptionBasis,
+    dealer_map: Option<&std::collections::HashMap<(i64, i64, bool), DealerFlowEntry>>,
+) -> (Vec<(f64, f64)>, f64) {
     if !(spot > 0.0 && spot.is_finite()) || contracts.is_empty() {
         return (Vec::new(), 0.0);
     }
     if metric == OptionMetric::GexVex {
-        let (gex, pct) = aggregate_column_with_basis(
+        let (gex, pct) = aggregate_column_with_dealer_map(
             contracts,
             spot,
             as_of_ms,
             OptionMetric::NetGex,
             expiry,
             basis,
-            dealer_inv,
-            time_coverage,
+            dealer_map,
         );
-        let (vex, _) = aggregate_column_with_basis(
+        let (vex, _) = aggregate_column_with_dealer_map(
             contracts,
             spot,
             as_of_ms,
             OptionMetric::Vex,
             expiry,
             basis,
-            dealer_inv,
-            time_coverage,
+            dealer_map,
         );
         return (combine_gex_vex(&gex, &vex), pct);
     }
@@ -395,7 +423,38 @@ pub fn aggregate_column_with_basis(
     let cutoff = allowed_expiry_cutoff(contracts, expiry, as_of_ms);
     let lo = spot * 0.4;
     let hi = spot * 1.6;
-    let use_dealer = basis == OptionBasis::DealerFlow && dealer_inv.is_some();
+    let use_dealer = basis == OptionBasis::DealerFlow && dealer_map.is_some();
+
+    // When reconciling dealer flow across multiple venues, sum total OI per contract key first
+    // so the contract's reconciled dealer inventory is allocated proportionally by venue OI
+    // instead of being double-counted or rejected on smaller secondary venues.
+    let mut total_oi_by_contract: std::collections::HashMap<(i64, i64, bool), f64> =
+        std::collections::HashMap::new();
+    if use_dealer && !matches!(metric, OptionMetric::Oi | OptionMetric::Iv) {
+        for c in contracts {
+            if c.expiry_ms <= as_of_ms {
+                continue;
+            }
+            if let Some(max_exp) = cutoff {
+                if c.expiry_ms > max_exp {
+                    continue;
+                }
+            }
+            if !(c.strike >= lo && c.strike <= hi && c.strike.is_finite()) {
+                continue;
+            }
+            if !(c.oi > 0.0 && c.oi.is_finite() && c.mark_iv > 0.0 && c.mark_iv.is_finite()) {
+                continue;
+            }
+            let mult = if c.multiplier > 0.0 && c.multiplier.is_finite() {
+                c.multiplier
+            } else {
+                1.0
+            };
+            let fkey = contract_flow_key(c.expiry_ms, c.strike, c.is_call);
+            *total_oi_by_contract.entry(fkey).or_insert(0.0) += c.oi * mult;
+        }
+    }
 
     // Key by quantized strike bits (1e-6 precision) in BTreeMap for deterministic ascending order.
     let mut sum_by_strike: BTreeMap<i64, (f64, f64)> = BTreeMap::new();
@@ -456,14 +515,22 @@ pub fn aggregate_column_with_basis(
             continue;
         }
         let g = black_scholes_greeks(s, c.strike, c.mark_iv, c.expiry_ms, as_of_ms, c.is_call);
+        let eff_oi = c.oi * mult;
         let (signed_w, is_dealer) = if use_dealer {
             let fkey = contract_flow_key(c.expiry_ms, c.strike, c.is_call);
-            let inv = dealer_inv.and_then(|m| m.get(&fkey).copied());
-            reconcile_dealer_weight(c.oi, c.is_call, inv, time_coverage)
+            let total_oi = total_oi_by_contract.get(&fkey).copied().unwrap_or(eff_oi).max(eff_oi);
+            let entry = dealer_map.and_then(|m| m.get(&fkey).copied());
+            let (inv_opt, cov) = match entry {
+                Some(e) => (Some(e.inv), e.coverage),
+                None => (None, 0.0),
+            };
+            let (total_signed, signed) = reconcile_dealer_weight(total_oi, c.is_call, inv_opt, cov);
+            let share = if total_oi > 0.0 { eff_oi / total_oi } else { 1.0 };
+            (total_signed * share, signed)
         } else {
-            (if c.is_call { c.oi } else { -c.oi }, false)
+            (if c.is_call { eff_oi } else { -eff_oi }, false)
         };
-        let gex_mag = (c.oi * mult * g.gamma * s * s * 0.01).abs();
+        let gex_mag = (eff_oi * g.gamma * s * s * 0.01).abs();
         if gex_mag.is_finite() {
             total_abs_gex += gex_mag;
             if is_dealer {
@@ -471,11 +538,11 @@ pub fn aggregate_column_with_basis(
             }
         }
         let contrib = match metric {
-            OptionMetric::NetGex => signed_w * mult * g.gamma * s * s * 0.01,
-            OptionMetric::Vex => signed_w * mult * g.vega,
-            OptionMetric::Dex => g.delta * c.oi * mult * s,
-            OptionMetric::Charm => signed_w * mult * g.charm * s,
-            OptionMetric::Vanna => signed_w * mult * g.vanna * s,
+            OptionMetric::NetGex => signed_w * g.gamma * s * s * 0.01,
+            OptionMetric::Vex => signed_w * g.vega,
+            OptionMetric::Dex => g.delta * eff_oi * s,
+            OptionMetric::Charm => signed_w * g.charm * s,
+            OptionMetric::Vanna => signed_w * g.vanna * s,
             OptionMetric::GexVex | OptionMetric::Oi | OptionMetric::Iv => unreachable!(),
         };
         if contrib.is_finite() {
@@ -1185,5 +1252,44 @@ mod tests {
         assert_eq!(lvls.len(), 1);
         assert!(lvls[0].1 < 0.0, "dealer-short call must produce negative GEX");
         assert!((pct - 100.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn per_contract_coverage_prevents_partial_window_inversion_and_multi_venue_double_count() {
+        let now = 1_700_000_000_000i64;
+        let exp = now + (2.0 * DAY_MS) as i64;
+        // Strike 45000 Put across two venues (Deribit 4000 + Bybit 500 = 4500 total OI)
+        // with only partial coverage (0.05) and positive closing-trade flow (+300):
+        // must stay on naive (-4500), NOT flip to +300!
+        let put_a = OptionContract { strike: 45_000.0, expiry_ms: exp, is_call: false, oi: 4000.0, mark_iv: 60.0, underlying_price: 47_000.0, multiplier: 1.0 };
+        let put_b = OptionContract { strike: 45_000.0, expiry_ms: exp, is_call: false, oi: 500.0, mark_iv: 60.0, underlying_price: 47_000.0, multiplier: 1.0 };
+        // Strike 47500 Call with full lifetime coverage (1.0) and dealer-short inv (-200 out of 300 total OI across 2 venues):
+        let call_a = OptionContract { strike: 47_500.0, expiry_ms: exp, is_call: true, oi: 200.0, mark_iv: 45.0, underlying_price: 47_000.0, multiplier: 1.0 };
+        let call_b = OptionContract { strike: 47_500.0, expiry_ms: exp, is_call: true, oi: 100.0, mark_iv: 45.0, underlying_price: 47_000.0, multiplier: 1.0 };
+
+        let mut dmap = std::collections::HashMap::new();
+        dmap.insert(contract_flow_key(exp, 45_000.0, false), DealerFlowEntry { inv: 300.0, coverage: 0.05 });
+        dmap.insert(contract_flow_key(exp, 47_500.0, true), DealerFlowEntry { inv: -200.0, coverage: 1.0 });
+
+        let contracts = vec![put_a.clone(), put_b.clone(), call_a.clone(), call_b.clone()];
+        let (lvls, pct) = aggregate_column_with_dealer_map(
+            &contracts,
+            47_000.0,
+            now,
+            OptionMetric::NetGex,
+            ExpiryFilter::All,
+            OptionBasis::DealerFlow,
+            Some(&dmap),
+        );
+        let gex_45k = lvls.iter().find(|(k, _)| (*k - 45_000.0).abs() < 1.0).unwrap().1;
+        let gex_475 = lvls.iter().find(|(k, _)| (*k - 47_500.0).abs() < 1.0).unwrap().1;
+        assert!(gex_45k < 0.0, "low-coverage put must stay negative naive OI, got {gex_45k}");
+        assert!(gex_475 < 0.0, "full-coverage dealer-short call must flip negative, got {gex_475}");
+
+        // Verify multi-venue proportional share did NOT double-count inv=-200:
+        let g = black_scholes_greeks(47_000.0, 47_500.0, 45.0, exp, now, true).gamma;
+        let expected_475 = -200.0 * g * 47_000.0 * 47_000.0 * 0.01;
+        assert!((gex_475 - expected_475).abs() < 1e-3, "got {gex_475}, expected {expected_475}");
+        assert!(pct > 0.0 && pct < 100.0, "mixed coverage pct should be strictly between 0 and 100, got {pct}");
     }
 }
