@@ -108,7 +108,7 @@ export function FootprintQuick(props: {
         onClick={toggleOpen}
       >
         <IconTile name="footprint" size={12} compact />
-        <span class="tb-word">{tl('Footprint')}</span>
+        <span>{tl('Footprint')}</span>
         <i class="hmq-dot" />
       </button>
       <Show when={open()}>
