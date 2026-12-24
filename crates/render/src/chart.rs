@@ -2456,7 +2456,18 @@ impl Chart {
             if require_mag && !s.magnifier {
                 return None;
             }
-            self.options_heatmap.matrix_json(price, time, cur_price, latest_time, bar_close, bar_pct, s, 2, 3)
+            // Match Order Book Heatmap bounds: require hovering over an actual bar inside the painted
+            // Options Heatmap span (never in empty future space to the right of the last bar/snapshot).
+            let ht = time?;
+            let half_bar = (self.time.bar_spacing as f32 * 0.5).max(1.0);
+            if let Some(&last_t) = self.options_heatmap.times.last() {
+                if let Some(lx) = x_of(last_t) {
+                    if x > lx + half_bar {
+                        return None;
+                    }
+                }
+            }
+            self.options_heatmap.matrix_json(price, Some(ht), cur_price, latest_time, bar_close, bar_pct, s, 2, 3)
         };
 
         for require_mag in [true, false] {

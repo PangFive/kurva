@@ -250,17 +250,17 @@ impl OptionsGrid {
         if self.is_empty() {
             return None;
         }
+        // Only show over actual bars/heatmap columns — never in empty future space past the last candle.
+        let ht = hover_time?;
         let row = self.row_of(price)?;
         let col = if self.times.len() == 1 {
             0usize
-        } else if let Some(ht) = hover_time {
+        } else {
             match self.times.binary_search(&ht) {
                 Ok(i) => i,
                 Err(0) => 0,
                 Err(i) => i - 1,
             }
-        } else {
-            self.times.len() - 1
         };
 
         let c0 = col.saturating_sub(rc);
@@ -899,6 +899,10 @@ mod tests {
         assert!(raw.contains("\"colors\":"), "{raw}");
         assert!(raw.contains("\"posLabel\":"), "{raw}");
         assert!(raw.contains("\"negLabel\":"), "{raw}");
+        assert!(
+            grid.matrix_json(60.0, None, 58.0, 1_700_000_300_000, 58.0, 0.5, s, 2, 3).is_none(),
+            "hovering in empty space past the last candle must not show magnifier"
+        );
     }
 
     #[test]
