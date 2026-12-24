@@ -232,6 +232,130 @@ impl OptionsGrid {
         let r = ((price - first) / self.step).round();
         (r >= 0.0 && (r as usize) < self.prices.len()).then_some(r as usize)
     }
+
+    /// Build an Order-Book-style hover magnifier matrix JSON around `(price, time)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn matrix_json(
+        &self,
+        price: f64,
+        hover_time: Option<i64>,
+        cur_price: f64,
+        latest_time: i64,
+        bar_close: f64,
+        bar_pct: f64,
+        s: OptionsSettings,
+        rc: usize,
+        rr: usize,
+    ) -> Option<String> {
+        if self.is_empty() {
+            return None;
+        }
+        let row = self.row_of(price)?;
+        let col = if self.times.len() == 1 {
+            0usize
+        } else if let Some(ht) = hover_time {
+            match self.times.binary_search(&ht) {
+                Ok(i) => i,
+                Err(0) => 0,
+                Err(i) => i - 1,
+            }
+        } else {
+            self.times.len() - 1
+        };
+
+        let c0 = col.saturating_sub(rc);
+        let c1 = (col + rc).min(self.times.len() - 1);
+        let r0 = row.saturating_sub(rr);
+        let r1 = (row + rr).min(self.prices.len() - 1);
+        let center_col = col - c0;
+        let center_row = r1 - row; // rows ordered highest strike first
+
+        let ceiling = sensitivity_ceiling(&self.abs_values, s.sensitivity).max(1e-9);
+        let signed = s.metric.is_signed();
+
+        let times_json: Vec<String> = (c0..=c1).map(|c| self.times[c].to_string()).collect();
+        let mut prices_json: Vec<String> = Vec::with_capacity(r1 - r0 + 1);
+        let mut pct_json: Vec<String> = Vec::with_capacity(r1 - r0 + 1);
+        let mut values_json: Vec<String> = Vec::with_capacity(r1 - r0 + 1);
+        let mut labels_json: Vec<String> = Vec::with_capacity(r1 - r0 + 1);
+        let mut colors_json: Vec<String> = Vec::with_capacity(r1 - r0 + 1);
+
+        let mut pos_sum = 0.0_f64;
+        let mut neg_sum = 0.0_f64;
+        let mut nonzero_count = 0usize;
+
+        for r in (r0..=r1).rev() {
+            let rp = self.prices[r];
+            prices_json.push(muara_core::format::plain(rp));
+            let pct = if cur_price > 0.0 { (rp - cur_price) / cur_price * 100.0 } else { 0.0 };
+            pct_json.push(format!("{pct:.2}"));
+
+            let mut row_vals = Vec::with_capacity(c1 - c0 + 1);
+            let mut row_lbls = Vec::with_capacity(c1 - c0 + 1);
+            let mut row_cols = Vec::with_capacity(c1 - c0 + 1);
+            for c in c0..=c1 {
+                let v = self.value_at(c, r).unwrap_or(0.0);
+                let vf = f64::from(v);
+                if v > 0.0 {
+                    pos_sum += vf;
+                    nonzero_count += 1;
+                } else if v < 0.0 {
+                    neg_sum += vf;
+                    nonzero_count += 1;
+                }
+                row_vals.push(format!("{v:.4}"));
+                let lbl = if v == 0.0 {
+                    "—".to_string()
+                } else {
+                    s.metric.format_value(vf)
+                };
+                row_lbls.push(format!("\"{lbl}\""));
+                let hex = if v == 0.0 || v.abs() < ceiling * 0.005 {
+                    "\"#111319\"".to_string()
+                } else {
+                    let norm = if signed {
+                        (v / ceiling).clamp(-1.0, 1.0)
+                    } else {
+                        (v.abs() / ceiling).clamp(0.0, 1.0)
+                    };
+                    let rgb = s.palette.sample_rgb(norm);
+                    format!("\"#{:02x}{:02x}{:02x}\"", rgb[0], rgb[1], rgb[2])
+                };
+                row_cols.push(hex);
+            }
+            values_json.push(format!("[{}]", row_vals.join(",")));
+            labels_json.push(format!("[{}]", row_lbls.join(",")));
+            colors_json.push(format!("[{}]", row_cols.join(",")));
+        }
+
+        let pos_label = if matches!(s.metric, OptionMetric::Iv) {
+            if nonzero_count > 0 {
+                s.metric.format_value(pos_sum / nonzero_count as f64)
+            } else {
+                "—".to_string()
+            }
+        } else {
+            s.metric.format_value(pos_sum)
+        };
+        let neg_label = s.metric.format_value(neg_sum);
+        let source = if self.times.len() == 1 { ",\"source\":\"live\"" } else { "" };
+
+        Some(format!(
+            "{{\"layer\":\"options\",\"metric\":\"{}\",\"signed\":{},\"step\":{},\"times\":[{}],\"prices\":[{}],\"pctFromPrice\":[{}],\"values\":[{}],\"labels\":[{}],\"colors\":[{}],\"col\":{center_col},\"row\":{center_row}{source},\"latestTime\":{latest_time},\"barClose\":{},\"barPct\":{bar_pct:.4},\"curPrice\":{},\"buySum\":{pos_sum:.2},\"sellSum\":{:.2},\"posLabel\":\"{pos_label}\",\"negLabel\":\"{neg_label}\"}}",
+            s.metric.label(),
+            signed,
+            muara_core::format::plain(self.step),
+            times_json.join(","),
+            prices_json.join(","),
+            pct_json.join(","),
+            values_json.join(","),
+            labels_json.join(","),
+            colors_json.join(","),
+            muara_core::format::plain(bar_close),
+            muara_core::format::plain(cur_price),
+            neg_sum.abs(),
+        ))
+    }
 }
 
 fn infer_min_gap(cols: &[(i64, Vec<(f64, f64)>)]) -> Option<f64> {
@@ -678,15 +802,6 @@ pub fn paint_overlays(
         }
     }
 
-    // 5. Magnifier hover readout card.
-    if s.magnifier {
-        if let Some((cx, cy)) = view.crosshair {
-            if cx >= plot.x && cx <= plot.right() && cy >= plot.y && cy <= plot.bottom() {
-                paint_magnifier(f, view, grid, s, cx, cy, pos_col, neg_col);
-            }
-        }
-    }
-
     tags
 }
 
@@ -747,64 +862,44 @@ fn paint_colourbar(f: &mut Frame, plot: Rect, s: OptionsSettings, ceiling: f32, 
     );
 }
 
-fn paint_magnifier(
-    f: &mut Frame,
-    view: &View<'_>,
-    grid: &OptionsGrid,
-    s: OptionsSettings,
-    cx: f32,
-    cy: f32,
-    pos_col: Color,
-    neg_col: Color,
-) {
-    let Some(row) = grid.row_of(view.hover_price) else {
-        return;
-    };
-    let col = if grid.times.len() == 1 {
-        0usize
-    } else if let Some(ht) = view.hover_time {
-        match grid.times.binary_search(&ht) {
-            Ok(i) => i,
-            Err(0) => 0,
-            Err(i) => i - 1,
-        }
-    } else {
-        grid.times.len() - 1
-    };
-    let Some(val) = grid.value_at(col, row) else {
-        return;
-    };
-    let strike = grid.prices[row];
-    let ts = grid.times[col];
-    let plot = view.plot;
-
-    let card_w = 148.0f32;
-    let card_h = 54.0f32;
-    let mut x = cx + 14.0;
-    let mut y = cy - card_h - 10.0;
-    if x + card_w > plot.right() - 6.0 {
-        x = cx - card_w - 14.0;
-    }
-    if y < plot.y + 6.0 {
-        y = cy + 14.0;
-    }
-    x = x.clamp(plot.x + 4.0, (plot.right() - card_w - 4.0).max(plot.x + 4.0));
-    y = y.clamp(plot.y + 4.0, (plot.bottom() - card_h - 4.0).max(plot.y + 4.0));
-
-    f.rect(x, y, card_w, card_h, PILL_BG);
-    f.stroke_rect(x, y, card_w, card_h, 1.0, PILL_BORDER);
-
-    let fs = (view.font - 1.0).max(9.0);
-    let tone = if !s.metric.is_signed() || val >= 0.0 { pos_col } else { neg_col };
-    f.text(x + 8.0, y + 12.0, s.metric.label().to_string(), TEXT_MUTED, Align::Left, Baseline::Middle, fs, None, Some(plot));
-    f.text(x + card_w - 8.0, y + 12.0, s.metric.format_value(f64::from(val)), tone, Align::Right, Baseline::Middle, fs + 0.5, None, Some(plot));
-    f.text(x + 8.0, y + 29.0, format!("Strike {}", (view.format_price)(strike)), TEXT_BRIGHT, Align::Left, Baseline::Middle, fs, None, Some(plot));
-    f.text(x + 8.0, y + 43.0, (view.format_time)(ts), TEXT_MUTED, Align::Left, Baseline::Middle, (fs - 0.5).max(8.5), None, Some(plot));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn options_grid_matrix_json_matches_orderbook_magnifier_schema() {
+        let flat = vec![
+            5.0, 58.0, 2.0,
+            1_700_000_000_000.0, 2.0, 55.0, -50_000.0, 60.0, 80_000.0,
+            1_700_000_300_000.0, 2.0, 55.0, -60_000.0, 60.0, 95_000.0,
+        ];
+        let grid = OptionsGrid::from_packed(&flat);
+        let s = OptionsSettings {
+            metric: OptionMetric::NetGex,
+            expiry: ExpiryFilter::All,
+            basis: OptionBasis::OpenInterest,
+            palette: OptionsPalette::from_index(10),
+            sensitivity: 16.0,
+            opacity: 0.85,
+            volumetric: true,
+            magnifier: true,
+            nodes: true,
+            zero_line: false,
+            venues: 7,
+            node_pct: 1,
+            low_nodes: 0,
+        };
+        let raw = grid
+            .matrix_json(60.0, Some(1_700_000_300_000), 58.0, 1_700_000_300_000, 58.0, 0.5, s, 2, 3)
+            .expect("matrix json");
+        assert!(raw.contains("\"layer\":\"options\""), "{raw}");
+        assert!(raw.contains("\"metric\":\"Net GEX\""), "{raw}");
+        assert!(raw.contains("\"signed\":true"), "{raw}");
+        assert!(raw.contains("\"labels\":"), "{raw}");
+        assert!(raw.contains("\"colors\":"), "{raw}");
+        assert!(raw.contains("\"posLabel\":"), "{raw}");
+        assert!(raw.contains("\"negLabel\":"), "{raw}");
+    }
 
     #[test]
     fn options_grid_unpacks_signed_values_and_emits_gpu_heatmap_cmd() {

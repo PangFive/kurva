@@ -211,20 +211,27 @@ export interface FormulaInput {
 }
 
 export interface HeatmapMatrix {
-  layer: 'liquidation' | 'liquidity';
+  layer: 'liquidation' | 'liquidity' | 'options';
+  metric?: string;
+  signed?: boolean;
   step: number;
   times: number[];
   prices: number[];
+  pctFromPrice?: number[];
   values: number[][];
+  labels?: string[][];
   colors?: string[][];
   col: number;
   row: number;
+  source?: string;
   latestTime?: number;
   barClose?: number;
   barPct?: number;
   curPrice?: number;
   sellSum?: number;
   buySum?: number;
+  posLabel?: string;
+  negLabel?: string;
 }
 
 export interface HeatmapStats {

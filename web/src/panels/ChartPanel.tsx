@@ -1211,7 +1211,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   const [matrixPin, setMatrixPin] = createSignal(false);
   const [matrix, setMatrix] = createSignal<{ data: HeatmapMatrix; x: number; y: number } | null>(null);
   const [fpDetail, setFpDetail] = createSignal<{ data: FootprintDetail; x: number; y: number } | null>(null);
-  const hasHeatmap = () => props.panel.studies.split(',').some((s) => s.startsWith('liqheat') || s.startsWith('bookheat'));
+  const hasHeatmap = () => props.panel.studies.split(',').some((s) => s.startsWith('liqheat') || s.startsWith('bookheat') || s.startsWith('optheat'));
   const activeHeatmapSpec = () => {
     const hidden = new Set(props.panel.hidden.split(',').filter(Boolean));
     const list = props.panel.studies.split(',').filter((s) => s && !hidden.has(s));
@@ -1224,21 +1224,19 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   const activeHeatmapLayer = () => {
     const hidden = new Set(props.panel.hidden.split(',').filter(Boolean));
     const list = props.panel.studies.split(',').filter((s) => s && !hidden.has(s));
-    const parse = (prefix: 'bookheat' | 'liqheat') => {
+    const parse = (prefix: 'bookheat' | 'optheat' | 'liqheat') => {
       const s = list.find((item) => item.startsWith(prefix));
       if (!s) return null;
       const params = s.split(':').slice(1).map(Number);
-      if (Math.round(params[7] ?? 0) === 2) return null;
-      return { kind: prefix, rawId: s, params };
+      if (prefix !== 'optheat' && Math.round(params[7] ?? 0) === 2) return null;
+      const magOn =
+        prefix === 'bookheat' ? (params[13] ?? 1) === 1 : prefix === 'optheat' ? Math.round(params[7] ?? 0) !== 0 : (params[11] ?? 1) === 1;
+      return { kind: prefix, rawId: s, params, magOn };
     };
-    return parse('bookheat') ?? parse('liqheat');
+    const all = [parse('bookheat'), parse('optheat'), parse('liqheat')].filter((x): x is NonNullable<typeof x> => x !== null);
+    return all.find((x) => x.magOn) ?? all[0] ?? null;
   };
-  const magnifierOn = () => {
-    const spec = activeHeatmapLayer();
-    if (!spec) return false;
-    const idx = spec.kind === 'bookheat' ? 13 : 11;
-    return (spec.params[idx] ?? 1) === 1;
-  };
+  const magnifierOn = () => activeHeatmapLayer()?.magOn ?? false;
   createEffect(() => {
     if (!activeHeatmapLayer()) {
       setMatrix(null);
@@ -1247,7 +1245,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   });
   const magnifierCellValues = () => {
     const spec = activeHeatmapLayer();
-    if (!spec) return true;
+    if (!spec || spec.kind === 'optheat') return true;
     const idx = spec.kind === 'bookheat' ? 12 : 10;
     return (spec.params[idx] ?? 1) === 1;
   };
@@ -1258,7 +1256,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   };
   const magnifierSize = () => {
     const spec = activeHeatmapLayer();
-    if (!spec) return 'md';
+    if (!spec || spec.kind === 'optheat') return 'md';
     const idx = spec.kind === 'bookheat' ? 14 : 12;
     return (['sm', 'md', 'lg', 'xl'] as const)[Math.round(spec.params[idx] ?? 1)] ?? 'md';
   };
@@ -3004,9 +3002,12 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
             {(m) => {
               const cols = () => m().data.times.length;
               const rows = () => m().data.values.length;
+              const isOptions = () => m().data.layer === 'options';
               const unit = () => (m().data.layer === 'liquidity' ? magnifierUnit() : 'usd');
-              const showVals = () => magnifierCellValues();
-              const fmtCell = (v: number) => {
+              const showVals = () => (isOptions() ? true : magnifierCellValues());
+              const fmtCell = (v: number, ri: number, ci: number) => {
+                const pre = m().data.labels?.[ri]?.[ci];
+                if (pre !== undefined) return pre;
                 if (!showVals()) return '—';
                 if (v <= 0) return '—';
                 if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
@@ -3064,7 +3065,10 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                 >
                   <div class="mx-matrix-head">
                     <div class="mx-matrix-head-col">
-                      <span class="mx-matrix-time">{fmtTime(curTime(), true)}</span>
+                      <span class="mx-matrix-time">
+                        {isOptions() && m().data.metric ? `${m().data.metric} · ` : ''}
+                        {fmtTime(curTime(), true)}
+                      </span>
                       <Show when={extra().source === 'live'} fallback={<span class="mx-matrix-ago">{fmtAgo(curTime(), m().data.latestTime)}</span>}>
                         <span class="mx-matrix-ohlc up">● {tl('Live')}</span>
                       </Show>
@@ -3107,7 +3111,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                                     classList={{ cur: ri() === m().data.row && ci() === m().data.col, bright: bright() }}
                                     style={{ background: bg() }}
                                   >
-                                    {fmtCell(val)}
+                                    {fmtCell(val, ri(), ci())}
                                   </span>
                                 );
                               }}
@@ -3125,12 +3129,26 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                   </div>
                   <div class="mx-matrix-foot">
                     <span>Σ ±{radiusR()}</span>
-                    <span class="mx-matrix-sums">
-                      <span class="ask">Sell {fmtSum(m().data.sellSum ?? 0)}</span>
-                      <span class="bid">
-                        Buy {fmtSum(m().data.buySum ?? 0)} {unit().toUpperCase()}
+                    <Show
+                      when={isOptions()}
+                      fallback={
+                        <span class="mx-matrix-sums">
+                          <span class="ask">Sell {fmtSum(m().data.sellSum ?? 0)}</span>
+                          <span class="bid">
+                            Buy {fmtSum(m().data.buySum ?? 0)} {unit().toUpperCase()}
+                          </span>
+                        </span>
+                      }
+                    >
+                      <span class="mx-matrix-sums">
+                        <Show when={m().data.signed}>
+                          <span class="ask">Neg {m().data.negLabel ?? '0'}</span>
+                        </Show>
+                        <span class="bid">
+                          {m().data.signed ? 'Pos' : m().data.metric === 'IV' ? 'Avg' : 'Total'} {m().data.posLabel ?? '0'}
+                        </span>
                       </span>
-                    </span>
+                    </Show>
                   </div>
                 </div>
               );

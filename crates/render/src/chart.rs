@@ -2354,7 +2354,9 @@ impl Chart {
         }
     }
 
-    /// Hover magnifier card for the cell under (x, y): the liquidity heatmap's where it is shown, else the liquidation heatmap's. JSON, or empty.
+    /// Hover magnifier card for the cell under (x, y): checks active heatmaps with
+    /// Magnifier enabled first (Order Book, Options, Liquidation), then falls back
+    /// to any visible heatmap for Alt-key hover. JSON, or empty.
     pub fn heatmap_matrix(&self, x: f32, y: f32) -> String {
         if self.big_trade_at(x, y).is_some() {
             return String::new();
@@ -2363,9 +2365,7 @@ impl Chart {
         if x < 0.0 || x >= pane.plot.w || y < pane.plot.y || y > pane.plot.bottom() {
             return String::new();
         }
-        if x >= pane.plot.right() - pane.plot.w * 0.13 - 8.0 {
-            return String::new();
-        }
+        let in_book_profile = x >= pane.plot.right() - pane.plot.w * 0.13 - 8.0;
         let price = pane.scale.price(f64::from(y));
         let slot = self.time.logical(f64::from(x)).round() as i64;
         // Past the last bar there is no history to read, only the book's tape.
@@ -2374,13 +2374,22 @@ impl Chart {
         let latest_time = self.times.last().copied().map(|t| t as i64).or(time).unwrap_or(0);
         let (bar_close, bar_pct) = self.bars_close_pct(slot.min(self.bars.len() as i64 - 1));
         let x_of = |t: i64| time_to_logical(&self.times, t as f64).map(|l| self.time.x(l) as f32);
-        for (layer, kind, name) in [(1usize, StudyKind::BookHeat, "liquidity"), (0, StudyKind::LiqHeat, "liquidation")] {
+
+        let try_book_or_liq = |layer: usize, kind: StudyKind, name: &str, require_mag: bool| -> Option<String> {
+            if in_book_profile {
+                return None;
+            }
             let grid = &self.heatmaps[layer];
-            let Some(spec) = self.shown_spec(kind) else { continue };
+            let spec = self.shown_spec(kind)?;
             let s = Self::heatmap_settings(spec);
             // Heatmap canvas is off in Profile-only mode (`show == 2`), so the magnifier is off too.
             if s.show == 2 {
-                continue;
+                return None;
+            }
+            let mag_on_idx = if kind == StudyKind::BookHeat { 13 } else { 11 };
+            let mag_on = spec.params.get(mag_on_idx).copied().unwrap_or(1.0).round() as i64 != 0;
+            if require_mag && !mag_on {
+                return None;
             }
             let mag_idx = if kind == StudyKind::BookHeat { 14 } else { 12 };
             let mag_size = spec.params.get(mag_idx).copied().unwrap_or(1.0) as usize;
@@ -2397,45 +2406,68 @@ impl Chart {
                     .filter(|t| grid.times.first().is_some_and(|t0| t >= t0) && grid.times.last().is_some_and(|t1| t <= t1))
                     .and_then(|t| Some((grid.matrix_sized(grid.column_of(t)?, grid.row_of(price)?, rc, rr), grid.max, false))),
             };
-            if let Some((m, strongest, live)) = found {
-                let (floor, ceiling) = s.range(strongest);
-                let source = if live { ",\"source\":\"live\"" } else { "" };
-                let mut sell_sum = 0.0_f64;
-                let mut buy_sum = 0.0_f64;
-                let color_rows: Vec<String> = m
-                    .values
-                    .iter()
-                    .enumerate()
-                    .map(|(ri, row_vals)| {
-                        let row_p = m.prices.get(ri).copied().unwrap_or(0.0);
-                        let cells: Vec<String> = row_vals
-                            .iter()
-                            .map(|&v| {
-                                if row_p >= cur_price {
-                                    sell_sum += f64::from(v);
-                                } else {
-                                    buy_sum += f64::from(v);
-                                }
-                                if v <= 0.0 || v < floor {
-                                    "\"#111319\"".to_string()
-                                } else {
-                                    let t = ((v - floor) / (ceiling - floor)).clamp(0.0, 1.0);
-                                    let c = s.palette.shade(t);
-                                    format!("\"#{:02x}{:02x}{:02x}\"", c.r, c.g, c.b)
-                                }
-                            })
-                            .collect();
-                        format!("[{}]", cells.join(","))
-                    })
-                    .collect();
-                let base = m.json(name, cur_price);
-                let trimmed = base.trim_end_matches('}');
-                return format!(
-                    "{trimmed}{source},\"colors\":[{}],\"latestTime\":{latest_time},\"barClose\":{},\"barPct\":{bar_pct:.4},\"curPrice\":{},\"sellSum\":{sell_sum:.2},\"buySum\":{buy_sum:.2}}}",
-                    color_rows.join(","),
-                    muara_core::format::plain(bar_close),
-                    muara_core::format::plain(cur_price)
-                );
+            let (m, strongest, live) = found?;
+            let (floor, ceiling) = s.range(strongest);
+            let source = if live { ",\"source\":\"live\"" } else { "" };
+            let mut sell_sum = 0.0_f64;
+            let mut buy_sum = 0.0_f64;
+            let color_rows: Vec<String> = m
+                .values
+                .iter()
+                .enumerate()
+                .map(|(ri, row_vals)| {
+                    let row_p = m.prices.get(ri).copied().unwrap_or(0.0);
+                    let cells: Vec<String> = row_vals
+                        .iter()
+                        .map(|&v| {
+                            if row_p >= cur_price {
+                                sell_sum += f64::from(v);
+                            } else {
+                                buy_sum += f64::from(v);
+                            }
+                            if v <= 0.0 || v < floor {
+                                "\"#111319\"".to_string()
+                            } else {
+                                let t = ((v - floor) / (ceiling - floor)).clamp(0.0, 1.0);
+                                let c = s.palette.shade(t);
+                                format!("\"#{:02x}{:02x}{:02x}\"", c.r, c.g, c.b)
+                            }
+                        })
+                        .collect();
+                    format!("[{}]", cells.join(","))
+                })
+                .collect();
+            let base = m.json(name, cur_price);
+            let trimmed = base.trim_end_matches('}');
+            Some(format!(
+                "{trimmed}{source},\"colors\":[{}],\"latestTime\":{latest_time},\"barClose\":{},\"barPct\":{bar_pct:.4},\"curPrice\":{},\"sellSum\":{sell_sum:.2},\"buySum\":{buy_sum:.2}}}",
+                color_rows.join(","),
+                muara_core::format::plain(bar_close),
+                muara_core::format::plain(cur_price)
+            ))
+        };
+
+        let try_options = |require_mag: bool| -> Option<String> {
+            let spec = self.shown_spec(StudyKind::OptionsHeat)?;
+            if self.options_heatmap.is_empty() {
+                return None;
+            }
+            let s = crate::options_heatmap::OptionsSettings::from_spec(spec);
+            if require_mag && !s.magnifier {
+                return None;
+            }
+            self.options_heatmap.matrix_json(price, time, cur_price, latest_time, bar_close, bar_pct, s, 2, 3)
+        };
+
+        for require_mag in [true, false] {
+            if let Some(json) = try_book_or_liq(1, StudyKind::BookHeat, "liquidity", require_mag) {
+                return json;
+            }
+            if let Some(json) = try_options(require_mag) {
+                return json;
+            }
+            if let Some(json) = try_book_or_liq(0, StudyKind::LiqHeat, "liquidation", require_mag) {
+                return json;
             }
         }
         String::new()
